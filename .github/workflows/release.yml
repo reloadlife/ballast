@@ -44,6 +44,18 @@ jobs:
             exit 1
           fi
 
+      - name: Require Apple signing and notarization
+        if: github.ref_type == 'tag'
+        env:
+          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          if [ "$HAS_SIGNING" != "true" ] || [ "$HAS_NOTARY" != "true" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER_ID" ]; then
+            echo "::error::Tagged releases require Developer ID signing and Apple notarization secrets."
+            exit 1
+          fi
+
       - name: Select latest Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
