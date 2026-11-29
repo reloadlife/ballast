@@ -44,7 +44,9 @@ jobs:
             exit 1
           fi
 
-      - name: Require Apple signing and notarization
+      # Warn, don't fail: until the Apple secrets are added, releases ship
+      # ad-hoc signed (users click Open Anyway), as 0.7.0 did.
+      - name: Check Apple signing and notarization
         if: github.ref_type == 'tag'
         env:
           CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -52,8 +54,7 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           if [ "$HAS_SIGNING" != "true" ] || [ "$HAS_NOTARY" != "true" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER_ID" ]; then
-            echo "::error::Tagged releases require Developer ID signing and Apple notarization secrets."
-            exit 1
+            echo "::warning::No Developer ID signing and notarization secrets: this release ships ad-hoc signed."
           fi
 
       - name: Select latest Xcode
