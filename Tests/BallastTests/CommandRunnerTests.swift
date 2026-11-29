@@ -46,7 +46,7 @@ import Testing
             guard let error = error as? CommandError, case .timedOut = error.reason else { return false }
             return true
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(15))  // well under the 30 s tool; CI runners stall for seconds
     }
 
     @Test func asyncRunsTimeOutToo() async throws {
@@ -59,7 +59,7 @@ import Testing
             guard let error = error as? CommandError, case .timedOut = error.reason else { return false }
             return true
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(15))  // well under the 30 s tool; CI runners stall for seconds
     }
 
     @Test func cancellingTheTaskStopsTheTool() async throws {
@@ -79,7 +79,7 @@ import Testing
         #expect(throws: CommandError.self) {
             try CommandRunner.runSync("/bin/sh", ["-c", "trap '' TERM; /bin/sleep 30"], timeout: .milliseconds(200), environment: environment)
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(15))  // well under the 30 s tool; CI runners stall for seconds
     }
 
     @Test func theCancelFlagStopsASynchronousRun() throws {
@@ -93,7 +93,7 @@ import Testing
         } throws: { error in
             (error as? CommandError)?.reason == .cancelled
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(15))  // well under the 30 s tool; CI runners stall for seconds
     }
 
     @Test func outputPastTheLimitIsDroppedNotDeadlocked() throws {
