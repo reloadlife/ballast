@@ -274,6 +274,10 @@ enum Cleaner {
             if item.isDirectory, let worktree = linkedWorktree(in: item.path) {
                 throw Failure(message: "Holds Git worktrees (\(worktree)). Remove them in Git Worktrees, so each repository forgets them and uncommitted work is checked first.")
             }
+            // Reviewed by hand (caution) is the only way an orphan goes.
+            if item.isDirectory, item.safety.level != .caution, let orphan = orphanedCheckout(in: item.path) {
+                throw Failure(message: "Holds a Git checkout (\(orphan)) whose repository is gone or on a drive that isn't connected, so uncommitted work can't be checked. Look inside first, then add it again to review it.")
+            }
             try remove(URL(fileURLWithPath: item.path), forever: permanently, big: item.bytes >= run.stagingThreshold)
             return nil
 
@@ -415,18 +419,38 @@ enum Cleaner {
     /// A linked worktree marks itself with a `.git` *file*. A folder holding
     /// some (an agent's worktrees folder) must go through Git, or each
     /// repository keeps registrations for checkouts that no longer exist.
+    /// Orphaned checkouts (their `gitdir:` is gone) are known to no
+    /// repository, so they're left out here; see `orphanedCheckout`.
     static func linkedWorktree(in path: String) -> String? {
+        guard !FileManager.default.fileExists(atPath: path + "/.git") else { return nil }
+        return findMarker(in: path, live: true)
+    }
+
+    /// A checkout whose repository record is gone: Git Worktrees can't list
+    /// it and Git can't check it for uncommitted work. Its repository may
+    /// also sit on a drive that isn't connected.
+    static func orphanedCheckout(in path: String) -> String? {
+        if marker(path) == false { return (path as NSString).lastPathComponent }
+        return findMarker(in: path, live: false)
+    }
+
+    /// nil: no `.git` file here. Otherwise whether its `gitdir:` exists.
+    private static func marker(_ folder: String) -> Bool? {
+        var st = stat()
+        guard lstat(folder + "/.git", &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
+        guard let text = try? String(contentsOfFile: folder + "/.git", encoding: .utf8),
+              let line = text.split(separator: "\n").first, line.hasPrefix("gitdir:") else { return true }
+        let target = line.dropFirst(7).trimmingCharacters(in: .whitespaces)
+        return FileManager.default.fileExists(atPath: target.hasPrefix("/") ? target : folder + "/" + target)
+    }
+
+    private static func findMarker(in path: String, live: Bool) -> String? {
         let fm = FileManager.default
-        func isMarker(_ folder: String) -> Bool {
-            var st = stat()
-            return lstat(folder + "/.git", &st) == 0 && st.st_mode & S_IFMT == S_IFREG
-        }
-        guard !fm.fileExists(atPath: path + "/.git") else { return nil }
         for child in ((try? fm.contentsOfDirectory(atPath: path)) ?? []).prefix(500) where !child.hasPrefix(".") {
             let folder = path + "/" + child
-            if isMarker(folder) { return child }
+            if marker(folder) == live { return child }
             for grandchild in ((try? fm.contentsOfDirectory(atPath: folder)) ?? []).prefix(50) where !grandchild.hasPrefix(".") {
-                if isMarker(folder + "/" + grandchild) { return child + "/" + grandchild }
+                if marker(folder + "/" + grandchild) == live { return child + "/" + grandchild }
             }
         }
         return nil

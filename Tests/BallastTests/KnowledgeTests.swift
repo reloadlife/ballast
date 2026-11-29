@@ -171,6 +171,17 @@ import Testing
         #expect(absolute("/Library/Application Support/GarageBand").reason.contains("Sound Library"))
     }
 
+    @Test func agentToolDownloadsAreKnown() {
+        #expect(Knowledge.lookup(path: home + "/Library/Caches/golangci-lint")?.entry.id == "golangci-lint.cache")
+        #expect(verdict("/Library/Caches/golangci-lint").level == .safe)
+        let vm = "/Library/Application Support/Claude/vm_bundles"
+        #expect(Knowledge.lookup(path: home + vm)?.entry.id == "claude.vm-bundles")
+        #expect(verdict(vm).level == .caution)
+        #expect(verdict(vm + "/claudevm.bundle/disk.img", directory: false).level == .blocked)
+        let claude = RunningApp(name: "Claude", bundleID: "com.anthropic.claudefordesktop", pid: 4, bundlePath: "/Applications/Claude.app")
+        #expect(verdict(vm, apps: AppInventory(running: [claude], installed: [])).level == .quitFirst)
+    }
+
     @Test func runningOwnersMustQuitFirst() {
         let music = RunningApp(name: "Music", bundleID: "com.apple.Music", pid: 1, bundlePath: "/System/Applications/Music.app")
         let slack = RunningApp(name: "Slack", bundleID: "com.tinyspeck.slackmacgap", pid: 2, bundlePath: "/Applications/Slack.app")

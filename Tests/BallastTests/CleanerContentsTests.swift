@@ -90,8 +90,26 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let container = root.appending(path: "cache/worktrees")
         try FileManager.default.createDirectory(at: container.appending(path: "repo/feature"), withIntermediateDirectories: true)
-        try Data("gitdir: /somewhere/.git/worktrees/feature\n".utf8).write(to: container.appending(path: "repo/feature/.git"))
+        let gitdir = root.appending(path: "main/.git/worktrees/feature")
+        try FileManager.default.createDirectory(at: gitdir, withIntermediateDirectories: true)
+        try Data("gitdir: \(gitdir.path)\n".utf8).write(to: container.appending(path: "repo/feature/.git"))
         #expect(Cleaner.linkedWorktree(in: container.path) == "repo/feature")
+        // Orphaned: its repository is gone, so nothing is left for Git to forget.
+        try FileManager.default.createDirectory(at: container.appending(path: "old/x"), withIntermediateDirectories: true)
+        try Data("gitdir: /nowhere-\(UUID())/.git/worktrees/x\n".utf8).write(to: container.appending(path: "old/x/.git"))
+        #expect(Cleaner.linkedWorktree(in: container.appending(path: "old").path) == nil)
+        #expect(Cleaner.orphanedCheckout(in: container.appending(path: "old").path) == "x")
+        #expect(Cleaner.orphanedCheckout(in: container.appending(path: "old/x").path) == "x")
+        #expect(Cleaner.orphanedCheckout(in: container.appending(path: "repo").path) == nil)
+        // Unreviewed, it stays; reviewed by hand, it goes.
+        let old = container.appending(path: "old").path
+        for (safety, gone) in [(Safety.safe("cache"), false), (Safety.caution("review"), true)] {
+            let orphan = PlanItem(name: "old", path: old, bytes: 1, action: .remove, isDirectory: true, safety: safety, included: true)
+            let result = Cleaner.clean([orphan], permanently: true, apps: nobody, protected: [],
+                                       stagingRoot: root.appending(path: "staging").path, cancel: CancelFlag()) { _, _ in }
+            #expect(result.first?.succeeded == gone)
+            #expect(FileManager.default.fileExists(atPath: old) != gone)
+        }
         // A repository's own .git folder isn't a linked worktree.
         #expect(Cleaner.linkedWorktree(in: container.appending(path: "repo/feature").path) == nil)
 

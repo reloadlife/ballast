@@ -456,6 +456,9 @@ enum SafetyCheck {
             guard TemporarySuggestions.isOwnedByUser(path) else {
                 return .blocked("Temporary files owned by another account or a system service.")
             }
+            if TemporarySuggestions.isClaudeSession(path) {
+                return .caution("A Claude Code session's scratchpad and task output. Close or finish that session first: a running one may still need these files. Finished sessions don't read them again.")
+            }
             return .caution("Shared temporary files. Stop the scripts, builds and tools using them, then review the contents before cleaning. macOS also removes items here left unused for three days.")
         }
         let userTemporaryRoot = TemporarySuggestions.userRoot

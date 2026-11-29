@@ -9,6 +9,12 @@ import Testing
         #expect(TemporarySuggestions.label(name: "bunx-501-next@latest", area: "T") != nil)
         #expect(TemporarySuggestions.label(name: "pixevel-deploy-example", area: "T") != nil)
         #expect(TemporarySuggestions.label(name: "Documents", area: "T") == nil)
+        #expect(TemporarySuggestions.label(name: "instruments54zxBe.ktrace", area: "T") != nil)
+        #expect(TemporarySuggestions.label(name: "instruments-notes", area: "T") == nil)
+        #expect(TemporarySuggestions.label(name: "XcodeDistPipeline.~~~zp8GFI", area: "T") != nil)
+        #expect(TemporarySuggestions.label(name: "com.todesktop.230313mzl4w4u92.ShipIt.LhNON9Du", area: "T") != nil)
+        #expect(TemporarySuggestions.label(name: ".107c3d91e4f0d0ac-1.node-gyp", area: "T") != nil)
+        #expect(TemporarySuggestions.label(name: "node-gyp", area: "T") == nil)
         #expect(TemporarySuggestions.label(name: "clang", area: "C") != nil)
         #expect(TemporarySuggestions.label(name: "com.apple.service", area: "C") == nil)
         #expect(TemporarySuggestions.label(name: "com.google.Chrome.code_sign_clone", area: "X") != nil)
@@ -53,6 +59,27 @@ import Testing
         let results = TemporarySuggestions.results(db, root: root.path + "/user", shared: root.path + "/tmp", large: 20 << 20)
         #expect(Set(results.map(\.target.path)) == [root.path + "/user/T/project-copy", root.path + "/tmp/release-build"])
         #expect(results.allSatisfy { $0.target.category == .developer && $0.target.action == .remove })
+    }
+
+    @Test func claudeCodeSessionsAreOfferedOneByOne() throws {
+        let root = URL(fileURLWithPath: Paths.canonical(FileManager.default.temporaryDirectory.path)).appendingPathComponent("ballast-temp-claude-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = "tmp/" + TemporarySuggestions.claudeFolder + "/-Users-me-projects-app/"
+        for (folder, bytes) in [(base + "session-a/scratchpad", 101 << 20), (base + "session-b/tasks", 1 << 20)] {
+            let url = root.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data(count: bytes).write(to: url.appendingPathComponent("data"))
+        }
+        let db = try IndexDB(path: root.appendingPathComponent("index.sqlite").path, mode: .build)
+        try Walker.walk(Paths.onVolume(root.path)) { node in
+            try db.upsert(id: node.local + 1, parent: node.parent < 0 ? nil : node.parent + 1, name: node.name, node: node)
+        }
+        try db.createIndexes()
+        let results = TemporarySuggestions.results(db, root: root.path + "/user", shared: root.path + "/tmp", large: 50 << 20)
+        #expect(results.map(\.target.path) == [root.path + "/" + base + "session-a"])
+        #expect(results.first?.target.name == "Claude Code session files (app): session-a")
+        #expect(TemporarySuggestions.isClaudeSession("/private/tmp/\(TemporarySuggestions.claudeFolder)/p/s"))
+        #expect(!TemporarySuggestions.isClaudeSession("/private/tmp/\(TemporarySuggestions.claudeFolder)/p"))
     }
 
     @Test func sharedTmpOnlyOffersYourOwnItems() throws {

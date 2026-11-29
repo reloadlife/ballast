@@ -157,6 +157,8 @@ enum KnowledgeDeveloper {
               "Modules Go downloaded. The next build downloads what it needs."),
         cache("go.build-cache", "Go build cache", "Library/Caches/go-build", action: .command("go clean -cache"),
               "Compiled packages Go reuses between builds."),
+        cache("golangci-lint.cache", "golangci-lint cache", "Library/Caches/golangci-lint",
+              action: .command("golangci-lint cache clean"), "Lint results golangci-lint reuses between runs."),
         cache("gradle.caches", "Gradle caches", ".gradle/caches",
               "Dependencies and build caches. The next Gradle build downloads and rebuilds what it needs."),
         cache("gradle.wrapper", "Gradle wrapper downloads", ".gradle/wrapper/dists",
@@ -272,6 +274,11 @@ enum KnowledgeDeveloper {
     // MARK: Containers and virtual machines
 
     private static let containerEntries: [KnowledgeEntry] = [
+        KnowledgeEntry(
+            id: "claude.vm-bundles", name: "Claude's Linux VM image", pathPattern: "Library/Application Support/Claude/vm_bundles",
+            owners: ["com.anthropic.claudefordesktop"], kind: .download, verdict: .caution, insideVerdict: .blocked, action: .remove,
+            regenerates: "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it."
+        ),
         virtualMachine("docker.desktop", "Docker Desktop's disk", "Library/Containers/com.docker.docker",
                        owners: ["com.docker.docker"], verdict: .blocked, action: .command(Catalog.dockerPrune),
                        guidance: "Free space with docker system prune, or Docker Desktop › Troubleshoot › Clean / Purge data. The disk file shrinks only after Docker compacts it."),

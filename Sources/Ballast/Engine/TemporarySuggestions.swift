@@ -22,6 +22,10 @@ enum TemporarySuggestions {
             if name.hasPrefix("bunx-") { return "Bun temporary package" }
             if name == "node-compile-cache" { return "Node compilation cache" }
             if name.contains("-deploy-") { return "Temporary deployment working copy" }
+            if name.hasPrefix("instruments"), name.hasSuffix(".ktrace") { return "Instruments recording" }
+            if name.hasPrefix("XcodeDistPipeline.") { return "Xcode export staging" }
+            if name.contains(".ShipIt.") { return "App update staging" }
+            if name.hasPrefix("."), name.hasSuffix(".node-gyp") { return "node-gyp download" }
         case "C":
             if name == "clang" || name == "org.llvm.clang" { return "Clang compilation cache" }
         case "X":
@@ -57,11 +61,37 @@ enum TemporarySuggestions {
         }
         // Only folders you created: /tmp is shared with every account and
         // system service, and the root itself is never offered.
-        for row in children(shared) where row.total >= large && row.err == 0 {
+        for row in children(shared) where row.err == 0 {
             let path = shared + "/" + row.name
-            if isOwnedByUser(path) { found.append(result("Temporary folder: \(row.name)", path, row)) }
+            // Claude Code keeps one folder per session (scratchpad, task
+            // output) under claude-<uid>/<project>/<session>. Offer each
+            // session, so a running one isn't swept up with finished ones.
+            if row.name == claudeFolder {
+                guard isOwnedByUser(path) else { continue }
+                for project in children(path) where project.err == 0 {
+                    let label = project.name.split(separator: "-").last.map(String.init) ?? project.name
+                    for session in children(path + "/" + project.name) where session.total >= claudeSession && session.err == 0 {
+                        found.append(result("Claude Code session files (\(label)): \(session.name)",
+                                            path + "/" + project.name + "/" + session.name, session))
+                    }
+                }
+                continue
+            }
+            if row.total >= large, isOwnedByUser(path) { found.append(result("Temporary folder: \(row.name)", path, row)) }
         }
         return found
+    }
+
+    /// Claude Code's per-user folder in /tmp.
+    static var claudeFolder: String { "claude-\(getuid())" }
+
+    /// A Claude Code session folder this big is worth a look.
+    static let claudeSession: Int64 = 100 << 20
+
+    /// Whether a path is inside one Claude Code session's folder.
+    static func isClaudeSession(_ path: String, shared: String = sharedRoot) -> Bool {
+        let prefix = shared + "/" + claudeFolder + "/"
+        return path.hasPrefix(prefix) && path.dropFirst(prefix.count).split(separator: "/").count >= 2
     }
 
     static func isOwnedByUser(_ path: String) -> Bool {

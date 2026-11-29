@@ -14,7 +14,8 @@ import Testing
     @Test func agentWorktreeFoldersAreListedButGitBookkeepingIsNot() throws {
         let root = URL(fileURLWithPath: Paths.canonical(FileManager.default.temporaryDirectory.path)).appendingPathComponent("ballast-worktrees-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        for folder in [".codex/worktrees/abc/app", "repo/.claude/worktrees/task", "repo/.git/worktrees/task", "notes/worktrees/x"] {
+        for folder in [".codex/worktrees/abc/app", "repo/.claude/worktrees/task", "repo/.git/worktrees/task", "notes/worktrees/x",
+                       "repo/.worktrees/feature", "notes/.worktrees/y"] {
             let url = root.appendingPathComponent(folder)
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             try Data(count: 11 << 20).write(to: url.appendingPathComponent("data"))
@@ -25,7 +26,9 @@ import Testing
         }
         try db.createIndexes()
         let results = AgentWorktrees.results(db)
-        #expect(Set(results.map(\.target.path)) == [root.path + "/.codex/worktrees", root.path + "/repo/.claude/worktrees"])
+        #expect(Set(results.map(\.target.path)) == [root.path + "/.codex/worktrees", root.path + "/repo/.claude/worktrees",
+                                                      root.path + "/repo/.worktrees"])
+        #expect(results.first { $0.target.path.hasSuffix("/repo/.worktrees") }?.target.name == "Worktrees in repo")
         #expect(results.first { $0.target.path.hasSuffix("/repo/.claude/worktrees") }?.target.name == "Claude Code worktrees in repo")
         #expect(results.allSatisfy { $0.target.category == .developer && $0.target.action == nil })
     }
