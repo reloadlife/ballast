@@ -396,6 +396,12 @@ enum KnowledgeDeveloper {
             ),
 
             // Cursor
+            KnowledgeEntry(
+                id: "cursor.sandbox-cache", name: "Cursor sandbox cache",
+                pathPattern: TemporarySuggestions.cursorSandboxKnowledgePattern,
+                owners: cursorOwners, kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Redirected build caches Cursor's sandbox writes (Go, npm, Cargo, pip and similar tools). The next sandboxed command rebuilds them."
+            ),
             cache("cursor.plugin-cache", "Cursor plugin cache", ".cursor/plugins/cache", owners: cursorOwners,
                   "Cached plugin assets Cursor downloads again as needed."),
             KnowledgeEntry(

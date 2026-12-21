@@ -113,6 +113,7 @@ enum Knowledge {
     /// the most components, then the earlier entry. An entry marked
     /// `neverTouch` beats anything more specific inside it.
     static func lookup(path: String, home: String = NSHomeDirectory()) -> KnowledgeMatch? {
+        let path = TemporarySuggestions.normalizeLeadingAlias(path)
         let absolute: Bool
         let prefix: String
         if path.hasPrefix(home + "/") {

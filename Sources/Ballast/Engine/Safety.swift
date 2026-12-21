@@ -170,7 +170,8 @@ enum SafetyCheck {
     static func assess(
         _ path: String, isDirectory: Bool, apps: AppInventory,
         protected: [String] = Preferences.current.protectedFolders,
-        drives: (String) -> DriveFacts? = Drives.facts
+        drives: (String) -> DriveFacts? = Drives.facts,
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory
     ) -> Safety {
         guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {
             return .blocked("Choose an absolute path without parent-directory traversal.")
@@ -192,9 +193,9 @@ enum SafetyCheck {
             return .blocked("\(vcs) holds version history. Use the repository's tools to manage it.")
         }
         let resolvedVerdict = drives(path).map { drive($0, rules: path, isDirectory: isDirectory) }
-            ?? rules(path, isDirectory: isDirectory, apps: apps)
+            ?? rules(path, isDirectory: isDirectory, apps: apps, temporaryDirectory: temporaryDirectory)
         let originalVerdict = drives(original).map { drive($0, rules: original, isDirectory: isDirectory) }
-            ?? rules(original, isDirectory: isDirectory, apps: apps)
+            ?? rules(original, isDirectory: isDirectory, apps: apps, temporaryDirectory: temporaryDirectory)
         let verdict = originalVerdict.level > resolvedVerdict.level ? originalVerdict : resolvedVerdict
         // A running app inside an otherwise removable item (e.g.
         // ~/Applications/Foo.app) must be quit first. This only ever makes
@@ -359,10 +360,10 @@ enum SafetyCheck {
         return .safe("Your own files on \(drive.name).")
     }
 
-    private static func rules(_ path: String, isDirectory: Bool, apps: AppInventory) -> Safety {
+    private static func rules(_ path: String, isDirectory: Bool, apps: AppInventory, temporaryDirectory: String) -> Safety {
         let home = NSHomeDirectory()
         guard path.hasPrefix(home + "/") else {
-            return outsideHome(path, isDirectory: isDirectory, apps: apps)
+            return outsideHome(path, isDirectory: isDirectory, apps: apps, temporaryDirectory: temporaryDirectory)
         }
         let parts = path.dropFirst(home.count + 1).split(separator: "/")
         guard let first = parts.first else { return .blocked("That's your home folder.") }
@@ -383,6 +384,9 @@ enum SafetyCheck {
             }
             if let known, known.level == .blocked { return .blocked(known.reason) }
             return .blocked(bundle.insideReason)
+        }
+        if let verdict = cursorSandboxCache(path, apps: apps, temporaryDirectory: temporaryDirectory) {
+            return verdict
         }
         if let known { return verdict(known, path: path, apps: apps, absolute: false) }
 
@@ -420,9 +424,34 @@ enum SafetyCheck {
         return .safe("Your own files.")
     }
 
+    /// Verdict for the current user's `$TMPDIR/cursor-sandbox-cache` (and
+    /// items inside it). Requires user ownership, waits for Cursor to quit
+    /// while open, and turns safe once Cursor has closed.
+    private static func cursorSandboxCache(_ path: String, apps: AppInventory, temporaryDirectory: String) -> Safety? {
+        guard TemporarySuggestions.isCursorSandboxCache(path, temporaryDirectory: temporaryDirectory)
+            || TemporarySuggestions.isInsideCursorSandboxCache(path, temporaryDirectory: temporaryDirectory) else {
+            return nil
+        }
+        guard TemporarySuggestions.isOwnedByUser(path) else {
+            return .blocked("Temporary files owned by another account or a system service.")
+        }
+        // Prefer the main Cursor app over helper processes so Quit asks Cursor
+        // itself to close cleanly without force-quitting.
+        let bundleID = TemporarySuggestions.cursorBundleID
+        if let cursor = apps.running.first(where: { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame })
+            ?? apps.running.first(where: { $0.bundleID.lowercased().hasPrefix(bundleID + ".") }) {
+            return Safety(
+                level: .quitFirst,
+                reason: "\(cursor.name) is open and uses this (Cursor sandbox cache). Quit it first so nothing breaks.",
+                app: cursor
+            )
+        }
+        return .safe("Cursor sandbox cache. Redirected build caches Cursor's sandbox writes (Go, npm, Cargo, pip and similar tools). The next sandboxed command rebuilds them.")
+    }
+
     /// Location alone isn't a reason to refuse cleanup. Keep actual system
     /// structure and managed data protected, and require review for other files.
-    private static func outsideHome(_ path: String, isDirectory: Bool, apps: AppInventory) -> Safety {
+    private static func outsideHome(_ path: String, isDirectory: Bool, apps: AppInventory, temporaryDirectory: String) -> Safety {
         func inside(_ root: String) -> Bool { path == root || path.hasPrefix(root + "/") }
         let roots: Set<String> = ["/", "/Users", "/Users/Shared", "/Volumes", "/private", "/private/var",
                                   "/private/tmp", "/private/var/tmp", "/private/var/folders", "/opt", "/usr/local", NSHomeDirectory()]
@@ -434,6 +463,11 @@ enum SafetyCheck {
         }
         if inside("/usr") && !inside("/usr/local") { return .blocked("Part of macOS's installed tools and libraries.") }
         if let bundle = libraryBundle(in: path), bundle.isInside { return .blocked(bundle.insideReason) }
+        // Current user's $TMPDIR/cursor-sandbox-cache: per-user generated build
+        // caches that wait for Cursor to quit and turn safe once Cursor closes.
+        if let verdict = cursorSandboxCache(path, apps: apps, temporaryDirectory: temporaryDirectory) {
+            return verdict
+        }
         // Known locations outside home (sound libraries, Bazel output) can
         // be offered, but never as more than caution: they're shared.
         if let known = Knowledge.lookup(path: path) {

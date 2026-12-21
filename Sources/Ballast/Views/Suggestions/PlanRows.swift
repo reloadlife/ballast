@@ -56,7 +56,8 @@ struct PlanGroup: Identifiable, Equatable {
         case .remove:
             let name = (item.path as NSString).lastPathComponent
             if ArtifactKind.allFolderNames.contains(name) || name == "DerivedData" { return .build }
-            if item.path.hasSuffix("/Caches") || item.path.contains("/Caches/") { return .caches }
+            if item.path.hasSuffix("/Caches") || item.path.contains("/Caches/")
+                || name == TemporarySuggestions.cursorSandboxCacheName { return .caches }
             return .files
         }
     }

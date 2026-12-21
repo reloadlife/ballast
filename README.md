@@ -36,7 +36,7 @@ The first scan takes about two minutes on a 500 GB Mac. After that, Ballast keep
 |---|---|
 | **Caches** | `~/Library/Caches`, safe Chrome caches, Electron `Cache.noindex` & `Partitions`, npm, Bun, pnpm, Yarn, pip, uv, Go (`go-build`), Cargo, Gradle, Maven, CocoaPods, logs |
 | **App & media cleaners** | Telegram (temp, caches, downloaded media & Postbox databases), Photos library caches (Spotlight index, thumbnails, compute & analysis caches), SQLite `VACUUM` compaction, forgotten Screen Recordings |
-| **Coding agents & AI models** | Claude Desktop & Claude Code, T3 Code, Codex, Cursor, Antigravity CLI, Grok, AgentHarness VMs, Ollama / Hugging Face / LM Studio / MLX models, agent worktrees, runaway logs & old CLI versions |
+| **Coding agents & AI models** | Claude Desktop & Claude Code, T3 Code, Codex, Cursor (including `$TMPDIR/cursor-sandbox-cache`), Antigravity CLI, Grok, AgentHarness VMs, Ollama / Hugging Face / LM Studio / MLX models, agent worktrees, runaway logs & old CLI versions |
 | **Build output** | `node_modules`, `.next`, `dist`, Rust `target`, `.build`, Flutter `build`, CMake, `.codegraph`, `.vite`, `Pods`, Python venvs, `.terraform`, Git LFS caches and [many more](docs/features.md#suggestions) |
 | **Developer tools** | Xcode DerivedData, per-app Archives, per-device Simulators & MobileAsset runtimes/Metal toolchains, Android unreferenced images & older NDKs, `uv`/`mise`/`asdf`, Homebrew |
 | **Containers and VMs** | Docker & Buildx build caches, unused images (local contexts only, volumes kept), OrbStack, Colima, Lima, Podman, Rancher Desktop |

@@ -30,12 +30,14 @@ extension PlanItem {
     /// command-line status snapshot, so both judge items the same way.
     static func assess(
         name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
-        apps: AppInventory, protected: [String]
+        apps: AppInventory, protected: [String],
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory
     ) -> PlanItem {
         let safety: Safety
         switch action {
         case .remove:
-            safety = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected)
+            safety = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected,
+                                        temporaryDirectory: temporaryDirectory)
         case .command:
             if protected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
                 safety = .blocked("You protected this folder in Settings.")
@@ -79,7 +81,10 @@ extension PlanItem {
     }
 
     /// Item for a suggestion, if it's something Ballast can clean.
-    static func assess(_ result: ScanResult, apps: AppInventory, protected: [String]) -> PlanItem? {
+    static func assess(
+        _ result: ScanResult, apps: AppInventory, protected: [String],
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory
+    ) -> PlanItem? {
         guard let action = result.target.action else { return nil }
         let isDirectory: Bool
         if case .vacuum = action {
@@ -89,7 +94,8 @@ extension PlanItem {
             isDirectory = lstat(result.target.path, &st) == 0 ? (st.st_mode & S_IFMT == S_IFDIR) : true
         }
         return assess(name: result.target.name, path: result.target.path, bytes: result.bytes,
-                      action: action, isDirectory: isDirectory, apps: apps, protected: protected)
+                      action: action, isDirectory: isDirectory, apps: apps, protected: protected,
+                      temporaryDirectory: temporaryDirectory)
     }
 }
 
@@ -130,6 +136,7 @@ enum Cleaner {
         locations: AppLocations = .standard,
         stagingThreshold: Int64 = Cleaner.stagingThreshold,
         stagingRoot: String = Cleaner.stagingRoot,
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory,
         cancel: CancelFlag,
         progress: (Int, PlanItem) -> Void
     ) -> [CleanOutcome] {
@@ -143,7 +150,7 @@ enum Cleaner {
             var moves: [TrashMove] = []
             do {
                 let note = try clean(item, permanently: permanently, apps: apps, protected: protected, kept: kept,
-                                     locations: locations, run: run, moves: &moves)
+                                     locations: locations, temporaryDirectory: temporaryDirectory, run: run, moves: &moves)
                 outcomes.append(CleanOutcome(item: item, error: nil, note: note, moves: moves))
             } catch {
                 // Whatever did reach the Trash can still be put back.
@@ -266,7 +273,7 @@ enum Cleaner {
     /// Returns an optional note for the result screen.
     private static func clean(
         _ item: PlanItem, permanently: Bool, apps: AppInventory, protected: [String], kept: [String],
-        locations: AppLocations, run: Run, moves: inout [TrashMove]
+        locations: AppLocations, temporaryDirectory: String, run: Run, moves: inout [TrashMove]
     ) throws -> String? {
         let fm = FileManager.default
         let home = NSHomeDirectory()
@@ -285,7 +292,8 @@ enum Cleaner {
         switch item.action {
         case .remove:
             // Re-check: an app may have been opened since the item was added.
-            let now = SafetyCheck.assess(item.path, isDirectory: item.isDirectory, apps: apps, protected: protected)
+            let now = SafetyCheck.assess(item.path, isDirectory: item.isDirectory, apps: apps, protected: protected,
+                                         temporaryDirectory: temporaryDirectory)
             if now.level == .blocked || now.level == .quitFirst {
                 throw Failure(message: now.reason)
             }

@@ -111,4 +111,175 @@ import Testing
         #expect(!item.isReady)
         #expect(item.safety.reason.contains("Stop the related"))
     }
+
+    @Test func cursorSandboxCacheIsSuggestedOnceFromTemporaryDirectory() throws {
+        let root = URL(fileURLWithPath: Paths.canonical(FileManager.default.temporaryDirectory.path))
+            .appendingPathComponent("ballast-cursor-sandbox-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tempDir = root.appendingPathComponent("user/T")
+        let cache = tempDir.appendingPathComponent("cursor-sandbox-cache/abc123/go-build")
+        let sibling = tempDir.appendingPathComponent("other-large-temp")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        // Make cursor-sandbox-cache larger than `large` too, to verify it is listed only once.
+        try Data(count: 25 << 20).write(to: cache.appendingPathComponent("cache.bin"))
+        try Data(count: 25 << 20).write(to: sibling.appendingPathComponent("other.bin"))
+
+        let db = try IndexDB(path: root.appendingPathComponent("index.sqlite").path, mode: .build)
+        try Walker.walk(Paths.onVolume(root.path)) { node in
+            try db.upsert(id: node.local + 1, parent: node.parent < 0 ? nil : node.parent + 1, name: node.name, node: node)
+        }
+        try db.createIndexes()
+
+        let results = TemporarySuggestions.results(
+            db, root: root.path + "/user", shared: root.path + "/tmp",
+            temporaryDirectory: tempDir.path, large: 20 << 20, cursorMinimum: 10 << 20
+        )
+        let cursorMatches = results.filter { $0.target.path == tempDir.path + "/cursor-sandbox-cache" }
+        #expect(cursorMatches.count == 1)
+        #expect(cursorMatches.first?.target.name == "Cursor sandbox cache")
+        #expect(cursorMatches.first?.target.category == .caches)
+        #expect(cursorMatches.first?.target.action == .remove)
+        #expect((cursorMatches.first?.bytes ?? 0) >= 25 << 20)
+        // Sibling large temporary item still shows up normally.
+        #expect(results.contains { $0.target.path == sibling.path && $0.target.name == "Large temporary item: other-large-temp" })
+    }
+
+    @Test func cursorSandboxCacheWorksOutsideVarFolders() throws {
+        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("ballast-custom-tmpdir-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = root.appendingPathComponent("cursor-sandbox-cache/hash/go-mod")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(count: 12 << 20).write(to: cache.appendingPathComponent("mod.bin"))
+
+        let db = try IndexDB(path: root.appendingPathComponent("index.sqlite").path, mode: .build)
+        try Walker.walk(Paths.onVolume(root.path)) { node in
+            try db.upsert(id: node.local + 1, parent: node.parent < 0 ? nil : node.parent + 1, name: node.name, node: node)
+        }
+        try db.createIndexes()
+
+        // Pass a non-/var/folders temporaryDirectory: discovery must not depend on hardcoded /var/folders paths.
+        let results = TemporarySuggestions.results(
+            db, root: root.path, shared: root.path + "/shared",
+            temporaryDirectory: root.path, large: 500 << 20, cursorMinimum: 10 << 20
+        )
+        #expect(results.map(\.target.path) == [root.path + "/cursor-sandbox-cache"])
+        #expect(results.first?.target.name == "Cursor sandbox cache")
+        #expect(results.first?.target.category == .caches)
+    }
+
+    @Test func cursorSandboxCacheWaitsForCursorToQuitThenCleansViaTrashWithPutBack() throws {
+        let root = URL(fileURLWithPath: Paths.canonical(FileManager.default.temporaryDirectory.path))
+            .appendingPathComponent("ballast-cursor-safety-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tempDir = root.appendingPathComponent("T")
+        let cache = tempDir.appendingPathComponent("cursor-sandbox-cache")
+        let payload = cache.appendingPathComponent("hash1/go-build/artifact.o")
+        let sibling = tempDir.appendingPathComponent("keep-me.txt")
+        try FileManager.default.createDirectory(at: payload.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("build-cache".utf8).write(to: payload)
+        try Data("sibling".utf8).write(to: sibling)
+
+        let helper = RunningApp(name: "Cursor Helper", bundleID: "com.todesktop.230313mzl4w4u92.helper", pid: 41,
+                                bundlePath: "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app")
+        let cursor = RunningApp(name: "Cursor", bundleID: "com.todesktop.230313mzl4w4u92", pid: 42,
+                                bundlePath: "/Applications/Cursor.app")
+        let chrome = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 43,
+                                bundlePath: "/Applications/Google Chrome.app")
+
+        // While Cursor is running: Quit the app first, preferring the main Cursor app over helpers.
+        let runningCursor = AppInventory(running: [helper, cursor], installed: [])
+        let whileOpen = PlanItem.assess(
+            name: "Cursor sandbox cache", path: cache.path, bytes: 100, action: .remove,
+            isDirectory: true, apps: runningCursor, protected: [], temporaryDirectory: tempDir.path
+        )
+        #expect(whileOpen.safety.level == .quitFirst)
+        #expect(whileOpen.safety.app?.bundleID == "com.todesktop.230313mzl4w4u92")
+        #expect(whileOpen.safety.app?.pid == cursor.pid)
+        #expect(!whileOpen.isReady)
+
+        // Cleaner must refuse deletion if Cursor is open at deletion time.
+        let forced = PlanItem(name: "Cursor sandbox cache", path: cache.path, bytes: 100, action: .remove,
+                              isDirectory: true, safety: .safe("stale"), included: true)
+        let refused = Cleaner.clean([forced], permanently: false, apps: runningCursor, protected: [],
+                                    temporaryDirectory: tempDir.path, cancel: CancelFlag()) { _, _ in }
+        #expect(refused.first?.succeeded == false)
+        #expect(FileManager.default.fileExists(atPath: cache.path))
+
+        // Unrelated running apps do not block it; once Cursor quits it turns safe.
+        let afterQuit = PlanItem.assess(
+            name: "Cursor sandbox cache", path: cache.path, bytes: 100, action: .remove,
+            isDirectory: true, apps: AppInventory(running: [chrome], installed: []),
+            protected: [], temporaryDirectory: tempDir.path
+        )
+        #expect(afterQuit.safety.level == .safe)
+        #expect(afterQuit.isReady)
+        #expect(afterQuit.safety.reason.contains("sandbox"))
+        #expect(PlanGroup.kind(of: afterQuit) == .caches)
+
+        // Un-canonicalized /var/folders/... path also resolves to safe when Cursor is closed.
+        if cache.path.hasPrefix("/private/var/") {
+            let uncanonical = String(cache.path.dropFirst("/private".count))
+            let aliasSafety = SafetyCheck.assess(
+                uncanonical, isDirectory: true, apps: AppInventory(running: [], installed: []),
+                protected: [], temporaryDirectory: tempDir.path
+            )
+            #expect(aliasSafety.level == .safe)
+        }
+
+        // Trash cleanup moves only cursor-sandbox-cache, leaves sibling files intact, and Put Back restores it.
+        let outcomes = Cleaner.clean([afterQuit], permanently: false, apps: AppInventory(running: [], installed: []),
+                                     protected: [], temporaryDirectory: tempDir.path, cancel: CancelFlag()) { _, _ in }
+        #expect(outcomes.first?.succeeded == true)
+        #expect(outcomes.first?.moves.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: cache.path))
+        #expect(FileManager.default.fileExists(atPath: sibling.path))
+
+        var record = try #require(CleanupRecord(outcomes: outcomes, permanent: false))
+        defer {
+            for move in record.pending { try? FileManager.default.removeItem(atPath: move.to) }
+        }
+        let restored = PutBack.run(&record)
+        #expect(restored.restored.count == 1)
+        #expect(restored.problems.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: payload.path))
+    }
+
+    @Test func cursorSandboxCacheRespectsBoundariesAndKnowledge() throws {
+        let root = URL(fileURLWithPath: Paths.canonical(FileManager.default.temporaryDirectory.path))
+            .appendingPathComponent("ballast-cursor-bounds-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tempDir = root.appendingPathComponent("T")
+        let cache = tempDir.appendingPathComponent("cursor-sandbox-cache")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let nobody = AppInventory(running: [], installed: [])
+        // A symlink at cursor-sandbox-cache pointing to a system folder stays blocked.
+        try FileManager.default.createSymbolicLink(atPath: cache.path, withDestinationPath: "/System/Library")
+        #expect(SafetyCheck.assess(cache.path, isDirectory: true, apps: nobody, protected: [],
+                                   temporaryDirectory: tempDir.path).level == .blocked)
+        try FileManager.default.removeItem(at: cache)
+
+        // Recreate as real directory and verify user protection, parent, other users' dirs, and Cursor app data.
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        #expect(SafetyCheck.assess(cache.path, isDirectory: true, apps: nobody, protected: [cache.path],
+                                   temporaryDirectory: tempDir.path).level == .blocked)
+        #expect(SafetyCheck.assess(TemporarySuggestions.userTemporaryDirectory, isDirectory: true,
+                                   apps: nobody, protected: []).level == .blocked)
+        #expect(SafetyCheck.assess("/private/var/folders/other/user/T/cursor-sandbox-cache", isDirectory: true,
+                                   apps: nobody, protected: []).level == .blocked)
+        #expect(SafetyCheck.assess(NSHomeDirectory() + "/Library/Application Support/Cursor", isDirectory: true,
+                                   apps: nobody, protected: []).level == .blocked)
+
+        // Knowledge base recognizes the current user's $TMPDIR/cursor-sandbox-cache (both canonical and /var alias).
+        let livePath = TemporarySuggestions.cursorSandboxCachePath()
+        let entry = try #require(Knowledge.explain(path: livePath))
+        #expect(entry.id == "cursor.sandbox-cache")
+        #expect(entry.owners == ["com.todesktop.230313mzl4w4u92"])
+        #expect(entry.verdict == .quitFirst)
+        if livePath.hasPrefix("/private/var/") {
+            let alias = String(livePath.dropFirst("/private".count))
+            #expect(Knowledge.explain(path: alias)?.id == "cursor.sandbox-cache")
+        }
+    }
 }

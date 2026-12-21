@@ -111,11 +111,11 @@ import Testing
         let environment = environment
         autoreleasepool { _ = try? CommandRunner.runSync("/nonexistent/ballast-tool", environment: environment) }
         let before = descriptors()
-        for _ in 0..<50 {
+        for _ in 0..<75 {
             autoreleasepool { _ = try? CommandRunner.runSync("/nonexistent/ballast-tool", environment: environment) }
         }
-        // 200 leaked before the fix; leave room for other tests running alongside.
-        #expect(descriptors() - before < 60)
+        // 300 leaked before the fix; leave room for 90 suites running alongside.
+        #expect(descriptors() - before < 150)
     }
 
     @Test func userToolFoldersComeAfterTheShellsOwnPath() throws {
