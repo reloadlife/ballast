@@ -178,6 +178,8 @@ struct SystemDataReport: Sendable {
     let hidden: [SystemDataItem]
     let snapshots: [String]
     let purgeable: Int64
+    /// Running processes holding deleted (unlinked) files open (`lsof +L1`).
+    var openDeleted: [OpenDeletedProcess] = []
 
     /// Same figure as the Overview's System Data segment.
     let total: Int64
@@ -191,7 +193,7 @@ enum SystemDataCatalog {
         ("/private/tmp", "Shared temporary folder (/tmp)",
          "Files scripts, builds and command-line tools leave in /tmp. macOS removes items unused for three days."),
         ("/System", "Downloaded macOS assets",
-         "Voices, fonts, language and machine-learning models macOS downloads on demand. It removes them when space runs low."),
+         "Simulator runtimes, Metal toolchains, voices, fonts and machine-learning models macOS downloads on demand. Remove unused Xcode runtimes in Xcode › Settings › Components."),
         ("/Library", "Shared app data",
          "Data for every user on this Mac: simulators, audio libraries, printer drivers, shared frameworks."),
         ("/private/var/db", "System databases & diagnostics",

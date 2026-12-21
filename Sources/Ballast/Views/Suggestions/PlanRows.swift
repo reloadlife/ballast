@@ -52,7 +52,7 @@ struct PlanGroup: Identifiable, Equatable {
         switch item.action {
         case .uninstall: return .apps
         case .emptyTrash: return .trash
-        case .command, .contents: return .caches
+        case .command, .contents, .vacuum: return .caches
         case .remove:
             let name = (item.path as NSString).lastPathComponent
             if ArtifactKind.allFolderNames.contains(name) || name == "DerivedData" { return .build }

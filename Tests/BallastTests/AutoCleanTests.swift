@@ -75,6 +75,14 @@ import Testing
         Case(kind: .vercelOutput, folder: ".vercel/output", markers: [".vercel/project.json"]),
         Case(kind: .vercelOutput, folder: ".vercel/output", markers: [".vercel/output/config.json"]),
         Case(kind: .nitro, folder: ".output", markers: ["package.json"]),
+        Case(kind: .vite, folder: ".vite", markers: ["package.json"]),
+        Case(kind: .reactRouter, folder: ".react-router", markers: ["package.json"]),
+        Case(kind: .openNext, folder: ".open-next", markers: ["package.json"]),
+        Case(kind: .hypothesis, folder: ".hypothesis", markers: ["pyproject.toml"]),
+        Case(kind: .flutterBuild, folder: "build", markers: ["pubspec.yaml"]),
+        Case(kind: .cmakeBuild, folder: "cmake-build-debug", markers: ["CMakeLists.txt"]),
+        Case(kind: .cmakeBuild, folder: "build", markers: ["CMakeLists.txt", "build/CMakeCache.txt"]),
+        Case(kind: .codegraph, folder: ".codegraph", markers: [".codegraph/codegraph.db"]),
     ]
 
     /// Kinds that also need Git to ignore the folder; see `gitIgnoredOutput`.

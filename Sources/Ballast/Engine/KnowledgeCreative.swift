@@ -150,12 +150,56 @@ enum KnowledgeCreative {
 
             // MARK: Photos
             KnowledgeEntry(
+                id: "photos.originals", name: "Photos local originals",
+                pathPattern: "Pictures/*.photoslibrary/originals", owners: ["com.apple.Photos"], kind: .userData,
+                verdict: .blocked,
+                regenerates: "Full-resolution original photos and videos stored on this Mac. Never delete them directly; let iCloud Photos evict local copies safely.",
+                guidance: "Turn on Photos › Settings › iCloud › Optimize Mac Storage so macOS evicts local originals while keeping full-resolution copies in iCloud.",
+                needsFullDiskAccess: true
+            ),
+            KnowledgeEntry(
+                id: "photos.spotlight", name: "Photos search index cache",
+                pathPattern: "Pictures/*.photoslibrary/database/search/Spotlight", owners: ["com.apple.Photos"], kind: .cache,
+                verdict: .caution, action: .contents,
+                regenerates: "Spotlight search and semantic index Photos builds inside the library. Quit Photos before clearing; macOS rebuilds the search index in the background.",
+                guidance: "Quit Photos before clearing so the search index rebuilds cleanly.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
+            ),
+            KnowledgeEntry(
                 id: "photos.derivatives", name: "Photos thumbnails and previews",
                 pathPattern: "Pictures/*.photoslibrary/resources/derivatives", owners: ["com.apple.Photos"], kind: .cache,
-                verdict: .blocked,
-                regenerates: "Smaller copies Photos makes of every picture to show them quickly. Only Photos may change what's inside its library.",
-                guidance: "To free space and keep your photos, turn on Photos › Settings › iCloud › Optimize Mac Storage.",
-                needsFullDiskAccess: true
+                verdict: .caution, action: .contents,
+                regenerates: "Smaller preview and thumbnail copies Photos builds from your originals. Quit Photos before clearing; Photos regenerates them as you browse.",
+                guidance: "Quit Photos before clearing. To also shrink local originals, turn on Photos › Settings › iCloud › Optimize Mac Storage.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
+            ),
+            KnowledgeEntry(
+                id: "photos.resources-caches", name: "Photos compute cache",
+                pathPattern: "Pictures/*.photoslibrary/resources/caches", owners: ["com.apple.Photos"], kind: .cache,
+                verdict: .caution, action: .contents,
+                regenerates: "Temporary compute caches Photos builds inside the library. Quit Photos before clearing; Photos recreates them on demand.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
+            ),
+            KnowledgeEntry(
+                id: "photos.mediaanalysis-caches", name: "Photos media analysis cache",
+                pathPattern: "Pictures/*.photoslibrary/private/com.apple.mediaanalysisd/caches", owners: ["com.apple.Photos"], kind: .cache,
+                verdict: .caution, action: .contents,
+                regenerates: "Video and visual analysis caches built by mediaanalysisd. Rebuilt automatically in the background.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
+            ),
+            KnowledgeEntry(
+                id: "photos.photoanalysis-caches", name: "Photos analysis cache",
+                pathPattern: "Pictures/*.photoslibrary/private/com.apple.photoanalysisd/caches", owners: ["com.apple.Photos"], kind: .cache,
+                verdict: .caution, action: .contents,
+                regenerates: "Memory and face analysis caches built by photoanalysisd. Rebuilt automatically in the background.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
+            ),
+            KnowledgeEntry(
+                id: "photos.cloudsharing-caches", name: "Photos shared albums cache",
+                pathPattern: "Pictures/*.photoslibrary/scopes/cloudsharing/caches", owners: ["com.apple.Photos"], kind: .cache,
+                verdict: .caution, action: .contents,
+                regenerates: "Cached copies of shared album media. Photos downloads them again when you view a shared album.",
+                needsFullDiskAccess: true, allowInsideLibraryBundle: true
             ),
             KnowledgeEntry(
                 id: "photos.caches", name: "Photos' cache", pathPattern: "Library/Containers/com.apple.Photos/Data/Library/Caches",

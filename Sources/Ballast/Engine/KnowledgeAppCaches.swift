@@ -224,10 +224,20 @@ enum AppCaches {
         }
         for group in groups.sorted() { add(group + "/Library/Caches", "Shared cache") }
 
-        // Electron and Chromium apps keep their caches in Application Support.
+        // Electron and Chromium apps keep their caches in Application Support,
+        // including isolated webview Partitions (Claude, T3 Code, Electron previews).
         for key in supportKeys {
+            let appRoot = library + "/Application Support/" + key
             for (folder, label) in chromiumFolders {
-                add(library + "/Application Support/" + key + "/" + folder, label)
+                add(appRoot + "/" + folder, label)
+            }
+            let partitionsRoot = appRoot + "/Partitions"
+            if fs.exists(partitionsRoot) {
+                for partition in fs.children(partitionsRoot).sorted() {
+                    for (folder, label) in chromiumFolders {
+                        add(partitionsRoot + "/" + partition + "/" + folder, "Preview \(label.lowercased())")
+                    }
+                }
             }
         }
 

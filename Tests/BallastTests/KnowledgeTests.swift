@@ -100,7 +100,11 @@ import Testing
         ("/Library/Application Support/Slack/Cache", .safe),
         ("/Library/Application Support/Slack/storage", .blocked),
         ("/Library/Application Support/discord/Code Cache", .safe),
-        ("/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/stable/account-1/postbox/media", .blocked),
+        ("/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/stable/account-1/postbox/media", .caution),
+        ("/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/stable/account-1/postbox/db", .caution),
+        ("/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/stable/account-1/postbox/db/db_sqlite", .blocked),
+        ("/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/stable/accounts-metadata", .blocked),
+        ("/Library/Containers/ru.keepcoder.Telegram/Data/tmp", .safe),
         ("/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media", .caution),
         // Xcode, iPhone and iPad
         ("/Library/Developer/Xcode/macOS DeviceSupport", .safe),

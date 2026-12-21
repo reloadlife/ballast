@@ -36,16 +36,36 @@ extension PlanItem {
         switch action {
         case .remove:
             safety = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected)
-        case .contents, .command:
-            // Emptying a folder, or a tool's own cleanup, can't spare a
-            // protected folder it's inside of. Protected folders inside one
-            // being emptied are kept by the Cleaner.
+        case .command:
             if protected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
                 safety = .blocked("You protected this folder in Settings.")
             } else if case .command(let command) = action {
                 safety = SafetyCheck.command(command)
             } else {
                 safety = .safe("Empties the folder. Anything belonging to an open app is kept.")
+            }
+        case .contents:
+            // Emptying a folder can't spare a protected folder it's inside of.
+            // Protected folders inside one being emptied are kept by the Cleaner.
+            if protected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+                safety = .blocked("You protected this folder in Settings.")
+            } else if let known = Knowledge.lookup(path: path),
+                      let app = apps.runningOwner(of: known.ownerKeys(path: path)) {
+                safety = .quit(app, known.entry.name)
+            } else if let known = Knowledge.lookup(path: path), known.level == .caution {
+                safety = .caution(known.reason)
+            } else {
+                safety = .safe("Empties the folder. Anything belonging to an open app is kept.")
+            }
+        case .vacuum(let owners, let requiresReview):
+            if let verdict = SafetyCheck.userProtection(path, protected: protected) {
+                safety = verdict
+            } else if let app = apps.runningOwner(of: owners) {
+                safety = .quit(app, "this database")
+            } else if requiresReview {
+                safety = .caution("Compacts unused space inside this SQLite database (VACUUM). Close any app using it first; VACUUM can rewrite implicit ROWIDs and needs up to 2× the file size in temporary free space.")
+            } else {
+                safety = .safe("Compacts unused space inside the SQLite database (VACUUM) without deleting any data.")
             }
         case .emptyTrash:
             // Like Finder's, it also empties the Trash on connected drives: say so.
@@ -61,8 +81,15 @@ extension PlanItem {
     /// Item for a suggestion, if it's something Ballast can clean.
     static func assess(_ result: ScanResult, apps: AppInventory, protected: [String]) -> PlanItem? {
         guard let action = result.target.action else { return nil }
+        let isDirectory: Bool
+        if case .vacuum = action {
+            isDirectory = false
+        } else {
+            var st = stat()
+            isDirectory = lstat(result.target.path, &st) == 0 ? (st.st_mode & S_IFMT == S_IFDIR) : true
+        }
         return assess(name: result.target.name, path: result.target.path, bytes: result.bytes,
-                      action: action, isDirectory: true, apps: apps, protected: protected)
+                      action: action, isDirectory: isDirectory, apps: apps, protected: protected)
     }
 }
 
@@ -373,8 +400,21 @@ enum Cleaner {
             return nil
 
         case .command(let command):
+            if command.hasPrefix("docker "), !DockerCleaner.isLocalContext() {
+                throw Failure(message: "Active Docker context points to a remote host. Switch to a local context (`docker context use default` or `orbstack`) before pruning.")
+            }
             try runCommand(command, cancel: run.cancel)
             return nil
+
+        case .vacuum(let owners, _):
+            if let verdict = SafetyCheck.userProtection(item.path, protected: protected) {
+                throw Failure(message: verdict.reason)
+            }
+            if let app = apps.runningOwner(of: owners) {
+                throw Failure(message: "\(app.name) is open and uses this database. Quit it first before compacting.")
+            }
+            let reclaimed = try SQLiteCompaction.vacuum(at: item.path)
+            return reclaimed > 0 ? "Compacted database and reclaimed \(reclaimed.bytes)" : "Database was already compact"
 
         case .uninstall(let bundleID, let data):
             // Re-check: still the same app, still closed, nothing protected.

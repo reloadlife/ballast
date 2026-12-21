@@ -120,9 +120,9 @@ struct CleanupListView: View {
         if permanently {
             return "Deleting permanently can't be undone.\(hasUninstalls ? " Apps still go to the Trash." : "")"
         }
-        let commands = model.readyItems.contains { if case .command = $0.action { true } else { false } }
-        return commands
-            ? "Put Back returns everything but what tool commands clean, until you empty the Trash."
+        let permanentOnly = model.readyItems.contains { $0.action.isAlwaysPermanent }
+        return permanentOnly
+            ? "Put Back returns everything moved to the Trash; commands and database compaction run in place."
             : "Put Back returns everything until you empty the Trash."
     }
 

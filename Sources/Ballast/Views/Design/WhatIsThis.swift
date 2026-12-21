@@ -54,6 +54,7 @@ struct WhatIsThisPanel: View {
     /// The placeholder waits a moment: the lookup is in memory and usually
     /// done first, so the popover doesn't flash a shimmer and resize.
     @State private var showsPlaceholder = false
+    @State private var copiedCommand = false
     /// Previews pass a fixed phase and skip the lookup.
     private let isFixed: Bool
 
@@ -131,6 +132,20 @@ struct WhatIsThisPanel: View {
         section("When it's removed", entry.regenerates)
         if let guidance = entry.guidance {
             section("How to clean it", guidance)
+            if let cmd = Self.firstBacktickCommand(in: guidance) {
+                Button(copiedCommand ? "Copied Command" : "Copy Command",
+                       systemImage: copiedCommand ? "checkmark" : "terminal") {
+                    Finder.copy(cmd)
+                    copiedCommand = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copiedCommand = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(cmd)
+            }
         }
         SafetyMark(level: level, showsTitle: true)
             .font(.callout.weight(.medium))
@@ -168,6 +183,14 @@ struct WhatIsThisPanel: View {
             .lineLimit(2)
             .truncationMode(.middle)
             .textSelection(.enabled)
+    }
+
+    /// Extracts the first backticked terminal command from a guidance sentence.
+    static func firstBacktickCommand(in text: String) -> String? {
+        guard let start = text.firstIndex(of: "`"),
+              let end = text[text.index(after: start)...].firstIndex(of: "`") else { return nil }
+        let cmd = String(text[text.index(after: start)..<end]).trimmingCharacters(in: .whitespaces)
+        return cmd.isEmpty ? nil : cmd
     }
 }
 

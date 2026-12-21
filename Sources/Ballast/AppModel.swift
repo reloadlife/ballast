@@ -225,7 +225,8 @@ struct Verdicts: Sendable {
         }
         func item(for result: ScanResult) -> PlanItem? {
             result.target.action.map {
-                item(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0, isDirectory: true)
+                item(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0,
+                     isDirectory: result.target.isDirectory)
             }
         }
         for stale in input.reassess {
@@ -1005,7 +1006,7 @@ final class AppModel {
     func listItem(for result: ScanResult) -> PlanItem? {
         guard let action = result.target.action else { return nil }
         return makeItem(name: result.target.name, path: result.target.path, bytes: result.bytes,
-                        action: action, isDirectory: true)
+                        action: action, isDirectory: result.target.isDirectory)
     }
 
     /// List item for a folder shown in the Explorer (possibly blocked).
@@ -1833,7 +1834,10 @@ final class AppModel {
     private(set) var systemData: SystemDataReport?
 
     func loadSystemData() async {
-        let volumes = await Task.detached { SystemVolumes.read() }.value
+        async let volumesTask = Task.detached { SystemVolumes.read() }.value
+        async let openDeletedTask = Task.detached { OpenDeletedFiles.scan() }.value
+        let volumes = await volumesTask
+        let openDeleted = await openDeletedTask
         guard let overview else { return }
 
         var onDisk: [SystemDataItem] = []
@@ -1880,6 +1884,7 @@ final class AppModel {
             hidden: hidden.sorted { $0.bytes > $1.bytes },
             snapshots: volumes.snapshots,
             purgeable: volumes.purgeable,
+            openDeleted: openDeleted,
             total: target
         )
     }

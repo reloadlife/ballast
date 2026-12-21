@@ -239,6 +239,24 @@ enum SafetyCheck {
         if command == Catalog.dockerPrune {
             return .caution("Runs `docker system prune`: removes stopped containers, networks no container uses, dangling images and the build cache. Volumes are kept, but anything saved inside a stopped container is lost.")
         }
+        if command == Catalog.dockerImagePrune {
+            return .caution("Runs `docker image prune --all`: removes every image not used by a container. Images download again when needed, and volumes stay untouched.")
+        }
+        if command == Catalog.dockerBuilderPrune {
+            return .safe("Runs `docker builder prune --all`: clears Docker and Buildx build caches. Images and volumes stay untouched.")
+        }
+        if command.contains("lfs prune") {
+            return .caution("Runs `git lfs prune --verify-remote`: removes old local Git LFS objects verified to exist on the remote. Unpushed objects stay untouched.")
+        }
+        if command.hasPrefix("ollama rm ") {
+            return .caution("Runs `\(command)`: removes this Ollama model and frees any blobs no other model uses. Pull it again if you need it.")
+        }
+        if command.hasPrefix("xcrun simctl erase ") {
+            return .caution("Runs `\(command)`: resets all installed apps and data inside this simulator. Quit Simulator first.")
+        }
+        if command.contains("sdkmanager --uninstall") {
+            return .caution("Runs `\(command)`: uninstalls this Android SDK component. Reinstall via Android Studio SDK Manager if needed.")
+        }
         return .safe("Runs `\(command)`, the tool's own cleanup.")
     }
 
@@ -356,9 +374,13 @@ enum SafetyCheck {
         }
 
         // What Ballast knows about this exact location beats every general
-        // rule below, except that nothing inside a library bundle may go.
+        // rule below, except that nothing inside a library bundle may go
+        // unless the entry explicitly marks a regenerable internal cache.
         let known = Knowledge.lookup(path: path, home: home)
         if let bundle = libraryBundle(in: path), bundle.isInside {
+            if let known, known.entry.allowInsideLibraryBundle, known.level != .blocked {
+                return verdict(known, path: path, apps: apps, absolute: false)
+            }
             if let known, known.level == .blocked { return .blocked(known.reason) }
             return .blocked(bundle.insideReason)
         }
@@ -636,12 +658,12 @@ enum SafetyCheck {
 /// Folders named for an app version ("PyCharm2024.2", "AndroidStudio2023.1"),
 /// as JetBrains IDEs and Android Studio keep one per version.
 enum VersionedFolder {
-    /// "PyCharm2024.2" → ("pycharm", [2024, 2]).
+    /// "PyCharm2024.2" → ("pycharm", [2024, 2]); "2.1.353" → ("", [2, 1, 353]).
     static func parse(_ name: String) -> (product: String, version: [Int])? {
         guard let digit = name.firstIndex(where: \.isNumber) else { return nil }
         let product = name[..<digit]
         let numbers = name[digit...].split(separator: ".", omittingEmptySubsequences: false).compactMap { Int($0) }
-        guard !product.isEmpty, product.allSatisfy(\.isLetter), numbers.count >= 2,
+        guard product.allSatisfy(\.isLetter), numbers.count >= 2,
               numbers.count == name[digit...].split(separator: ".", omittingEmptySubsequences: false).count else { return nil }
         return (product.lowercased(), numbers)
     }

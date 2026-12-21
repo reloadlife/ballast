@@ -9,10 +9,11 @@ import Foundation
 enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case nodeModules, next, nuxt, svelteKit, angular, turbo, parcel
     case nx, astro, docusaurus, expo, vercelOutput, wrangler, coverage
-    case jsBuild, nitro, storybook, composerVendor
+    case jsBuild, nitro, storybook, composerVendor, vite, reactRouter, openNext
     case rustTarget, mavenTarget, gradleBuild, gradleCache, androidCxx
-    case pythonVenv, pythonCache, pythonToolCache, tox
-    case swiftBuild, pods, carthageBuild, dartTool, zigCache, terraform
+    case pythonVenv, pythonCache, pythonToolCache, tox, hypothesis
+    case swiftBuild, pods, carthageBuild, dartTool, flutterBuild, zigCache, terraform
+    case cmakeBuild, codegraph
     case dotnet, elixir, haskell
 
     var id: String { rawValue }
@@ -38,6 +39,9 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .nitro: [".output"]
         case .storybook: ["storybook-static"]
         case .composerVendor: ["vendor"]
+        case .vite: [".vite"]
+        case .reactRouter: [".react-router"]
+        case .openNext: [".open-next"]
         case .rustTarget, .mavenTarget: ["target"]
         case .gradleBuild: ["build"]
         case .gradleCache: [".gradle"]
@@ -46,12 +50,16 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pythonCache: ["__pycache__"]
         case .pythonToolCache: [".pytest_cache", ".mypy_cache", ".ruff_cache"]
         case .tox: [".tox"]
+        case .hypothesis: [".hypothesis"]
         case .swiftBuild: [".build"]
         case .pods: ["Pods"]
         case .carthageBuild: ["Build"]
         case .dartTool: [".dart_tool"]
+        case .flutterBuild: ["build"]
         case .zigCache: [".zig-cache", "zig-cache"]
         case .terraform: [".terraform"]
+        case .cmakeBuild: ["build", "cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinfo", "cmake-build-minsizerel"]
+        case .codegraph: [".codegraph"]
         case .dotnet: ["bin", "obj"]
         case .elixir: ["_build", "deps"]
         case .haskell: [".stack-work", "dist-newstyle"]
@@ -96,6 +104,9 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .nitro: "Nuxt & Nitro server output"
         case .storybook: "Storybook builds"
         case .composerVendor: "Composer packages"
+        case .vite: "Vite caches"
+        case .reactRouter: "React Router builds"
+        case .openNext: "OpenNext builds"
         case .rustTarget: "Rust targets"
         case .mavenTarget: "Maven targets"
         case .gradleBuild: "Gradle builds"
@@ -105,12 +116,16 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pythonCache: "Python bytecode"
         case .pythonToolCache: "pytest, mypy & Ruff caches"
         case .tox: "tox environments"
+        case .hypothesis: "Hypothesis test caches"
         case .swiftBuild: "Swift package builds"
         case .pods: "CocoaPods"
         case .carthageBuild: "Carthage builds"
         case .dartTool: "Dart & Flutter tools"
+        case .flutterBuild: "Flutter & Dart builds"
         case .zigCache: "Zig caches"
         case .terraform: "Terraform providers"
+        case .cmakeBuild: "CMake builds"
+        case .codegraph: "CodeGraph indexes"
         case .dotnet: ".NET builds"
         case .elixir: "Elixir builds & deps"
         case .haskell: "Haskell builds"
@@ -130,6 +145,9 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .jsBuild, .nitro: "the next build"
         case .storybook: "build-storybook"
         case .composerVendor: "composer install"
+        case .vite: "the next Vite dev or build"
+        case .reactRouter: "the next React Router dev or build"
+        case .openNext: "the next OpenNext build"
         case .rustTarget: "cargo build"
         case .mavenTarget: "mvn package"
         case .gradleBuild, .gradleCache, .androidCxx: "the next Gradle build"
@@ -137,12 +155,16 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .pythonCache: "running the code again"
         case .pythonToolCache: "the next test, type check or lint"
         case .tox: "the next tox run"
+        case .hypothesis: "the next Hypothesis test run"
         case .swiftBuild: "swift build"
         case .pods: "pod install"
         case .carthageBuild: "carthage build"
         case .dartTool: "flutter pub get"
+        case .flutterBuild: "flutter build or flutter run"
         case .zigCache: "zig build"
         case .terraform: "terraform init"
+        case .cmakeBuild: "cmake --build"
+        case .codegraph: "codegraph index"
         case .dotnet: "dotnet build"
         case .elixir: "mix deps.get and mix compile"
         case .haskell: "stack build or cabal build"
@@ -152,17 +174,19 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .nodeModules, .next, .nuxt, .svelteKit, .angular, .turbo, .parcel,
-             .nx, .astro, .docusaurus, .expo, .vercelOutput, .jsBuild, .nitro, .storybook: "shippingbox"
+             .nx, .astro, .docusaurus, .expo, .vercelOutput, .jsBuild, .nitro, .storybook,
+             .vite, .reactRouter, .openNext: "shippingbox"
         case .wrangler: "cloud"
         case .coverage: "checklist"
-        case .rustTarget: "gearshape.2"
+        case .rustTarget, .cmakeBuild: "gearshape.2"
         case .mavenTarget, .gradleBuild, .gradleCache, .androidCxx: "cup.and.saucer"
-        case .pythonVenv, .pythonCache, .pythonToolCache, .tox: "chevron.left.forwardslash.chevron.right"
+        case .pythonVenv, .pythonCache, .pythonToolCache, .tox, .hypothesis: "chevron.left.forwardslash.chevron.right"
         case .swiftBuild: "swift"
         case .pods, .carthageBuild: "apple.logo"
-        case .dartTool: "bird"
+        case .dartTool, .flutterBuild: "bird"
         case .zigCache: "bolt"
         case .terraform: "cloud"
+        case .codegraph: "point.3.connected.trianglepath.dotted"
         case .dotnet, .elixir, .haskell, .composerVendor: "curlybraces"
         }
     }
@@ -237,12 +261,20 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case ".output": return beside("package.json", "nuxt.config.ts", "nuxt.config.js", "nitro.config.ts") ? .nitro : nil
         case "storybook-static": return beside("package.json") && gitIgnores(dir) ? .storybook : nil
         case "vendor": return beside("composer.json") && gitIgnores(dir) ? .composerVendor : nil
+        case ".vite": return beside("package.json", "vite.config.ts", "vite.config.js", "vite.config.mjs") ? .vite : nil
+        case ".react-router": return beside("package.json") ? .reactRouter : nil
+        case ".open-next": return beside("package.json") ? .openNext : nil
         case "target":
             if beside("Cargo.toml") { return .rustTarget }
             return beside("pom.xml") ? .mavenTarget : nil
         case "build":
             if beside("build.gradle", "build.gradle.kts") { return .gradleBuild }
+            if beside("pubspec.yaml") { return .flutterBuild }
+            if beside("CMakeLists.txt") && (inside("CMakeCache.txt") || gitIgnores(dir)) { return .cmakeBuild }
             return beside("package.json") && gitIgnores(dir) ? .jsBuild : nil
+        case "cmake-build-debug", "cmake-build-release", "cmake-build-relwithdebinfo", "cmake-build-minsizerel":
+            return beside("CMakeLists.txt") ? .cmakeBuild : nil
+        case ".codegraph": return inside("codegraph.db") || beside(".git") ? .codegraph : nil
         case ".gradle": return beside("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts") ? .gradleCache : nil
         case ".cxx": return beside("build.gradle", "build.gradle.kts") ? .androidCxx : nil
         case ".venv", "venv": return inside("pyvenv.cfg") ? .pythonVenv : nil
@@ -251,6 +283,7 @@ enum ArtifactKind: String, CaseIterable, Codable, Identifiable, Sendable {
             // Each tool tags its cache with a CACHEDIR.TAG, wherever it ran.
             return inside("CACHEDIR.TAG") ? .pythonToolCache : nil
         case ".tox": return beside("tox.ini", "pyproject.toml", "setup.py", "setup.cfg") ? .tox : nil
+        case ".hypothesis": return beside("pyproject.toml", "pytest.ini", "setup.py", "setup.cfg", "tox.ini") ? .hypothesis : nil
         case ".build": return beside("Package.swift") ? .swiftBuild : nil
         case "Pods": return beside("Podfile") ? .pods : nil
         case "Build": return within("Carthage", project: "Cartfile", "Cartfile.resolved") ? .carthageBuild : nil

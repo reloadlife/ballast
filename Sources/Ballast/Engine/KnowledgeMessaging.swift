@@ -41,17 +41,73 @@ enum KnowledgeMessaging {
 
             // MARK: Telegram
             KnowledgeEntry(
+                id: "telegram.container-tmp", name: "Telegram temporary files",
+                pathPattern: "Library/Containers/ru.keepcoder.Telegram/Data/tmp", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .contents,
+                regenerates: "Temporary exports and media previews Telegram left in its container. Telegram recreates what it needs."
+            ),
+            KnowledgeEntry(
+                id: "telegram.lottie", name: "Telegram sticker animation cache",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/lottie-animations", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Cached animated sticker frames. Telegram renders them again on demand."
+            ),
+            KnowledgeEntry(
+                id: "telegram.logs", name: "Telegram logs",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/logs", owners: telegram,
+                kind: .log, verdict: .quitFirst, action: .remove,
+                regenerates: "Diagnostic logs Telegram writes while running."
+            ),
+            KnowledgeEntry(
+                id: "telegram.temp", name: "Telegram shared temp files",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/temp", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .contents,
+                regenerates: "Temporary scratch files Telegram writes while running."
+            ),
+            KnowledgeEntry(
+                id: "telegram.wallpapers", name: "Telegram cached wallpapers",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/Wallpapers", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Chat backgrounds Telegram downloaded. It downloads them again when needed."
+            ),
+            KnowledgeEntry(
+                id: "telegram.account-cached", name: "Telegram account cache",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/*/cached", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Account cache files Telegram rebuilds automatically."
+            ),
+            KnowledgeEntry(
+                id: "telegram.sound-cache", name: "Telegram sound cache",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/*/loom-plugins/sound-cache", owners: telegram,
+                kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Cached audio previews Telegram rebuilds when needed."
+            ),
+            KnowledgeEntry(
+                id: "telegram.accounts-metadata", name: "Telegram sign-in metadata",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/accounts-metadata", owners: telegram,
+                kind: .userData, verdict: .blocked,
+                regenerates: "Account list and session metadata. Removing it signs you out of every Telegram account.",
+                guidance: "Manage signed-in accounts inside Telegram."
+            ),
+            KnowledgeEntry(
                 id: "telegram.media", name: "Telegram's downloaded media",
                 pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/*/postbox/media", owners: telegram,
-                kind: .download, verdict: .blocked,
-                regenerates: "Photos, videos and files Telegram downloaded from chats. They download again from Telegram, but removing them here confuses its database.",
-                guidance: "Telegram › Settings › Data and Storage › Storage Usage › Clear cache."
+                kind: .download, verdict: .caution, action: .contents,
+                regenerates: "Photos, videos and files Telegram cached from chats. Telegram downloads them again from its servers when you view them.",
+                guidance: "Quit Telegram first, or use Telegram › Settings › Data and Storage › Storage Usage › Clear cache."
+            ),
+            KnowledgeEntry(
+                id: "telegram.db", name: "Telegram's local chat database",
+                pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram/*/*/postbox/db", owners: telegram,
+                kind: .cache, verdict: .caution, insideVerdict: .blocked, action: .remove,
+                regenerates: "Telegram's local message cache database (Postbox). Removing it while Telegram is quit resets the cache and re-syncs cloud chats from Telegram's servers on next launch; secret chats and unsent drafts are local only and will be lost.",
+                guidance: "Quit Telegram completely before removing. Cloud chats re-sync automatically; secret chats and unsent drafts cannot be recovered."
             ),
             KnowledgeEntry(
                 id: "telegram.data", name: "Telegram's chats and media",
                 pathPattern: "Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram", owners: telegram,
                 kind: .userData, verdict: .blocked,
-                regenerates: "Your chats, sign-in and downloaded media. Media comes back from Telegram's servers, but only Telegram can clear it consistently.",
+                regenerates: "Your Telegram accounts, sign-in keys and local storage. Clean individual caches, downloaded media or databases instead.",
                 guidance: "Telegram › Settings › Data and Storage › Storage Usage › Clear cache."
             ),
 

@@ -39,9 +39,24 @@ enum KnowledgeApps {
             kind: .appSupport, verdict: .caution, action: .remove,
             regenerates: "Local storage, databases and cookies of web pages shown inside the app. Removing it signs you out and can lose offline data."
         ),
+        KnowledgeEntry(
+            id: "logi.lghub-cache", name: "Logitech G HUB cache",
+            pathPattern: "/Library/Application Support/Logi/LGHUB/cache",
+            owners: ["com.logi.ghub"], kind: .cache, verdict: .caution, action: .contents,
+            regenerates: "Cached device assets and update packages downloaded by Logitech G HUB. Often owned by root.",
+            guidance: "Quit Logitech G HUB first. If owned by root, clear in Terminal with `sudo rm -rf '/Library/Application Support/Logi/LGHUB/cache/'*`."
+        ),
+        KnowledgeEntry(
+            id: "logi.optionsplus-cache", name: "Logi Options+ cache",
+            pathPattern: "/Library/Application Support/Logi/LogiOptionsPlus/cache",
+            owners: ["com.logi.optionsplus"], kind: .cache, verdict: .caution, action: .contents,
+            regenerates: "Cached device assets and firmware packages downloaded by Logi Options+. Often owned by root.",
+            guidance: "Quit Logi Options+ first. If owned by root, clear in Terminal with `sudo rm -rf '/Library/Application Support/Logi/LogiOptionsPlus/cache/'*`."
+        ),
     ]
         + chromiumCaches("app.support", root: "Library/Application Support/*")
         + chromiumCaches("app.support-profile", root: "Library/Application Support/*/*")
+        + chromiumCaches("app.support-partition", root: "Library/Application Support/*/Partitions/*")
         + chromiumCaches("app.support-vendor-profile", root: "Library/Application Support/*/*/*")
         + chromiumCaches("app.container-support", root: "Library/Containers/*/Data/Library/Application Support/*")
 }

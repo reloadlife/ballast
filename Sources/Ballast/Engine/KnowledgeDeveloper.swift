@@ -47,7 +47,7 @@ enum KnowledgeDeveloper {
     }
 
     static let entries: [KnowledgeEntry] = xcodeEntries + androidEntries + packageEntries + buildEntries
-        + modelEntries + containerEntries
+        + modelEntries + agentEntries + containerEntries
 
     // MARK: Xcode and simulators
 
@@ -103,6 +103,20 @@ enum KnowledgeDeveloper {
             regenerates: "iOS, watchOS, tvOS and visionOS runtimes for simulators, mounted from disk images.",
             guidance: "Remove runtimes in Xcode › Settings › Components."
         ),
+        KnowledgeEntry(
+            id: "simulator.mobileasset-runtimes", name: "iOS Simulator runtime images",
+            pathPattern: "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime",
+            owners: simulator, kind: .download, verdict: .blocked, action: .command("xcrun simctl runtime delete --unusable"),
+            regenerates: "Downloaded iOS simulator runtime disk images stored by macOS MobileAsset (often 8+ GB each).",
+            guidance: "Remove unused runtimes in Xcode › Settings › Components, or run `xcrun simctl runtime list` and `xcrun simctl runtime delete <id>`."
+        ),
+        KnowledgeEntry(
+            id: "xcode.metal-toolchain", name: "Xcode Metal toolchain images",
+            pathPattern: "/System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain",
+            owners: xcode, kind: .download, verdict: .blocked,
+            regenerates: "Downloaded Metal compiler toolchains stored by macOS MobileAsset. Older versions can accumulate across Xcode updates.",
+            guidance: "Remove unused toolchains in Xcode › Settings › Components."
+        ),
     ]
 
     // MARK: Android
@@ -120,6 +134,20 @@ enum KnowledgeDeveloper {
             guidance: "Android Studio › Device Manager deletes them one by one."
         ),
         cache("android.cache", "Android SDK cache", ".android/cache", "Downloads the Android tools fetch again."),
+        KnowledgeEntry(
+            id: "android.ndk", name: "Android NDK version", pathPattern: "Library/Android/sdk/ndk/*",
+            kind: .download, verdict: .caution, action: .remove,
+            regenerates: "An Android NDK toolchain version. Older versions beside a newer one are usually unused unless an older project pins them.",
+            guidance: "Manage NDK versions in Android Studio › SDK Manager › SDK Tools.",
+            olderVersionsSafe: true
+        ),
+        KnowledgeEntry(
+            id: "android.build-tools", name: "Android SDK build-tools version",
+            pathPattern: "Library/Android/sdk/build-tools/*", kind: .download, verdict: .caution, action: .remove,
+            regenerates: "An Android SDK build-tools version. Older versions beside a newer one can be reinstalled via SDK Manager if needed.",
+            guidance: "Manage build-tools in Android Studio › SDK Manager › SDK Tools.",
+            olderVersionsSafe: true
+        ),
     ]
 
     // MARK: Package managers and toolchains
@@ -182,6 +210,12 @@ enum KnowledgeDeveloper {
         toolVersions("nvm.versions", "A Node.js version (nvm)", ".nvm/versions/node/*", "nvm uninstall <version> removes one cleanly."),
         cache("nvm.cache", "nvm download cache", ".nvm/.cache", "Node.js downloads nvm keeps. It downloads them again when needed."),
         toolVersions("fnm.versions", "A Node.js version (fnm)", ".local/share/fnm/node-versions/*", "fnm uninstall <version> removes one cleanly."),
+        toolVersions("uv.python", "A Python version (uv)", ".local/share/uv/python/*", "uv python uninstall <version> removes one cleanly."),
+        toolVersions("mise.installs", "A tool version (mise)", ".local/share/mise/installs/*/*", "mise uninstall <tool>@<version> removes one cleanly."),
+        cache("mise.downloads", "mise download cache", ".local/share/mise/downloads", "Archives mise downloaded when installing tools."),
+        cache("mise.cache", "mise cache", "Library/Caches/mise", "Cached tool metadata and downloads mise recreates when needed."),
+        toolVersions("asdf.installs", "A tool version (asdf)", ".asdf/installs/*/*", "asdf uninstall <plugin> <version> removes one cleanly."),
+        toolVersions("pipx.venvs", "A pipx tool environment", ".local/pipx/venvs/*", "pipx uninstall <package> removes one cleanly."),
         toolVersions("conda.envs", "A conda environment", "*conda*/envs/*", "conda env remove --name <name> removes one cleanly."),
         toolVersions("conda.envs-forge", "A conda environment", "*forge3/envs/*", "conda env remove --name <name> removes one cleanly."),
         KnowledgeEntry(
@@ -269,7 +303,173 @@ enum KnowledgeDeveloper {
               "Speech-recognition models Whisper downloaded. They download again when used."),
         model("models.ollama", "Ollama models", ".ollama/models", owners: ["com.electron.ollama", "Ollama"],
               "Models you pulled with Ollama. You'd have to pull them again to use them."),
+        model("models.mlx", "MLX models", ".cache/mlx",
+              "Apple Silicon MLX model weights downloaded locally. They download again when needed."),
     ]
+
+    // MARK: AI coding agents (Claude, T3 Code, Codex, Cursor, Gemini, Grok, OpenCode)
+
+    private static let claudeOwners = ["com.anthropic.claudefordesktop"]
+    private static let t3Owners = ["com.t3code.app", "t3code", "T3 Code"]
+    private static let cursorOwners = ["com.todesktop.230313mzl4w4u92"]
+    private static let codexOwners = ["com.openai.codex", "Codex"]
+
+    private static let agentEntries: [KnowledgeEntry] =
+        Knowledge.electron("claude.desktop", "Claude", root: "Library/Application Support/Claude", owners: claudeOwners,
+                           extra: [("logs", "logs")])
+        + Knowledge.electron("t3code.v2", "T3 Code", root: "Library/Application Support/t3code-v2", owners: t3Owners)
+        + Knowledge.electron("t3code.alpha", "T3 Code", root: "Library/Application Support/T3 Code (Alpha)", owners: t3Owners)
+        + [
+            // Claude Code & Claude Desktop
+            KnowledgeEntry(
+                id: "claude.scratch-workspaces", name: "Claude scratch workspaces",
+                pathPattern: "Library/Application Support/Claude/scratch-workspaces", owners: claudeOwners,
+                kind: .cache, verdict: .caution, action: .remove,
+                regenerates: "Temporary workspaces Claude Desktop created for tasks. Active sessions may still reference them."
+            ),
+            KnowledgeEntry(
+                id: "claude.code-sessions", name: "Claude Desktop Code sessions",
+                pathPattern: "Library/Application Support/Claude/claude-code-sessions", owners: claudeOwners,
+                kind: .cache, verdict: .caution, action: .remove,
+                regenerates: "Session state Claude Desktop kept for Claude Code runs. Removing it clears past session previews."
+            ),
+            KnowledgeEntry(
+                id: "claude.code-fixed", name: "Claude Code runtime copies",
+                pathPattern: "Library/Application Support/Claude/claude-code-fixed", owners: claudeOwners,
+                kind: .download, verdict: .caution, action: .remove,
+                regenerates: "Pinned Claude Code runtime binaries Claude Desktop downloaded. Claude downloads them again if needed."
+            ),
+            KnowledgeEntry(
+                id: "claude.cli-versions", name: "Claude Code CLI version",
+                pathPattern: ".local/share/claude/versions/*", kind: .download, verdict: .blocked,
+                regenerates: "A downloaded Claude Code binary. Older versions beside the newest one are left over after upgrades.",
+                olderVersionsSafe: true
+            ),
+            KnowledgeEntry(
+                id: "claude.project-history", name: "Claude Code project transcripts",
+                pathPattern: ".claude/projects/*", kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Saved conversation transcripts and tool logs for one project. Removing it clears Claude Code's session history for that project."
+            ),
+
+            // T3 Code
+            cache("t3code.updater", "T3 Code updater cache", "Library/Caches/t3code-updater", owners: t3Owners,
+                  "Downloaded T3 Code installers left behind by the auto-updater."),
+            cache("t3code.caches", "T3 Code caches", ".t3/caches", owners: t3Owners, action: .contents,
+                  "Cached tool data and worktree checkouts T3 Code rebuilds when needed."),
+            KnowledgeEntry(
+                id: "t3code.logs", name: "T3 Code logs", pathPattern: ".t3/userdata/logs", owners: t3Owners,
+                kind: .log, verdict: .quitFirst, action: .contents,
+                regenerates: "Server and provider logs T3 Code writes as it runs."
+            ),
+            KnowledgeEntry(
+                id: "t3code.recovery", name: "T3 Code recovery snapshot", pathPattern: ".t3/recovery/*", owners: t3Owners,
+                kind: .backup, verdict: .caution, action: .remove,
+                regenerates: "A recovery backup T3 Code saved during an upgrade or maintenance run. It isn't recreated once removed."
+            ),
+            KnowledgeEntry(
+                id: "t3code.legacy-db", name: "T3 Code legacy v1 database", pathPattern: ".t3/userdata/state.sqlite",
+                owners: t3Owners, kind: .backup, verdict: .caution, action: .remove,
+                regenerates: "Old T3 Code v1 state database superseded by statev2.sqlite. Removing it frees space without affecting v2 threads."
+            ),
+            KnowledgeEntry(
+                id: "t3code.antigravity-logs", name: "T3 Code agent run logs",
+                pathPattern: ".t3/userdata/providers/antigravity/*/antigravity-acp/brain/*/.system_generated",
+                owners: t3Owners, kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Generated tool output and task logs from an agent conversation. Removing them frees space while keeping the workspace intact."
+            ),
+
+            // Codex
+            KnowledgeEntry(
+                id: "codex.archived-sessions", name: "Codex archived sessions", pathPattern: ".codex/archived_sessions",
+                owners: codexOwners, kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Archived Codex session rollouts and transcripts. Removing them clears old history permanently."
+            ),
+            KnowledgeEntry(
+                id: "codex.sessions", name: "Codex session transcripts", pathPattern: ".codex/sessions",
+                owners: codexOwners, kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Saved Codex session rollouts. Removing them clears session history."
+            ),
+            KnowledgeEntry(
+                id: "codex.packages", name: "Codex downloaded packages", pathPattern: ".codex/packages",
+                owners: codexOwners, kind: .download, verdict: .caution, action: .remove,
+                regenerates: "Standalone and daemon packages Codex downloaded. Codex downloads what it needs again."
+            ),
+
+            // Cursor
+            cache("cursor.plugin-cache", "Cursor plugin cache", ".cursor/plugins/cache", owners: cursorOwners,
+                  "Cached plugin assets Cursor downloads again as needed."),
+            KnowledgeEntry(
+                id: "cursor.projects", name: "Cursor project agent history", pathPattern: ".cursor/projects/*",
+                owners: cursorOwners, kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Saved Cursor agent transcripts and indexing data for one project."
+            ),
+            KnowledgeEntry(
+                id: "cursor.agent-versions", name: "Cursor Agent CLI version",
+                pathPattern: ".local/share/cursor-agent/versions/*", owners: cursorOwners, kind: .download,
+                verdict: .blocked,
+                regenerates: "A downloaded Cursor Agent binary. Older versions beside the newest one are left over after upgrades.",
+                olderVersionsSafe: true
+            ),
+
+            // Gemini / Antigravity CLI
+            KnowledgeEntry(
+                id: "gemini.brain-logs", name: "Antigravity CLI agent logs",
+                pathPattern: ".gemini/antigravity-cli/brain/*/.system_generated", kind: .log, verdict: .caution,
+                action: .remove,
+                regenerates: "Generated step outputs and task logs from an Antigravity CLI conversation."
+            ),
+            KnowledgeEntry(
+                id: "local.bin-old", name: "Old CLI upgrade backup", pathPattern: ".local/bin/*.old",
+                kind: .download, verdict: .safe, action: .remove,
+                regenerates: "Previous binary kept during a self-update. The current binary beside it stays untouched."
+            ),
+
+            // Grok
+            cache("grok.downloads", "Grok CLI downloads", ".grok/downloads",
+                  "Old Grok CLI release binaries left behind after updates."),
+            cache("grok.marketplace-cache", "Grok marketplace cache", ".grok/marketplace-cache",
+                  "Cached plugin metadata Grok downloads again when needed."),
+            KnowledgeEntry(
+                id: "grok.daemon-sessions", name: "Grok daemon sessions", pathPattern: ".grok/agent-host-daemon/sessions",
+                kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Saved session transcripts from Grok's background agent daemon."
+            ),
+            KnowledgeEntry(
+                id: "grok.sessions", name: "Grok sessions", pathPattern: ".grok/sessions",
+                kind: .log, verdict: .caution, action: .remove,
+                regenerates: "Saved Grok CLI session transcripts."
+            ),
+
+            // Cloud Code
+            cache("cloud-code.lsp-logs", "Cloud Code LSP logs", "Library/Application Support/cloud-code/duet-ai-lsp/logs",
+                  "Diagnostic logs written by Cloud Code's language server."),
+            KnowledgeEntry(
+                id: "cloud-code.versions", name: "Cloud Code CLI version",
+                pathPattern: "Library/Application Support/cloud-code/bin/versions/*", kind: .download,
+                verdict: .blocked,
+                regenerates: "A downloaded Cloud Code binary. Older versions beside the newest one are left over after upgrades.",
+                olderVersionsSafe: true
+            ),
+
+            // AgentHarness VM cache & rollback images
+            cache("agentharness.cache", "AgentHarness cache", "Library/Application Support/AgentHarness/cache",
+                  "Cached packs and assets AgentHarness downloads again when needed."),
+            KnowledgeEntry(
+                id: "agentharness.vm-before-update", name: "AgentHarness pre-update VM backup",
+                pathPattern: "Library/Application Support/AgentHarness/vm/*-before-update*",
+                kind: .backup, verdict: .caution, action: .remove,
+                regenerates: "A rollback copy of the AgentHarness VM disk saved before an update. The active disk.raw stays untouched."
+            ),
+            KnowledgeEntry(
+                id: "agentharness.vm-plugin-install", name: "AgentHarness staging VM image",
+                pathPattern: "Library/Application Support/AgentHarness/vm/*.plugin-install",
+                kind: .backup, verdict: .caution, action: .remove,
+                regenerates: "A staging copy of the AgentHarness base VM image left over from plugin installation. The active disk.raw and base.raw stay untouched."
+            ),
+            virtualMachine("agentharness.vm", "AgentHarness virtual machine", "Library/Application Support/AgentHarness/vm",
+                           verdict: .blocked,
+                           guidance: "Clean pre-update or staging disk copies instead of removing the active disk.raw."),
+        ]
 
     // MARK: Containers and virtual machines
 

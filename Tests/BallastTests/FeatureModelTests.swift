@@ -362,9 +362,13 @@ private struct IndexedFolder {
         #expect(verdict.reason.contains("Delete Generated Library Files"))
         let previews = home + "/Pictures/Photos Library.photoslibrary/resources/derivatives"
         #expect(Knowledge.lookup(path: previews)?.entry.id == "photos.derivatives")
-        #expect(SafetyCheck.assess(previews, isDirectory: true, apps: nobody, protected: []).level == .blocked)
+        #expect(SafetyCheck.assess(previews, isDirectory: true, apps: nobody, protected: []).level == .caution)
+        let originals = home + "/Pictures/Photos Library.photoslibrary/originals"
+        #expect(Knowledge.lookup(path: originals)?.entry.id == "photos.originals")
+        #expect(SafetyCheck.assess(originals, isDirectory: true, apps: nobody, protected: []).level == .blocked)
         let photos = RunningApp(name: "Photos", bundleID: "com.apple.Photos", pid: 1, bundlePath: "/System/Applications/Photos.app")
         let open = AppInventory(running: [photos], installed: [])
+        #expect(SafetyCheck.assess(previews, isDirectory: true, apps: open, protected: []).level == .quitFirst)
         #expect(SafetyCheck.assess(home + "/Library/Containers/com.apple.Photos/Data/Library/Caches", isDirectory: true,
                                    apps: open, protected: []).level == .quitFirst)
     }

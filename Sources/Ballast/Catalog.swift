@@ -55,6 +55,9 @@ enum CleanAction: Hashable, Sendable {
     case emptyTrash
     /// Let the owning tool clean up after itself (npm, go, brew…).
     case command(String)
+    /// Compact a SQLite database in place (`VACUUM`) without deleting data.
+    /// Unknown/discovered databases set `requiresReview: true` so they need a tick.
+    case vacuum(owners: [String], requiresReview: Bool = false)
     /// Move an app and its data (see `AppData`) to the Trash.
     case uninstall(bundleID: String, data: [String])
 
@@ -64,15 +67,16 @@ enum CleanAction: Hashable, Sendable {
         case .contents: "tray.full"
         case .emptyTrash: "trash.slash"
         case .command: "terminal"
+        case .vacuum: "arrow.down.right.and.arrow.up.left"
         case .uninstall: "xmark.app"
         }
     }
 
-    /// Commands and Empty Trash can't go through the Trash.
+    /// Commands, compaction and Empty Trash can't go through the Trash.
     var isAlwaysPermanent: Bool {
         switch self {
         case .remove, .contents, .uninstall: false
-        case .emptyTrash, .command: true
+        case .emptyTrash, .command, .vacuum: true
         }
     }
 
@@ -89,18 +93,21 @@ enum CleanAction: Hashable, Sendable {
         case .contents: "Remove everything inside"
         case .emptyTrash: "Empty the Trash"
         case .command(let command): command
+        case .vacuum: "Compact database in place (VACUUM)"
         case .uninstall(_, let data): data.isEmpty ? "Move the app to the Trash" : "Move the app and its data to the Trash"
         }
     }
 
     /// Equivalent shell command, for copying.
     func shell(for path: String) -> String {
+        let q = Catalog.shellQuote(path)
         switch self {
-        case .remove: "rm -rf '\(path)'"
-        case .contents: "rm -rf '\(path)'/*"
-        case .emptyTrash: "rm -rf ~/.Trash/*"
-        case .command(let command): command
-        case .uninstall(_, let data): "mv \(([path] + data).map { "'\($0)'" }.joined(separator: " ")) ~/.Trash/"
+        case .remove: return "rm -rf \(q)"
+        case .contents: return "rm -rf \(q)/*"
+        case .emptyTrash: return "rm -rf ~/.Trash/*"
+        case .command(let command): return command
+        case .vacuum: return "sqlite3 \(q) 'VACUUM;'"
+        case .uninstall(_, let data): return "mv \(([path] + data).map(Catalog.shellQuote).joined(separator: " ")) ~/.Trash/"
         }
     }
 }
@@ -112,8 +119,12 @@ struct Target: Identifiable, Sendable {
     let category: Category
     /// How to free it from inside Ballast; nil means review by hand.
     let action: CleanAction?
+    /// False for single-file targets (database compaction, runaway logs, old binaries).
+    var isDirectory: Bool = true
+    /// Optional terminal command for review-only / root / macOS-managed items.
+    var terminalCommand: String? = nil
 
-    var hint: String? { action?.shell(for: path) }
+    var hint: String? { terminalCommand ?? action?.shell(for: path) }
 
     /// The path: the same location is the same row across reloads, so lists
     /// keep their selection and scroll position.
@@ -134,12 +145,21 @@ struct ScanResult: Identifiable, Sendable {
 enum Catalog {
     static let home = NSHomeDirectory()
 
+    /// POSIX single-quote escaping safe for paths with spaces or apostrophes.
+    static func shellQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// Known space hogs, looked up in the index on every reload. An entry
     /// may sit inside a folder another entry empties (pip's cache inside
     /// ~/Library/Caches): the outer one's size leaves it out and emptying
     /// the outer one keeps it, so nothing is counted or cleaned twice.
     static let targets: [Target] = [
         Target(name: "User caches", path: "\(home)/Library/Caches", category: .caches, action: .contents),
+        Target(name: "Chrome cache (safe)", path: "\(home)/Library/Caches/Google/Chrome", category: .caches, action: .remove),
+        Target(name: "Chrome updater cache", path: "\(home)/Library/Application Support/Google/GoogleUpdater/crx_cache", category: .caches, action: .remove),
+        Target(name: "Go build cache", path: "\(home)/Library/Caches/go-build", category: .caches, action: .command("go clean -cache")),
+        Target(name: "T3 Code updater cache", path: "\(home)/Library/Caches/t3code-updater", category: .caches, action: .remove),
         Target(name: "npm cache", path: "\(home)/.npm", category: .caches, action: .command("npm cache clean --force")),
         Target(name: "Bun install cache", path: "\(home)/.bun/install/cache", category: .caches, action: .command("bun pm cache rm")),
         Target(name: "pnpm store", path: "\(home)/Library/pnpm/store", category: .caches, action: .command("pnpm store prune")),
@@ -179,11 +199,18 @@ enum Catalog {
         Target(name: "SwiftUI previews", path: "\(home)/Library/Developer/Xcode/UserData/Previews", category: .developer, action: .remove),
         Target(name: "Simulator devices", path: "\(home)/Library/Developer/CoreSimulator", category: .developer, action: .command("xcrun simctl delete unavailable")),
         Target(name: "Simulator runtimes", path: "/Library/Developer/CoreSimulator", category: .developer, action: .command("xcrun simctl runtime delete --unusable")),
+        Target(name: "iOS Simulator runtime images", path: "/System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime", category: .developer, action: .command("xcrun simctl runtime delete --unusable"), terminalCommand: "xcrun simctl runtime list"),
+        Target(name: "Metal toolchain images", path: "/System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain", category: .developer, action: nil, terminalCommand: "xcodebuild -showComponent MetalToolchain"),
         Target(name: "Android emulators", path: "\(home)/.android/avd", category: .developer, action: .remove),
         Target(name: "Android system images", path: "\(home)/Library/Android/sdk/system-images", category: .developer, action: .remove),
         Target(name: "Ollama models", path: "\(home)/.ollama/models", category: .developer, action: .remove),
         Target(name: "Rust toolchains", path: "\(home)/.rustup", category: .developer, action: nil),
         Target(name: "Node versions (fnm)", path: "\(home)/.local/share/fnm", category: .developer, action: nil),
+        Target(name: "Python versions (uv)", path: "\(home)/.local/share/uv/python", category: .developer, action: nil),
+        Target(name: "mise tool installs", path: "\(home)/.local/share/mise/installs", category: .developer, action: nil),
+        Target(name: "mise downloads cache", path: "\(home)/.local/share/mise/downloads", category: .caches, action: .remove),
+        Target(name: "asdf tool installs", path: "\(home)/.asdf/installs", category: .developer, action: nil),
+        Target(name: "pipx tool environments", path: "\(home)/.local/pipx/venvs", category: .developer, action: nil),
 
         Target(name: "Claude", path: "\(home)/Library/Application Support/Claude", category: .appData, action: nil),
         Target(name: "Telegram", path: "\(home)/Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram", category: .appData, action: nil),
@@ -197,6 +224,9 @@ enum Catalog {
         Target(name: "Rancher Desktop", path: "\(home)/Library/Application Support/rancher-desktop/lima", category: .appData, action: nil),
         Target(name: "Delta Chat", path: "\(home)/Library/Containers/chat.delta.desktop.electron", category: .appData, action: nil),
         Target(name: "iOS device backups", path: "\(home)/Library/Application Support/MobileSync", category: .appData, action: nil),
+        Target(name: "Spotlight document embeddings", path: "\(home)/Library/Metadata/CoreSpotlight/DocumentProcessing", category: .appData, action: nil, terminalCommand: "sudo mdutil -E /"),
+        Target(name: "Logitech G HUB cache", path: "/Library/Application Support/Logi/LGHUB/cache", category: .appData, action: nil, terminalCommand: "sudo rm -rf '/Library/Application Support/Logi/LGHUB/cache/'*"),
+        Target(name: "Logi Options+ cache", path: "/Library/Application Support/Logi/LogiOptionsPlus/cache", category: .appData, action: nil, terminalCommand: "sudo rm -rf '/Library/Application Support/Logi/LogiOptionsPlus/cache/'*"),
 
         Target(name: "Downloads", path: "\(home)/Downloads", category: .personal, action: nil),
         Target(name: "Photos Library", path: "\(home)/Pictures/Photos Library.photoslibrary", category: .personal, action: nil),
@@ -207,6 +237,10 @@ enum Catalog {
 
     /// Never with --volumes: volumes hold databases and other data.
     static let dockerPrune = "docker system prune --force"
+    /// Clears Docker / Buildx build caches only; images and volumes stay untouched.
+    static let dockerBuilderPrune = "docker builder prune --all --force"
+    /// Removes images not used by any container; volumes stay untouched.
+    static let dockerImagePrune = "docker image prune --all --force"
 
     /// What emptying a folder leaves in place: entries listed on their own
     /// inside another entry's folder, what the knowledge base says needs

@@ -143,6 +143,9 @@ struct SystemDataSheet: View {
                                     items: report.hidden, total: report.total, knowledge: knowledge,
                                     isBusy: model.isBusyWithUserWork, perform: perform)
                 }
+                if !report.openDeleted.isEmpty {
+                    openDeletedSection(report.openDeleted)
+                }
                 if !report.snapshots.isEmpty || model.snapshotResult != nil {
                     snapshots(report.snapshots)
                 }
@@ -153,6 +156,41 @@ struct SystemDataSheet: View {
                 }
             }
             .padding(24)
+        }
+    }
+
+    private func openDeletedSection(_ processes: [OpenDeletedProcess]) -> some View {
+        let total = processes.reduce(0) { $0 + $1.bytes }
+        return ChartSection(
+            title: "Deleted files still held open",
+            note: "Files already removed from disk, but a running process still holds them open so APFS can't reclaim the space until it quits.",
+            total: total
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(processes) { proc in
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(proc.processName).font(.callout.weight(.medium))
+                            Text("PID \(proc.pid) · \(proc.fileCount) deleted file\(proc.fileCount == 1 ? "" : "s") held open")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        if let app = OpenDeletedFiles.runningApp(for: proc.pid) {
+                            Button("Quit \(app.name)") {
+                                model.quit(app)
+                                Task {
+                                    try? await Task.sleep(for: .seconds(1))
+                                    await model.loadSystemData()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        ByteColumn(bytes: proc.bytes, font: Theme.soundingSmall)
+                    }
+                }
+            }
         }
     }
 

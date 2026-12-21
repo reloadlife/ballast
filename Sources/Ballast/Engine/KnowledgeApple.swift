@@ -94,6 +94,12 @@ enum KnowledgeApple {
             regenerates: "Reports macOS wrote when apps crashed or hung. New ones are written if it happens again."
         ),
         KnowledgeEntry(
+            id: "system.corespotlight-processing", name: "Spotlight document embeddings",
+            pathPattern: "Library/Metadata/CoreSpotlight/DocumentProcessing", kind: .system, verdict: .blocked,
+            regenerates: "Semantic search and Apple Intelligence embedding journals maintained by Spotlight. They can occasionally grow past 10 GB.",
+            guidance: "Rebuild the Spotlight index in Terminal (`sudo mdutil -E /`) or reset indexing in System Settings › Spotlight to reclaim bloated journals."
+        ),
+        KnowledgeEntry(
             id: "system.keychains", name: "Your keychains", pathPattern: "Library/Keychains", kind: .system, verdict: .blocked,
             regenerates: "Your saved passwords, certificates and keys. They can't be recreated.",
             guidance: "Manage them in the Passwords app or Keychain Access.", neverTouch: true

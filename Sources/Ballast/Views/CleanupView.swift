@@ -254,6 +254,8 @@ struct CleanupView: View {
 
     private func categorySection(_ section: SuggestionSection, _ category: Category) -> some View {
         let rows = model.cleanup(in: category)
+        let entries = category == .stale ? rows.map(CleanerGroup.Entry.single) : CleanerGroup.entries(from: rows)
+        let largest = entries.first?.bytes ?? 0
         return ChartSection(title: section.title(staleMonths: model.preferences.staleMonths), note: category.advice,
                             total: model.total(in: category), padded: false) {
             EmptyView()
@@ -261,13 +263,57 @@ struct CleanupView: View {
             if rows.isEmpty && model.isLoadingSuggestions {
                 SkeletonRows(count: 4).padding(.horizontal, Theme.Space.inset)
             } else {
-                rowList(section, rows) { result in
-                    SuggestionRow(result: result, largest: rows.first?.bytes ?? 0,
+                rowList(section, entries) { entry in
+                    switch entry {
+                    case .single(let result):
+                        SuggestionRow(result: result, largest: largest,
+                                      item: model.listItem(for: result), planned: model.isPlanned(result.target.path),
+                                      explanation: explanations[result.target.path], showsAge: category == .stale,
+                                      toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
+                                      explore: { explore(result.target.path) })
+                    case .group(let group):
+                        cleanerGroupRow(group, largest: largest, showsAge: category == .stale)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cleanerGroupRow(_ group: CleanerGroup, largest: Int64, showsAge: Bool) -> some View {
+        var safeBytes: Int64 = 0
+        var reviewBytes: Int64 = 0
+        var quitBytes: Int64 = 0
+        for row in group.rows {
+            guard let item = model.listItem(for: row) else { continue }
+            switch item.safety.level {
+            case .safe: safeBytes += row.bytes
+            case .caution: reviewBytes += row.bytes
+            case .quitFirst: quitBytes += row.bytes
+            case .blocked: break
+            }
+        }
+        return CleanerGroupRow(
+            group: group, safeBytes: safeBytes, reviewBytes: reviewBytes, quitBytes: quitBytes, largest: largest,
+            addSafe: {
+                Motion.with(Motion.feedback) {
+                    for result in group.rows where !model.isPlannedOrCovered(result.target.path) {
+                        if let item = model.listItem(for: result), item.safety.level == .safe {
+                            model.toggle(item)
+                        }
+                    }
+                }
+            }
+        ) {
+            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, result in
+                VStack(spacing: 0) {
+                    Hairline(leading: 34)
+                    SuggestionRow(result: result, largest: group.rows.first?.bytes ?? 0,
                                   item: model.listItem(for: result), planned: model.isPlanned(result.target.path),
-                                  explanation: explanations[result.target.path], showsAge: category == .stale,
+                                  explanation: explanations[result.target.path], showsAge: showsAge,
                                   toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
                                   explore: { explore(result.target.path) })
                 }
+                .transition(.row)
             }
         }
     }
@@ -524,7 +570,8 @@ struct CleanupView: View {
 
     private func addArtifacts(olderThan days: Double) {
         let cutoff = Int64(Date.now.addingTimeInterval(-days * 86_400).timeIntervalSince1970)
-        for result in model.cleanup(in: .artifacts) where result.newest < cutoff && !model.isPlannedOrCovered(result.target.path) {
+        for result in model.cleanup(in: .artifacts)
+            where result.newest > 0 && result.newest < cutoff && !model.isPlannedOrCovered(result.target.path) {
             model.toggle(result)
         }
     }

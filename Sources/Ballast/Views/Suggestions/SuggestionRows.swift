@@ -27,6 +27,7 @@ struct SuggestionRow: View {
     var showsAge = false
     var toggle: () -> Void = {}
     var explore: () -> Void = {}
+    @State private var copiedCommand = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -62,6 +63,19 @@ struct SuggestionRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            if item == nil, let cmd = result.target.terminalCommand {
+                Button(copiedCommand ? "Copied" : "Copy Command", systemImage: copiedCommand ? "checkmark" : "terminal") {
+                    Finder.copy(cmd)
+                    copiedCommand = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copiedCommand = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Copy terminal command: \(cmd)")
+            }
             Button("Explore", action: explore)
                 .buttonStyle(.borderless)
                 .font(.subheadline)
@@ -93,10 +107,14 @@ struct SuggestionRow: View {
     /// Where it is, and the command that cleans it when a tool does.
     private var detail: String {
         let path = homeRelative(result.target.path)
-        if case .command(let command)? = result.target.action {
+        switch result.target.action {
+        case .command(let command)?:
             return "\(path) · runs \(command)"
+        case .vacuum?:
+            return "\(path) · compacts in place (VACUUM)"
+        default:
+            return path
         }
-        return path
     }
 
     /// For a plainly safe place the knowledge base knows, how it comes
@@ -104,6 +122,185 @@ struct SuggestionRow: View {
     private func verdictLine(_ item: PlanItem) -> String {
         if item.safety.level == .safe, let explanation { return explanation.whenRemoved }
         return item.safety.reason
+    }
+}
+
+// MARK: Grouped cleaner rows
+
+/// Groups related multi-item cleaner suggestions (Telegram, Claude, T3 Code,
+/// Photos, Codex, Cursor, AgentHarness, Xcode, Android, AI Models, Docker)
+/// so Suggestions stays concise and separates Safe / Review / Quit totals.
+struct CleanerGroup: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let symbol: String
+    let rows: [ScanResult]
+    let bytes: Int64
+
+    /// One row in a category section: either a single suggestion or a
+    /// collapsible group of 2+ related suggestions.
+    enum Entry: Identifiable {
+        case single(ScanResult)
+        case group(CleanerGroup)
+
+        var id: String {
+            switch self {
+            case .single(let r): r.id
+            case .group(let g): "group:" + g.id
+            }
+        }
+
+        var bytes: Int64 {
+            switch self {
+            case .single(let r): r.bytes
+            case .group(let g): g.bytes
+            }
+        }
+    }
+
+    static func family(for result: ScanResult) -> (id: String, title: String, symbol: String)? {
+        let name = result.target.name
+        let path = result.target.path
+        if name.hasPrefix("Telegram") || path.contains("ru.keepcoder.Telegram") {
+            return ("telegram", "Telegram", "paperplane")
+        }
+        if name.hasPrefix("Claude") || path.contains("/.claude/") || path.contains("/Application Support/Claude")
+            || path.contains("/claude/versions/") {
+            return ("claude", "Claude", "sparkles")
+        }
+        if name.hasPrefix("T3 Code") || path.contains("/.t3/") || path.contains("/t3code") {
+            return ("t3code", "T3 Code", "terminal")
+        }
+        if name.hasPrefix("Photos") || path.contains(".photoslibrary/") {
+            return ("photos", "Photos Caches", "photo.on.rectangle")
+        }
+        if name.hasPrefix("Codex") || name.hasPrefix("Compact Codex") || path.contains("/.codex/") {
+            return ("codex", "Codex", "chevron.left.forwardslash.chevron.right")
+        }
+        if name.hasPrefix("Cursor") || name.hasPrefix("Compact Cursor") || path.contains("/.cursor/") {
+            return ("cursor", "Cursor", "cursorarrow.rays")
+        }
+        if name.hasPrefix("Grok") || path.contains("/.grok/") {
+            return ("grok", "Grok", "bolt.horizontal")
+        }
+        if name.hasPrefix("AgentHarness") || path.contains("/AgentHarness/") {
+            return ("agentharness", "AgentHarness", "cpu")
+        }
+        if name.hasPrefix("Ollama model:") || name.hasPrefix("Hugging Face ") || name.hasPrefix("LM Studio model:")
+            || name.hasPrefix("MLX model:") {
+            return ("ai-models", "Local AI Models", "brain")
+        }
+        if name.hasPrefix("Xcode archive:") || name.hasPrefix("Erase simulator:") || name.contains("Simulator") {
+            return ("xcode-sim", "Xcode & Simulators", "hammer")
+        }
+        if name.hasPrefix("Unused Android") || name.hasPrefix("Older Android") || name.hasPrefix("Android ") {
+            return ("android", "Android SDK & Emulators", "apps.iphone")
+        }
+        if name.hasPrefix("Docker") {
+            return ("docker", "Docker & Buildx", "shippingbox")
+        }
+        if name.hasPrefix("Chrome ") {
+            return ("chrome", "Google Chrome (Safe)", "globe")
+        }
+        if name.hasPrefix("Screen recording:") {
+            return ("recordings", "Screen Recordings", "video")
+        }
+        return nil
+    }
+
+    /// Collapses families with 2+ items into expandable groups, sorted largest first.
+    static func entries(from rows: [ScanResult]) -> [Entry] {
+        var buckets: [String: (title: String, symbol: String, rows: [ScanResult])] = [:]
+        var singles: [ScanResult] = []
+        for row in rows {
+            if let fam = family(for: row) {
+                var bucket = buckets[fam.id] ?? (fam.title, fam.symbol, [])
+                bucket.rows.append(row)
+                buckets[fam.id] = bucket
+            } else {
+                singles.append(row)
+            }
+        }
+        var result: [Entry] = singles.map { .single($0) }
+        for (id, bucket) in buckets {
+            if bucket.rows.count >= 2 {
+                let sorted = bucket.rows.sorted { $0.bytes > $1.bytes }
+                let total = sorted.reduce(0) { $0 + $1.bytes }
+                result.append(.group(CleanerGroup(id: id, title: bucket.title, symbol: bucket.symbol,
+                                                 rows: sorted, bytes: total)))
+            } else if let only = bucket.rows.first {
+                result.append(.single(only))
+            }
+        }
+        return result.sorted { $0.bytes > $1.bytes }
+    }
+}
+
+/// Expandable row for a cleaner family with independent Safe / Review / Quit
+/// totals; the parent Add Safe button selects only safe items.
+struct CleanerGroupRow<Rows: View>: View {
+    let group: CleanerGroup
+    let safeBytes: Int64
+    let reviewBytes: Int64
+    let quitBytes: Int64
+    let largest: Int64
+    var addSafe: () -> Void = {}
+    @ViewBuilder var rows: Rows
+
+    @State private var expanded = false
+
+    private var summaryLine: String {
+        var parts = ["\(group.rows.count) items"]
+        if safeBytes > 0 { parts.append("\(safeBytes.bytes) safe") }
+        if reviewBytes > 0 { parts.append("\(reviewBytes.bytes) review") }
+        if quitBytes > 0 { parts.append("\(quitBytes.bytes) quit first") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    Motion.with(Motion.layout) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 10) {
+                        DisclosureChevron(expanded: expanded)
+                        Image(systemName: group.symbol)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(group.title)
+                            Text(summaryLine)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(group.title), \(group.rows.count) items")
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+
+                if safeBytes > 0 {
+                    Button("Add Safe", action: addSafe)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Add only the safe items in \(group.title) to the Cleanup List")
+                }
+                SuggestionShareBar(fraction: largest > 0 ? Double(group.bytes) / Double(largest) : 0)
+                ByteColumn(bytes: group.bytes)
+            }
+            .padding(.vertical, Theme.Space.rowY)
+            .rowHover()
+
+            if expanded {
+                VStack(spacing: 0) { rows }
+                    .padding(.leading, 24)
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(Motion.exit)))
+            }
+        }
     }
 }
 

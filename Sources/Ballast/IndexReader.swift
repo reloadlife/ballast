@@ -277,41 +277,76 @@ actor IndexReader {
     func cleanup(staleMonths: Int) -> [ScanResult] {
         guard isStartup, let db else { return [] }
         return Self.cleanup(db, staleMonths: staleMonths, artifacts: scannedArtifacts(db),
-                            big: bigFolders(db, atLeast: Self.bigFolderFloor))
+                            big: bigFolders(db, atLeast: Self.bigFolderFloor), includeLiveTools: true)
     }
 
     /// `artifacts` comes from ArtifactScanner, which the actor caches.
-    static func cleanup(_ db: IndexDB, staleMonths: Int, artifacts found: [Artifact]) -> [ScanResult] {
-        cleanup(db, staleMonths: staleMonths, artifacts: found, big: bigFolders(in: db, atLeast: bigFolderFloor))
+    static func cleanup(_ db: IndexDB, staleMonths: Int, artifacts found: [Artifact],
+                        includeLiveTools: Bool = false) -> [ScanResult] {
+        cleanup(db, staleMonths: staleMonths, artifacts: found,
+                big: bigFolders(in: db, atLeast: bigFolderFloor), includeLiveTools: includeLiveTools)
     }
 
     /// `big` is every folder of at least `bigFolderFloor`, with its display path.
     static func cleanup(_ db: IndexDB, staleMonths: Int, artifacts found: [Artifact],
-                        big: [(row: DirRow, path: String)]) -> [ScanResult] {
+                        big: [(row: DirRow, path: String)], includeLiveTools: Bool = false) -> [ScanResult] {
         func size(_ display: String) -> DirRow? {
             let path = Paths.onVolume(display)
             guard let found = (try? db.locate(path))?.last, found.path == path else { return nil }
             return found.row
         }
+        let temporary = TemporarySuggestions.results(db)
+        let telegram = TelegramCleaner.results(db)
+        let photos = PhotosLibraryCleaner.results(db)
+        let agents = AgentStorage.results(db)
+        let databases = SQLiteCompaction.results(db: db)
+        let archives = XcodeArchives.results(db)
+        let aiModels = AIModelsCleaner.results(db, ollamaModels: includeLiveTools ? nil : [])
+        let android = AndroidCleaner.results(db)
+        let simulators = SimulatorCleaner.results(db)
+        let lfs = DockerCleaner.gitLFSResults(db)
+        let docker = includeLiveTools ? DockerCleaner.results(usage: DockerCleaner.liveUsage(timeout: .seconds(3))) : []
+        let recordings = ScreenRecordings.results()
+        var seenDynamic = Set<String>()
+        let dynamic = (temporary + telegram + photos + agents + databases + archives + aiModels + android + simulators + lfs + docker + recordings).filter {
+            seenDynamic.insert($0.target.path).inserted
+        }
+        let dynamicPaths = seenDynamic
+        // When individual older Xcode archives are parsed, replace the blunt
+        // whole-folder Archives target so the newest build's dSYMs stay protected.
+        let replacedParents: Set<String> = {
+            var set = Set<String>()
+            if !archives.isEmpty { set.insert("\(Catalog.home)/Library/Developer/Xcode/Archives") }
+            return set
+        }()
         let known: [ScanResult] = Catalog.targets.compactMap { target in
-            guard let row = size(target.path) else { return nil }
+            guard !dynamicPaths.contains(target.path), !replacedParents.contains(target.path),
+                  let row = size(target.path) else { return nil }
             // What emptying keeps (pip's cache in ~/Library/Caches) is
             // listed on its own, not in this entry's size.
             var bytes = row.total
             if target.action == .contents {
                 bytes -= Catalog.kept(inside: target.path).compactMap { size($0)?.total }.reduce(0, +)
+            } else if target.action == nil || target.category == .developer {
+                // Subtract child items surfaced separately (e.g. Telegram media/DBs,
+                // Claude VM/caches, individual AI models, Android images) so totals
+                // never double-count.
+                let nested = dynamic.filter { $0.target.path.hasPrefix(target.path + "/") }
+                let outermost = nested.filter { item in
+                    !nested.contains { other in other.target.path != item.target.path && item.target.path.hasPrefix(other.target.path + "/") }
+                }
+                bytes = max(bytes - outermost.reduce(0) { $0 + $1.bytes }, 0)
             }
             guard bytes > 0 else { return nil }
             return ScanResult(target: target, bytes: bytes, newest: row.newest)
         }
-        let temporary = TemporarySuggestions.results(db)
         let artifacts = results(for: found).filter { artifact in
             !temporary.contains { artifact.target.path == $0.target.path || artifact.target.path.hasPrefix($0.target.path + "/") }
         }
         let worktrees = AgentWorktrees.results(db)
-        let claimed = Set(known.map(\.target.path) + temporary.map(\.target.path) + artifacts.map(\.target.path)
+        let claimed = Set(known.map(\.target.path) + dynamic.map(\.target.path) + artifacts.map(\.target.path)
                           + worktrees.map(\.target.path))
-        return known + temporary + worktrees + artifacts + stale(big, months: staleMonths, excluding: claimed)
+        return known + dynamic + worktrees + artifacts + stale(big, months: staleMonths, excluding: claimed)
     }
 
     func hotspots(limit: Int = 10, atLeast floor: Int64 = 1 << 30) -> [Hotspot] {

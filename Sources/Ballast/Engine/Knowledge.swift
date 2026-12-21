@@ -42,6 +42,9 @@ struct KnowledgeEntry: Sendable, Hashable, Identifiable {
     /// Versioned siblings ("PyCharm2023.3" beside "PyCharm2024.2"): a
     /// folder for an older version than one beside it is left over, so safe.
     var olderVersionsSafe = false
+    /// Regenerable caches inside a library package (Photos thumbnails,
+    /// search index, analysis caches) that may be cleaned when the app is quit.
+    var allowInsideLibraryBundle = false
 
     /// The verdict's reason, in the words shown in the Cleanup List.
     var reason: String {
@@ -174,10 +177,12 @@ enum Knowledge {
 
     /// The cache folders Chromium and Electron keep inside a profile.
     static let chromiumProfileCaches: [(folder: String, name: String)] = [
-        ("Cache", "web cache"), ("Code Cache", "compiled script cache"), ("GPUCache", "graphics cache"),
+        ("Cache", "web cache"), ("Cache.noindex", "web cache"),
+        ("Code Cache", "compiled script cache"), ("GPUCache", "graphics cache"),
         ("DawnCache", "graphics shader cache"), ("DawnGraphiteCache", "graphics shader cache"),
         ("DawnWebGPUCache", "WebGPU shader cache"), ("Service Worker/CacheStorage", "offline website copies"),
         ("Service Worker/ScriptCache", "website script cache"),
+        ("Shared Dictionary/cache", "shared compression dictionary cache"),
     ]
 
     /// Cache folders Chromium keeps once per install, beside the profiles.
@@ -203,7 +208,15 @@ enum Knowledge {
                 regenerates: "\(app) makes it again as you use it."
             )
         }
-        return [data] + caches
+        let partitionCaches = chromiumProfileCaches.map { folder, name in
+            KnowledgeEntry(
+                id: id + ".partition." + slug(folder), name: "\(app) preview \(name)",
+                pathPattern: root + "/Partitions/*/" + folder, owners: owners,
+                kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "\(app) makes it again for embedded previews and web views."
+            )
+        }
+        return [data] + caches + partitionCaches
     }
 
     /// A Chromium browser's data: profiles protected, caches carved out.

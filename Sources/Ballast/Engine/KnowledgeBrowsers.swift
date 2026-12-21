@@ -21,6 +21,39 @@ enum KnowledgeBrowsers {
         + Knowledge.chromium("arc", "Arc", root: "Library/Application Support/Arc/User Data",
                              caches: "Library/Caches/Arc", owners: arc, guidance: clearData)
         + [
+            // Safe Chrome updater & optional ML model caches (never touches
+            // passwords, bookmarks, cookies, history, extensions or sign-ins).
+            KnowledgeEntry(
+                id: "chrome.updater-cache", name: "Chrome updater cache",
+                pathPattern: "Library/Application Support/Google/GoogleUpdater/crx_cache",
+                owners: chrome, kind: .cache, verdict: .quitFirst, action: .remove,
+                regenerates: "Downloaded Chrome updater packages. Google Updater fetches them again when updating Chrome. Passwords, bookmarks, cookies and history stay untouched."
+            ),
+            KnowledgeEntry(
+                id: "chrome.on-device-classifier", name: "Chrome's on-device classifier model",
+                pathPattern: "Library/Application Support/Google/Chrome/OptGuideOnDeviceClassifierModel",
+                owners: chrome, kind: .model, verdict: .caution, action: .remove,
+                regenerates: "A classification model Chrome downloaded for built-in features. Chrome downloads it again if needed."
+            ),
+            KnowledgeEntry(
+                id: "chrome.model-store", name: "Chrome's optimization models",
+                pathPattern: "Library/Application Support/Google/Chrome/optimization_guide_model_store",
+                owners: chrome, kind: .model, verdict: .caution, action: .remove,
+                regenerates: "Small ML models Chrome downloaded for page features. Chrome downloads them again when needed."
+            ),
+            KnowledgeEntry(
+                id: "chrome.screen-ai", name: "Chrome's OCR model (Screen AI)",
+                pathPattern: "Library/Application Support/Google/Chrome/screen_ai",
+                owners: chrome, kind: .model, verdict: .caution, action: .remove,
+                regenerates: "Chrome's OCR and accessibility model. Chrome downloads it again if needed."
+            ),
+            KnowledgeEntry(
+                id: "chrome.soda-packs", name: "Chrome's Live Caption language packs",
+                pathPattern: "Library/Application Support/Google/Chrome/SODALanguagePacks",
+                owners: chrome, kind: .model, verdict: .caution, action: .remove,
+                regenerates: "Speech recognition packs for Live Caption in Chrome. Chrome downloads them again when needed."
+            ),
+
             KnowledgeEntry(
                 id: "arc.data", name: "Arc's data", pathPattern: "Library/Application Support/Arc", owners: arc,
                 kind: .userData, verdict: .blocked,
