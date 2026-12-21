@@ -306,6 +306,9 @@ final class AppModel {
     /// A screen the main window should switch to, e.g. from the menu bar
     /// item; RootView clears it once shown.
     var requestedPane: Pane?
+    /// Optional Suggestions section to focus when navigating from Overview's
+    /// interactive storage bar; CleanupView clears it once applied.
+    var requestedSuggestionSection: SuggestionSection?
     private(set) var lastClean: CleanReport?
     /// Items still being measured after a drop.
     private(set) var measuring = 0
@@ -1024,6 +1027,11 @@ final class AppModel {
         makeItem(name: name, path: path, bytes: bytes, action: .remove, isDirectory: true)
     }
 
+    /// List item for a folder found via disk-wide search in Explorer.
+    func listItem(for hit: SearchHit) -> PlanItem {
+        makeItem(name: hit.row.name, path: hit.path, bytes: hit.row.total, action: .remove, isDirectory: true)
+    }
+
     /// "Uninstall Foo": the app and its data, always to the Trash.
     func listItem(for unused: UnusedApp) -> PlanItem {
         makeItem(name: "Uninstall \(unused.app.name)", path: unused.app.path, bytes: unused.bytes,
@@ -1248,13 +1256,16 @@ final class AppModel {
     var readyItems: [PlanItem] { plan.filter(\.isReady) }
     var readyBytes: Int64 { readyItems.reduce(0) { $0 + $1.bytes } }
 
-    /// Cleans every ready item, then remeasures just the affected folders.
-    /// Stops a background update first; refused (with a message) while
-    /// another cleanup or scan the user started is running.
-    func cleanPlan(permanently: Bool) async {
+    /// Cleans every ready item (scoped to `reviewedIDs` when provided so
+    /// newly eligible items never sneak past confirmation), then remeasures
+    /// just the affected folders. Empty Trash runs before any Trash-moving
+    /// items so items moved to Trash in the same run stay safely recoverable.
+    func cleanPlan(permanently: Bool, reviewedIDs: Set<String>? = nil) async {
         guard let ticket = await acquire(.user, "Cleaning", purpose: .clean) else { return }
         await refreshSafetyNow()
-        await clean(readyItems, permanently: permanently, ticket: ticket)
+        let selected = reviewedIDs.map { ids in readyItems.filter { ids.contains($0.id) } } ?? readyItems
+        let ordered = selected.filter { $0.action == .emptyTrash } + selected.filter { $0.action != .emptyTrash }
+        await clean(ordered, permanently: permanently, ticket: ticket)
     }
 
     /// Follow-up for a Trash cleanup: empties the Trash for real. The

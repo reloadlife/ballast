@@ -10,10 +10,14 @@ struct CleanupListView: View {
     /// This cleanup's choice; starts at the default from Settings › General.
     @State private var permanently = false
     @State private var confirming = false
+    @State private var pendingReviewedIDs: Set<String> = []
+    @State private var runningItems: [PlanItem] = []
     @State private var confirmingEmptyTrash = false
     @State private var dropTargeted = false
     /// The list, grouped once per change of the list.
     @State private var groups: [PlanGroup] = []
+    /// Collapsed non-review groups in long lists.
+    @State private var collapsed: Set<PlanGroup.Kind> = []
     /// What this panel started and is still waiting on. The model's run
     /// state (`isCleaning`) is the source of truth; this only covers the
     /// moments around a run the model doesn't flag: stopping a background
@@ -79,20 +83,20 @@ struct CleanupListView: View {
             canPutBack = await Task.detached(priority: .userInitiated) { record.canPutBack }.value
         }
         .confirmationDialog(confirmTitle, isPresented: $confirming) {
-            Button(permanently ? "Delete Permanently" : "Move to Trash", role: permanently ? .destructive : nil) {
-                start(.clean) { await model.cleanPlan(permanently: permanently) }
+            Button(confirmButtonTitle, role: isIrreversibleRun ? .destructive : nil) {
+                let ids = pendingReviewedIDs
+                runningItems = model.readyItems.filter { ids.contains($0.id) }
+                start(.clean) { await model.cleanPlan(permanently: permanently, reviewedIDs: ids) }
             }
         } message: {
-            Text(permanently
-                 ? "This can't be undone.\(hasUninstalls ? " Apps still go to the Trash, with their data." : "")"
-                 : "You can put things back from Cleanup History until you empty the Trash.")
+            Text(confirmMessage)
         }
-        .confirmationDialog("Empty the Trash?", isPresented: $confirmingEmptyTrash) {
-            Button("Empty Trash", role: .destructive) {
+        .confirmationDialog("Empty the Trash permanently?", isPresented: $confirmingEmptyTrash) {
+            Button("Empty Trash Permanently", role: .destructive) {
                 start(.emptyTrash) { await model.emptyTrash() }
             }
         } message: {
-            Text("Everything in the Trash is deleted permanently, including what you put there yourself. This can't be undone.")
+            Text("Everything in the Trash (including items on connected drives and files you trashed yourself) is deleted permanently. This can't be undone.")
         }
     }
 
@@ -109,29 +113,111 @@ struct CleanupListView: View {
         Task {
             await work()
             started = nil
+            runningItems = []
             if run == .clean { permanently = model.preferences.deletePermanentlyByDefault }
         }
     }
 
     private var hasUninstalls: Bool { model.readyItems.contains { $0.action.isAlwaysTrashed } }
+    private var hasEmptyTrashItem: Bool { model.readyItems.contains { $0.action == .emptyTrash } }
+    private var inPlaceItemsCount: Int {
+        model.readyItems.count {
+            switch $0.action {
+            case .command, .vacuum: true
+            default: false
+            }
+        }
+    }
+    private var trashMoveItemsCount: Int {
+        model.readyItems.count { item in
+            if item.action.isAlwaysTrashed { return true }
+            if item.action.isAlwaysPermanent { return false }
+            return !permanently
+        }
+    }
+    private var permanentDeleteItemsCount: Int {
+        model.readyItems.count { item in
+            if item.action == .emptyTrash { return true }
+            if item.action.isAlwaysTrashed || item.action.isAlwaysPermanent { return false }
+            return permanently
+        }
+    }
+    private var isIrreversibleRun: Bool {
+        permanentDeleteItemsCount > 0 || hasEmptyTrashItem
+    }
+    private var permanentDeleteBytes: Int64 {
+        model.readyItems.filter { item in
+            if item.action == .emptyTrash { return true }
+            if item.action.isAlwaysTrashed || item.action.isAlwaysPermanent { return false }
+            return permanently
+        }.reduce(0) { $0 + $1.bytes }
+    }
+    private var isMixedRun: Bool {
+        let kinds = [trashMoveItemsCount > 0, permanentDeleteItemsCount > 0, inPlaceItemsCount > 0].count { $0 }
+        return kinds > 1
+    }
+
+    /// Concise consequence summary derived from the actual actions about to execute.
+    private var consequenceSummary: String {
+        var parts: [String] = []
+        if trashMoveItemsCount > 0 {
+            parts.append("\(trashMoveItemsCount) to Trash")
+        }
+        if permanentDeleteItemsCount > 0 {
+            parts.append("\(permanentDeleteItemsCount) deleted permanently (\(permanentDeleteBytes.bytes))")
+        }
+        if inPlaceItemsCount > 0 {
+            parts.append("\(inPlaceItemsCount) in-place maintenance")
+        }
+        return parts.joined(separator: " · ")
+    }
 
     /// Where the choice is made, what it means for getting things back.
     private var undoNote: String {
-        if permanently {
-            return "Deleting permanently can't be undone.\(hasUninstalls ? " Apps still go to the Trash." : "")"
+        if hasEmptyTrashItem {
+            let trashWarning = "Emptying the Trash permanently deletes everything already in the Trash (including connected drives)."
+            if trashMoveItemsCount > 0 {
+                return "\(trashWarning) Other items move to the Trash afterwards so Put Back still works for them."
+            }
+            return trashWarning
         }
-        let permanentOnly = model.readyItems.contains { $0.action.isAlwaysPermanent }
-        return permanentOnly
-            ? "Put Back returns everything moved to the Trash; commands and database compaction run in place."
-            : "Put Back returns everything until you empty the Trash."
+        if isIrreversibleRun {
+            return "Permanent deletion can't be undone through Ballast.\(hasUninstalls ? " Apps still go to the Trash." : "")"
+        }
+        if inPlaceItemsCount > 0 && trashMoveItemsCount > 0 {
+            return "Trash moves can be Put Back until emptied; tool commands and compaction run in place."
+        }
+        if inPlaceItemsCount > 0 {
+            return "Runs each tool's own cleanup or database compaction in place."
+        }
+        return "Put Back returns everything from Cleanup History until you empty the Trash."
     }
 
     private var confirmTitle: String {
         let count = model.readyItems.count
         let noun = count == 1 ? "item" : "items"
-        return permanently
-            ? "Delete \(count) \(noun) (\(model.readyBytes.bytes)) permanently?"
-            : "Move \(count) \(noun) (\(model.readyBytes.bytes)) to the Trash?"
+        if isMixedRun {
+            return "Clean \(count) \(noun) (\(model.readyBytes.bytes))?"
+        }
+        if isIrreversibleRun {
+            return "Delete \(count) \(noun) (\(permanentDeleteBytes.bytes)) permanently?"
+        }
+        if inPlaceItemsCount > 0 {
+            return "Run maintenance on \(count) \(noun) (\(model.readyBytes.bytes))?"
+        }
+        return "Move \(count) \(noun) (\(model.readyBytes.bytes)) to the Trash?"
+    }
+
+    private var confirmButtonTitle: String {
+        if isMixedRun { return isIrreversibleRun ? "Clean & Delete Permanently" : "Clean Up" }
+        if isIrreversibleRun { return "Delete Permanently" }
+        if inPlaceItemsCount > 0 { return "Run Maintenance" }
+        return "Move to Trash"
+    }
+
+    private var confirmMessage: String {
+        let base = consequenceSummary.isEmpty ? "" : "\(consequenceSummary).\n\n"
+        return base + undoNote
     }
 
     // MARK: Header
@@ -187,7 +273,7 @@ struct CleanupListView: View {
         let count = model.plan.count
         let waiting = count - model.readyItems.count
         let items = "\(count) item\(count == 1 ? "" : "s") · \(model.planBytes.bytes)"
-        return waiting > 0 ? "\(items) · \(waiting) need\(waiting == 1 ? "s" : "") you" : items
+        return waiting > 0 ? "\(items) · \(waiting) awaiting review" : items
     }
 
     private func choose() {
@@ -208,11 +294,15 @@ struct CleanupListView: View {
 
     private var emptyState: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                EmptyChart(symbol: "tray.and.arrow.down", title: "Drop files or folders here",
-                           message: "Or press the plus button next to anything in Explorer, Suggestions or Largest folders.") {
-                    Button("Choose Files…") { choose() }
-                        .buttonStyle(.bordered)
+            VStack(spacing: 10) {
+                EmptyChart(symbol: "tray.and.arrow.down", title: "Your Cleanup List is empty",
+                           message: "Add files or suggestions here to review safety verdicts before cleaning. You can also drag items from Finder.") {
+                    HStack(spacing: 8) {
+                        Button("Browse Suggestions") { model.openSuggestions() }
+                            .buttonStyle(.bordered)
+                        Button("Choose Files…") { choose() }
+                            .buttonStyle(.bordered)
+                    }
                 }
                 VerdictLegend()
                     .padding(.horizontal, 16)
@@ -225,21 +315,44 @@ struct CleanupListView: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.gap + 6) {
+            VStack(alignment: .leading, spacing: Theme.Space.gap + 4) {
                 ForEach(groups) { group in
+                    let isCollapsible = group.kind != .needsYou && group.items.count > 1
+                    let isCollapsed = isCollapsible && collapsed.contains(group.kind)
                     VStack(alignment: .leading, spacing: 8) {
-                        PlanGroupHeader(group: group)
-                        VStack(spacing: 0) {
-                            ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                VStack(spacing: 0) {
-                                    if index > 0 { Hairline(leading: 36) }
-                                    PlanRow(item: item, actions: actions(for: item))
+                        if isCollapsible {
+                            Button {
+                                Motion.with(Motion.layout) {
+                                    if isCollapsed { collapsed.remove(group.kind) } else { collapsed.insert(group.kind) }
                                 }
-                                .transition(.row)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                                        .frame(width: 10)
+                                    PlanGroupHeader(group: group)
+                                }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                        } else {
+                            PlanGroupHeader(group: group)
                         }
-                        .padding(.horizontal, PlanGroupHeader.rowInset)
-                        .chartSurface(radius: Theme.Radius.row)
+                        if !isCollapsed {
+                            VStack(spacing: 0) {
+                                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                                    VStack(spacing: 0) {
+                                        if index > 0 { Hairline(leading: 36) }
+                                        PlanRow(item: item, actions: actions(for: item))
+                                    }
+                                    .transition(.row)
+                                }
+                            }
+                            .padding(.horizontal, PlanGroupHeader.rowInset)
+                            .chartSurface(radius: Theme.Radius.row)
+                        }
                     }
                     .transition(.row)
                 }
@@ -284,13 +397,20 @@ struct CleanupListView: View {
             .tint(Theme.control)
             .labelsHidden()
 
+            if !consequenceSummary.isEmpty {
+                Text(consequenceSummary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isIrreversibleRun ? AnyShapeStyle(Theme.destructive) : AnyShapeStyle(.primary))
+                    .monospacedDigit()
+            }
+
             Text(undoNote)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if waiting > 0 {
-                Label("\(waiting) item\(waiting == 1 ? "" : "s") in Needs you won't be cleaned yet.",
+                Label("\(waiting) item\(waiting == 1 ? "" : "s") in Review won't be cleaned yet.",
                       systemImage: "hand.raised.fill")
                     .font(.subheadline)
                     .foregroundStyle(Theme.hazard)
@@ -299,22 +419,41 @@ struct CleanupListView: View {
                 BusyNote(progress: model.scanProgress)
             }
 
-            Button {
-                confirming = true
-            } label: {
-                Label(
-                    ready.isEmpty ? "Nothing Ready to Clean"
-                        : permanently ? "Delete \(model.readyBytes.bytes)" : "Clean Up \(model.readyBytes.bytes)",
-                    systemImage: permanently ? "flame.fill" : "trash.fill"
-                )
-                .frame(maxWidth: .infinity)
+            if isIrreversibleRun {
+                Button {
+                    pendingReviewedIDs = Set(ready.map(\.id))
+                    confirming = true
+                } label: {
+                    Label(primaryActionTitle(ready: ready), systemImage: "flame.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.inkDestructiveLarge)
+                .disabled(ready.isEmpty || busy)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Delete the ready items permanently")
+            } else {
+                Button {
+                    pendingReviewedIDs = Set(ready.map(\.id))
+                    confirming = true
+                } label: {
+                    Label(primaryActionTitle(ready: ready), systemImage: "trash.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.inkLarge)
+                .disabled(ready.isEmpty || busy)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Move the ready items to the Trash")
             }
-            .buttonStyle(.inkLarge)
-            .disabled(ready.isEmpty || busy)
-            .keyboardShortcut(.return, modifiers: .command)
-            .help(permanently ? "Delete the ready items permanently" : "Move the ready items to the Trash")
         }
         .padding(14)
+    }
+
+    private func primaryActionTitle(ready: [PlanItem]) -> String {
+        guard !ready.isEmpty else { return "Nothing Ready to Clean" }
+        if isMixedRun { return "Clean Up \(model.readyBytes.bytes)…" }
+        if isIrreversibleRun { return "Delete \(permanentDeleteBytes.bytes) Permanently…" }
+        if inPlaceItemsCount > 0 { return "Run Maintenance (\(model.readyBytes.bytes))…" }
+        return "Move \(model.readyBytes.bytes) to Trash…"
     }
 
     // MARK: Working & result
@@ -322,7 +461,7 @@ struct CleanupListView: View {
     private var working: some View {
         CleaningProgress(
             progress: model.scanProgress,
-            items: started == .putBack || started == .emptyTrash ? [] : model.readyItems,
+            items: started == .putBack || started == .emptyTrash ? [] : (runningItems.isEmpty ? model.readyItems : runningItems),
             // Reopened mid-run: the run's own title says whether it's a cleanup.
             itemsFromTitle: started == nil,
             fallbackTitle: fallbackTitle,

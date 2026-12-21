@@ -1,5 +1,7 @@
+import AppKit
 import BallastCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import Ballast
 
@@ -172,5 +174,79 @@ import Testing
         #expect(abs(toWater.start - emptied.last!.end) < 0.5)
         #expect(toWater.end > toWater.start)
         #expect(toWater.end <= 1_000 - toWater.width)
+    }
+
+    // MARK: Consequence & accounting invariants
+
+    @Test func safeSuggestionsExcludeEmptyTrash() {
+        let home = NSHomeDirectory()
+        let cache = ScanResult(target: Target(name: "Caches", path: home + "/Library/Caches", category: .caches, action: .contents),
+                               bytes: 5_000_000_000, newest: 0)
+        let trash = ScanResult(target: Target(name: "Trash", path: home + "/.Trash", category: .caches, action: .emptyTrash),
+                               bytes: 8_000_000_000, newest: 0)
+        let safe = StatusSnapshot.safeSuggestions([cache, trash]) { result in
+            PlanItem(name: result.target.name, path: result.target.path, bytes: result.bytes,
+                     action: result.target.action ?? .remove, isDirectory: true,
+                     safety: .safe("Safe"), included: true)
+        }
+        #expect(safe.map(\.target.path) == [cache.target.path])
+    }
+
+    @Test func trashIsNotDoubleSubtractedFromYourFiles() {
+        let home = NSHomeDirectory()
+        let root = DirRow(id: 1, parent: nil, name: "/", own: 0, ownFiles: 0, total: 100_000, files: 10, err: 0, newest: 0)
+        let homeDir = DirRow(id: 2, parent: 1, name: "me", own: 0, ownFiles: 0, total: 100_000, files: 10, err: 0, newest: 0)
+        let trashDir = DirRow(id: 3, parent: 2, name: ".Trash", own: 0, ownFiles: 0, total: 10_000, files: 2, err: 0, newest: 0)
+        let overview = Overview(root: root, top: [homeDir], home: homeDir, homeChildren: [trashDir],
+                                lockedByPermissions: 0, lockedByPrivacy: 0, scannedAt: .now)
+        let cleanup = [
+            ScanResult(target: Target(name: "User caches", path: home + "/Library/Caches", category: .caches, action: .contents),
+                       bytes: 20_000, newest: 0),
+            ScanResult(target: Target(name: "Trash", path: home + "/.Trash", category: .caches, action: .emptyTrash),
+                       bytes: 10_000, newest: 0),
+        ]
+        let snapshot = StatusSnapshot.segments(overview: overview, cleanup: cleanup, used: 100_000)
+        let bands = DepthBar.segments(snapshot, trash: 10_000)
+        #expect(bands.first { $0.category == .caches }?.bytes == 20_000)
+        #expect(bands.first { $0.category == .yourFiles }?.bytes == 70_000)
+        #expect(bands.first { $0.category == .trash }?.bytes == 10_000)
+        #expect(bands.reduce(0) { $0 + $1.bytes } == 100_000)
+    }
+
+    @Test func depthAndLandLabelsMeetContrastTargets() {
+        func luminance(_ hex: UInt32) -> Double {
+            func linear(_ channel: UInt32) -> Double {
+                let v = Double(channel) / 255.0
+                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            let r = linear((hex >> 16) & 0xFF)
+            let g = linear((hex >> 8) & 0xFF)
+            let b = linear(hex & 0xFF)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        func contrast(_ fg: UInt32, on bg: UInt32) -> Double {
+            let l1 = luminance(fg)
+            let l2 = luminance(bg)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
+
+        let modes: [(label: String, isDark: Bool, isHC: Bool, minimum: Double)] = [
+            ("Light", false, false, 5.0),
+            ("Dark", true, false, 5.0),
+            ("Light HC", false, true, 7.0),
+            ("Dark HC", true, true, 7.0),
+        ]
+        for mode in modes {
+            for band in 0..<5 {
+                let bg = ChartPalette.depthHex(band: band, isDark: mode.isDark, isHC: mode.isHC)
+                let fg = ChartPalette.dataLabelHex(forBand: band, isDark: mode.isDark, isHC: mode.isHC)
+                let ratio = contrast(fg, on: bg)
+                #expect(ratio >= mode.minimum, "Band \(band) in \(mode.label) contrast \(ratio) < \(mode.minimum)")
+            }
+            let landBg = ChartPalette.landHex(isDark: mode.isDark, isHC: mode.isHC)
+            let landFg = ChartPalette.landLabelHex(isDark: mode.isDark, isHC: mode.isHC)
+            let landRatio = contrast(landFg, on: landBg)
+            #expect(landRatio >= mode.minimum, "Land in \(mode.label) contrast \(landRatio) < \(mode.minimum)")
+        }
     }
 }

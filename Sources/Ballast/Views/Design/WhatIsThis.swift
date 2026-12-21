@@ -122,14 +122,27 @@ struct WhatIsThisPanel: View {
 
     @ViewBuilder
     private func known(_ entry: KnowledgeEntry, level: Safety.Level, inside: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(entry.name).font(.headline)
-            Text(entry.kind.title).font(.callout).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(entry.name).font(.headline)
+                Spacer(minLength: 4)
+                Text(entry.kind.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Theme.shoal, in: .capsule)
+            }
+            if let inside {
+                Text("Inside \(inside)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
         }
-        if let inside {
-            Text("Inside \(inside)").font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-        }
-        section("When it's removed", entry.regenerates)
+        ChartDivider()
+        section("What happens if removed", entry.regenerates)
         if let guidance = entry.guidance {
             section("How to clean it", guidance)
             if let cmd = Self.firstBacktickCommand(in: guidance) {
@@ -149,6 +162,10 @@ struct WhatIsThisPanel: View {
         }
         SafetyMark(level: level, showsTitle: true)
             .font(.callout.weight(.medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.shoal, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         if entry.needsFullDiskAccess {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "hand.raised")
@@ -164,6 +181,7 @@ struct WhatIsThisPanel: View {
                 }
             }
         }
+        pathLine(Paths.display(path))
     }
 
     private func section(_ title: String, _ text: String) -> some View {
@@ -186,7 +204,7 @@ struct WhatIsThisPanel: View {
     }
 
     /// Extracts the first backticked terminal command from a guidance sentence.
-    static func firstBacktickCommand(in text: String) -> String? {
+    nonisolated static func firstBacktickCommand(in text: String) -> String? {
         guard let start = text.firstIndex(of: "`"),
               let end = text[text.index(after: start)...].firstIndex(of: "`") else { return nil }
         let cmd = String(text[text.index(after: start)..<end]).trimmingCharacters(in: .whitespaces)

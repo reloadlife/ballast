@@ -70,14 +70,32 @@ extension AppModel {
     }
 
     /// Safe suggestions not on the list yet ("Add All Safe Items").
+    var unplannedSafeSuggestions: [ScanResult] {
+        safeSuggestions.filter { !isPlannedOrCovered($0.target.path) }
+    }
+
     var hasUnplannedSafeSuggestions: Bool {
-        safeSuggestions.contains { !isPlannedOrCovered($0.target.path) }
+        !unplannedSafeSuggestions.isEmpty
     }
 
     /// Adds every safe cache and build folder that isn't on the list yet.
     func addAllSafeSuggestions() {
-        for result in safeSuggestions where !isPlannedOrCovered(result.target.path) {
+        for result in unplannedSafeSuggestions {
             toggle(result)
         }
+    }
+
+    /// Stages all unplanned safe suggestions, clears any previous cleanup
+    /// report, and opens the Cleanup List inspector for review.
+    func stageSafeSuggestionsForReview() {
+        dismissCleanReport()
+        addAllSafeSuggestions()
+        isListShown = true
+    }
+
+    /// Navigates to Suggestions focused on a specific category section.
+    func openSuggestions(section: SuggestionSection? = nil) {
+        requestedSuggestionSection = section
+        requestedPane = .cleanup
     }
 }

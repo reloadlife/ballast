@@ -5,13 +5,8 @@ import SwiftUI
 
 /// A one-device-pixel contour line between rows on a chart surface.
 struct ToolHairline: View {
-    @Environment(\.displayScale) private var displayScale
-
     var body: some View {
-        Rectangle()
-            .fill(Theme.contour)
-            .frame(height: 1 / max(displayScale, 1))
-            .accessibilityHidden(true)
+        ChartDivider()
     }
 }
 

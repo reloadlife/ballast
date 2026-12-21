@@ -139,9 +139,43 @@ extension View {
     }
 
     /// Grouped content sitting on the chart (lists of rows): a shoal-tinted
-    /// surface, no border, continuous corners. Never nested.
+    /// surface, continuous corners, borderless in standard appearance and
+    /// crisply outlined under Increase Contrast so adjacent surfaces stay distinct.
     func chartSurface(radius: CGFloat = Theme.Radius.card) -> some View {
-        background(Theme.shoal, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        modifier(ChartSurfaceModifier(radius: radius))
+    }
+}
+
+private struct ChartSurfaceModifier: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(Theme.shoal, in: shape)
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(Theme.contour, lineWidth: 1 / max(displayScale, 1))
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// The single shared one-device-pixel contour divider used across every
+/// list, inspector, tool screen, and sheet.
+struct ChartDivider: View {
+    var leading: CGFloat = 0
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(Theme.contour)
+            .frame(height: 1 / max(displayScale, 1))
+            .padding(.leading, leading)
+            .accessibilityHidden(true)
     }
 }
 
@@ -183,24 +217,52 @@ struct InkButtonStyle: ButtonStyle {
     }
 }
 
+/// Irreversible destructive action button: unmistakable system-red solid
+/// capsule with white semibold label, so permanent deletion can never be
+/// mistaken for a recoverable Move to Trash action.
+struct DestructiveInkButtonStyle: ButtonStyle {
+    var large = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(large ? .title3.weight(.semibold) : .body.weight(.semibold))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, large ? 22 : 16)
+            .padding(.vertical, large ? 11 : 7)
+            .background(Theme.destructive.opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35),
+                        in: .capsule)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
+            .contentShape(.capsule)
+    }
+}
+
 extension ButtonStyle where Self == InkButtonStyle {
     static var ink: InkButtonStyle { InkButtonStyle() }
     static var inkLarge: InkButtonStyle { InkButtonStyle(large: true) }
 }
 
+extension ButtonStyle where Self == DestructiveInkButtonStyle {
+    static var inkDestructive: DestructiveInkButtonStyle { DestructiveInkButtonStyle() }
+    static var inkDestructiveLarge: DestructiveInkButtonStyle { DestructiveInkButtonStyle(large: true) }
+}
+
 // MARK: Figures
 
-/// A byte figure set as a sounding: italic, tabular, counting to new values.
+/// A byte figure set as an upright tabular sounding, counting smoothly
+/// when values change (skipped under Reduce Motion).
 struct Sounding: View {
     let bytes: Int64
     var font: Font = Theme.sounding
     var style: AnyShapeStyle = AnyShapeStyle(.primary)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text(bytes.bytes)
             .font(font)
             .foregroundStyle(style)
-            .contentTransition(.numericText(value: Double(bytes)))
+            .contentTransition(reduceMotion ? .identity : .numericText(value: Double(bytes)))
             .animation(Motion.animation(Motion.figure), value: bytes)
     }
 }

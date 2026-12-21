@@ -53,7 +53,7 @@ struct MenuBarContent: View {
                 MenuRow("Refresh", shortcut: "R") { Task { await model.update() } }
                     .disabled(model.isBusyWithUserWork || !model.hasIndex)
                 if !reviewIsPrimary {
-                    MenuRow("Review Cleanup…") { review() }
+                    MenuRow("Browse Suggestions…") { review() }
                         .disabled(!model.hasIndex)
                 }
             }
@@ -93,7 +93,7 @@ struct MenuBarContent: View {
     private var primary: some View {
         if reviewIsPrimary {
             Button(action: review) {
-                Text("Review Cleanup").frame(maxWidth: .infinity)
+                Text("Browse Suggestions").frame(maxWidth: .infinity)
             }
             .buttonStyle(.ink)
             .help("Open Suggestions in the Ballast window")
@@ -148,11 +148,11 @@ struct MenuSummary<Status: View>: View {
             .accessibilityLabel("\(free.bytes) available of \(total.bytes) on \(volume)")
 
             if let segments {
-                DepthBar(segments: segments, free: free, total: total, height: 8)
+                DepthBar(segments: segments, free: free, total: total, height: 10)
             } else {
                 SizeBar(fraction: total > 0 ? Double(max(total - free, 0)) / Double(total) : 0,
                         tint: isLow ? Theme.hazard : Theme.sea)
-                    .frame(height: 8)
+                    .frame(height: 10)
             }
 
             VStack(alignment: .leading, spacing: 3) {

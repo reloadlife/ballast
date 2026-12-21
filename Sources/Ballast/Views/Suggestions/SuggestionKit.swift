@@ -9,48 +9,35 @@ import SwiftUI
 /// A divider drawn once, one device pixel high, in the contour color.
 struct Hairline: View {
     var leading: CGFloat = 0
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Rectangle()
-            .fill(Theme.contour)
-            .frame(height: 1 / max(displayScale, 1))
-            .padding(.leading, leading)
-            .accessibilityHidden(true)
+        ChartDivider(leading: leading)
     }
 }
 
-/// A row's share of its section's largest item, in the chart's blues.
-/// Fixed size and no GeometryReader, so long lists stay cheap.
+/// A row's share of its section's largest item, stepping through the
+/// chart's depth bands by weight.
 struct SuggestionShareBar: View {
     let fraction: Double
-    var width: CGFloat = 56
+    var width: CGFloat = 60
 
     var body: some View {
-        let clamped = min(max(fraction, 0), 1)
-        Capsule()
-            .fill(Theme.depth[0])
-            .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(Theme.sea)
-                    .frame(width: max(width * clamped, clamped > 0 ? 3 : 0))
-            }
-            .frame(width: width, height: 4)
-            .accessibilityHidden(true)
+        ShareBar(fraction: fraction, weight: fraction)
+            .frame(width: width, height: 5)
     }
 }
 
-/// The byte column: every figure in a list ends on this edge.
+/// The byte column: every figure in a list ends on this trailing edge.
 struct ByteColumn: View {
     let bytes: Int64
-    var width: CGFloat = 78
+    var width: CGFloat = 86
     var font: Font = Theme.sounding
     var dimmed = false
 
     var body: some View {
         Sounding(bytes: bytes, font: font, style: dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .lineLimit(1)
-            .frame(width: width, alignment: .trailing)
+            .frame(minWidth: width, alignment: .trailing)
     }
 }
 

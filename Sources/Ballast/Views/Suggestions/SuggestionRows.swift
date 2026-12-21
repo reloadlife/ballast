@@ -47,7 +47,7 @@ struct SuggestionRow: View {
                     .truncationMode(.middle)
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.pathText)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let item {
@@ -244,10 +244,13 @@ struct CleanerGroupRow<Rows: View>: View {
     let reviewBytes: Int64
     let quitBytes: Int64
     let largest: Int64
+    var forceExpanded = false
     var addSafe: () -> Void = {}
     @ViewBuilder var rows: Rows
 
     @State private var expanded = false
+
+    private var isOpen: Bool { expanded }
 
     private var summaryLine: String {
         var parts = ["\(group.rows.count) items"]
@@ -264,7 +267,7 @@ struct CleanerGroupRow<Rows: View>: View {
                     Motion.with(Motion.layout) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 10) {
-                        DisclosureChevron(expanded: expanded)
+                        DisclosureChevron(expanded: isOpen)
                         Image(systemName: group.symbol)
                             .foregroundStyle(.secondary)
                             .frame(width: 20)
@@ -281,7 +284,7 @@ struct CleanerGroupRow<Rows: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(group.title), \(group.rows.count) items")
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
 
                 if safeBytes > 0 {
                     Button("Add Safe", action: addSafe)
@@ -295,11 +298,14 @@ struct CleanerGroupRow<Rows: View>: View {
             .padding(.vertical, Theme.Space.rowY)
             .rowHover()
 
-            if expanded {
+            if isOpen {
                 VStack(spacing: 0) { rows }
                     .padding(.leading, 24)
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(Motion.exit)))
             }
+        }
+        .onChange(of: forceExpanded, initial: true) { _, forced in
+            if forced { expanded = true }
         }
     }
 }
@@ -315,11 +321,14 @@ struct KindGroupRow<Rows: View>: View {
     /// The auto-clean rule's state for this kind, as the link's title.
     let ruleTitle: String
     let ruleHelp: String
+    var forceExpanded = false
     var openRule: () -> Void = {}
     var addAll: () -> Void = {}
     @ViewBuilder var rows: Rows
 
     @State private var expanded = false
+
+    private var isOpen: Bool { expanded }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -328,7 +337,7 @@ struct KindGroupRow<Rows: View>: View {
                     Motion.with(Motion.layout) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 10) {
-                        DisclosureChevron(expanded: expanded)
+                        DisclosureChevron(expanded: isOpen)
                         Image(systemName: kind.symbol)
                             .foregroundStyle(.secondary)
                             .frame(width: 20)
@@ -345,7 +354,7 @@ struct KindGroupRow<Rows: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(kind.title), \(count) folder\(count == 1 ? "" : "s")")
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
                 .accessibilityHint("Shows the folders")
 
                 Button(ruleTitle, action: openRule)
@@ -363,11 +372,14 @@ struct KindGroupRow<Rows: View>: View {
             .padding(.vertical, Theme.Space.rowY)
             .rowHover()
 
-            if expanded {
+            if isOpen {
                 VStack(spacing: 0) { rows }
                     .padding(.leading, 24)
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(Motion.exit)))
             }
+        }
+        .onChange(of: forceExpanded, initial: true) { _, forced in
+            if forced { expanded = true }
         }
     }
 }
@@ -536,9 +548,12 @@ struct AppCacheRow: View {
     let breakdown: AppCacheBreakdown
     let state: AddState
     let largest: Int64
+    var forceExpanded = false
     var add: () -> Void = {}
 
     @State private var expanded = false
+
+    private var isOpen: Bool { expanded }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -561,13 +576,13 @@ struct AppCacheRow: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        DisclosureChevron(expanded: expanded)
+                        DisclosureChevron(expanded: isOpen)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(breakdown.title)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
                 .accessibilityHint("Shows the folders")
 
                 SuggestionShareBar(fraction: largest > 0 ? Double(breakdown.bytes) / Double(largest) : 0)
@@ -582,7 +597,7 @@ struct AppCacheRow: View {
                 }
             }
 
-            if expanded {
+            if isOpen {
                 VStack(spacing: 0) {
                     ForEach(breakdown.folders) { folder in
                         folderRow(folder)
@@ -592,6 +607,9 @@ struct AppCacheRow: View {
                 .padding(.bottom, 6)
                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(Motion.exit)))
             }
+        }
+        .onChange(of: forceExpanded, initial: true) { _, forced in
+            if forced { expanded = true }
         }
     }
 
@@ -680,7 +698,7 @@ struct MediaRow: View {
                     .lineLimit(1)
                 Text(detail)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.pathText)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 // A safe location's reason only restates how it comes back,

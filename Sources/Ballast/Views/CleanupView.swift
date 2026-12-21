@@ -84,6 +84,8 @@ struct CleanupView: View {
 
     /// Nil shows every section.
     @State private var filter: SuggestionSection?
+    /// Live local search query across all 11 suggestion sections.
+    @State private var searchQuery = ""
     /// Long sections showing every row.
     @State private var expanded: Set<SuggestionSection> = []
     /// Build folders grouped by kind, largest first: worked out when the
@@ -101,27 +103,64 @@ struct CleanupView: View {
     /// Rows a long section shows before "Show All".
     private static let shortList = 8
 
+    private var trimmedSearch: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool { !trimmedSearch.isEmpty }
+
+    private func matchesSearch(_ fields: String?...) -> Bool {
+        guard isSearching else { return true }
+        let needle = trimmedSearch
+        return fields.contains { field in
+            guard let field, !field.isEmpty else { return false }
+            return field.localizedCaseInsensitiveContains(needle)
+        }
+    }
+
     var body: some View {
         let key = SuggestionsKey(totals: model.groupTotals, count: model.cleanup.count)
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
-                SuggestionsSummary(reclaimable: model.reclaimable, appCaches: model.appCachesUncoveredBytes,
-                                   media: model.mediaUncoveredBytes, canAddAll: model.hasUnplannedSafeSuggestions,
-                                   loading: model.isLoadingSuggestions) {
-                    Motion.with(Motion.feedback) { model.addAllSafeSuggestions() }
+                if !isSearching {
+                    SuggestionsSummary(reclaimable: model.reclaimable, appCaches: model.appCachesUncoveredBytes,
+                                       media: model.mediaUncoveredBytes, canAddAll: model.hasUnplannedSafeSuggestions,
+                                       loading: model.isLoadingSuggestions) {
+                        Motion.with(Motion.feedback) { model.addAllSafeSuggestions() }
+                    }
                 }
-                ForEach(SuggestionSection.Tier.allCases, id: \.self) { tier in
-                    tierView(tier)
+                let visibleTiers = SuggestionSection.Tier.allCases.filter { tier in
+                    if !isSearching { return true }
+                    return SuggestionSection.allCases
+                        .filter { $0.tier == tier && (filter == nil || filter == $0) }
+                        .contains { isShown($0) }
+                }
+                if isSearching && visibleTiers.isEmpty {
+                    EmptyChart(symbol: "magnifyingglass",
+                               title: "No suggestions match “\(trimmedSearch)”",
+                               message: "Try part of an app name, folder name, or path, or clear the search to see every section.") {
+                        Button("Clear Search") {
+                            Motion.with(Motion.layout) { searchQuery = "" }
+                        }
+                        .buttonStyle(.glass)
+                    }
+                } else {
+                    ForEach(visibleTiers, id: \.self) { tier in
+                        tierView(tier)
+                    }
                 }
             }
             .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
-            .padding(.top, 20)
+            .padding(.top, 18)
             .padding(.bottom, Theme.Space.section)
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .top, spacing: 0) { filterBar }
+        .safeAreaInset(edge: .top, spacing: 0) { categoryStrip }
+        .searchable(text: $searchQuery, placement: .toolbar, prompt: "Filter Suggestions")
+        .onAppear { applyRequestedSection() }
+        .onChange(of: model.requestedSuggestionSection) { applyRequestedSection() }
         .onChange(of: key, initial: true) { regroup() }
         .task(id: key) {
             let paths = model.cleanup.filter { $0.target.category != .artifacts }.map(\.target.path)
@@ -134,37 +173,91 @@ struct CleanupView: View {
         .onChange(of: model.refusal?.id) { adding.removeAll() }
     }
 
-    // MARK: Filter
+    private func applyRequestedSection() {
+        guard let requested = model.requestedSuggestionSection else { return }
+        filter = requested
+        model.requestedSuggestionSection = nil
+    }
 
-    private var filterBar: some View {
-        HStack(spacing: 10) {
-            Picker("Show", selection: $filter) {
-                Text("All Suggestions").tag(nil as SuggestionSection?)
-                Divider()
-                ForEach(SuggestionSection.allCases) { section in
-                    Text(section.title(staleMonths: model.preferences.staleMonths)).tag(section as SuggestionSection?)
-                }
+    // MARK: Category navigation strip
+
+    private func sectionBytes(_ section: SuggestionSection) -> Int64? {
+        switch section {
+        case .appCaches:
+            return model.appCachesUncoveredBytes > 0 ? model.appCachesUncoveredBytes : nil
+        case .media:
+            return model.mediaUncoveredBytes > 0 ? model.mediaUncoveredBytes : nil
+        case .installers:
+            let total = model.installers.reduce(0) { $0 + $1.bytes }
+            return total > 0 ? total : nil
+        case .unusedApps:
+            let total = model.unusedApps.reduce(0) { $0 + $1.bytes }
+            return total > 0 ? total : nil
+        case .duplicates:
+            if case .done(let report) = model.duplicateSearch {
+                let total = report.groups.reduce(0) { $0 + $1.reclaimable(keeping: model.keptCopy(in: $1)) }
+                return total > 0 ? total : nil
             }
-            .pickerStyle(.menu)
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            if filter != nil {
-                Button("Show All", systemImage: "xmark.circle.fill") {
-                    Motion.with(Motion.layout) { filter = nil }
+            return nil
+        default:
+            if let cat = section.category {
+                let total = model.total(in: cat)
+                return total > 0 ? total : nil
+            }
+            return nil
+        }
+    }
+
+    private var availableSections: [SuggestionSection] {
+        SuggestionSection.allCases.filter { section in
+            if filter == section { return true }
+            if section == .duplicates { return true }
+            return (sectionBytes(section) ?? 0) > 0
+        }
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 6) {
+                    categoryChip(title: "All", bytes: nil, section: nil)
+                    ForEach(availableSections) { section in
+                        categoryChip(title: section.title(staleMonths: model.preferences.staleMonths),
+                                     bytes: sectionBytes(section),
+                                     section: section)
+                    }
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Show every section")
+                .padding(.horizontal, Theme.Space.pageX)
+                .padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .chartCapsule(interactive: false)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
-        .animation(Motion.animation(Motion.layout), value: filter)
+        .background(Theme.water.opacity(0.92))
+        .overlay(alignment: .bottom) { ChartDivider() }
+        .animation(Motion.animation(Motion.feedback), value: filter)
+    }
+
+    private func categoryChip(title: String, bytes: Int64?, section: SuggestionSection?) -> some View {
+        let isOn = filter == section
+        return Button {
+            Motion.with(Motion.layout) { filter = section }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                if let bytes, bytes > 0 {
+                    Text(bytes.compactBytes)
+                        .monospacedDigit()
+                        .foregroundStyle(isOn ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
+                }
+            }
+            .font(.callout.weight(isOn ? .semibold : .regular))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(isOn ? .regular.tint(Theme.sea.opacity(0.24)).interactive() : .regular.interactive(), in: .capsule)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     // MARK: Tiers
@@ -221,16 +314,69 @@ struct CleanupView: View {
     /// result of a check worth saying out loud).
     private func isShown(_ section: SuggestionSection) -> Bool {
         switch section {
-        case .artifacts: !artifactGroups.isEmpty || model.isLoadingSuggestions
-        case .appCaches: model.appCaches != nil || model.isLoadingAppCaches
-        case .media: model.media.map { !$0.isEmpty } ?? model.isLoadingMedia
-        case .installers: !model.installers.isEmpty
-        case .unusedApps: !model.unusedApps.isEmpty
-        case .duplicates: true
+        case .artifacts:
+            if isSearching { return !filteredArtifactGroups.isEmpty }
+            return !artifactGroups.isEmpty || model.isLoadingSuggestions
+        case .appCaches:
+            if isSearching { return !filteredAppCaches.isEmpty }
+            return model.appCaches != nil || model.isLoadingAppCaches
+        case .media:
+            if isSearching { return !filteredMedia.isEmpty }
+            return model.media.map { !$0.isEmpty } ?? model.isLoadingMedia
+        case .installers:
+            return !filteredInstallers.isEmpty
+        case .unusedApps:
+            return !filteredUnusedApps.isEmpty
+        case .duplicates:
+            return !isSearching || matchesSearch("Duplicate files", "Duplicates")
         default:
-            section.category.map { !model.cleanup(in: $0).isEmpty } ?? false
-                || (section == .caches && model.isLoadingSuggestions)
+            if let cat = section.category {
+                if isSearching { return !filteredCleanup(in: cat).isEmpty }
+                return !model.cleanup(in: cat).isEmpty || (section == .caches && model.isLoadingSuggestions)
+            }
+            return false
         }
+    }
+
+    private func filteredCleanup(in category: Category) -> [ScanResult] {
+        let rows = model.cleanup(in: category)
+        guard isSearching else { return rows }
+        return rows.filter { matchesSearch($0.target.name, $0.target.path, $0.kind?.title) }
+    }
+
+    private var filteredArtifactGroups: [ArtifactGroup] {
+        guard isSearching else { return artifactGroups }
+        return artifactGroups.compactMap { group in
+            if matchesSearch(group.kind.title, group.kind.rebuild) { return group }
+            let matching = group.rows.filter { matchesSearch($0.target.name, $0.target.path) }
+            return matching.isEmpty ? nil : ArtifactGroup(kind: group.kind, rows: matching)
+        }
+    }
+
+    private var filteredAppCaches: [AppCacheBreakdown] {
+        let all = model.appCaches ?? []
+        guard isSearching else { return all }
+        return all.filter { b in
+            matchesSearch(b.title, b.name, b.appPath) || b.folders.contains { matchesSearch($0.label, $0.path) }
+        }
+    }
+
+    private var filteredMedia: [MediaLocation] {
+        let all = model.media ?? []
+        guard isSearching else { return all }
+        return all.filter { matchesSearch($0.name, $0.appName, $0.path, $0.kind.title) }
+    }
+
+    private var filteredInstallers: [Installer] {
+        let all = model.installers
+        guard isSearching else { return all }
+        return all.filter { matchesSearch($0.name, $0.path, $0.installedApp) }
+    }
+
+    private var filteredUnusedApps: [UnusedApp] {
+        let all = model.unusedApps
+        guard isSearching else { return all }
+        return all.filter { matchesSearch($0.app.name, $0.app.path) }
     }
 
     @ViewBuilder
@@ -253,11 +399,12 @@ struct CleanupView: View {
     // MARK: Catalog sections
 
     private func categorySection(_ section: SuggestionSection, _ category: Category) -> some View {
-        let rows = model.cleanup(in: category)
+        let rows = filteredCleanup(in: category)
         let entries = category == .stale ? rows.map(CleanerGroup.Entry.single) : CleanerGroup.entries(from: rows)
         let largest = entries.first?.bytes ?? 0
+        let total = isSearching ? rows.reduce(0) { $0 + $1.bytes } : model.total(in: category)
         return ChartSection(title: section.title(staleMonths: model.preferences.staleMonths), note: category.advice,
-                            total: model.total(in: category), padded: false) {
+                            total: total, padded: false) {
             EmptyView()
         } content: {
             if rows.isEmpty && model.isLoadingSuggestions {
@@ -294,6 +441,7 @@ struct CleanupView: View {
         }
         return CleanerGroupRow(
             group: group, safeBytes: safeBytes, reviewBytes: reviewBytes, quitBytes: quitBytes, largest: largest,
+            forceExpanded: isSearching,
             addSafe: {
                 Motion.with(Motion.feedback) {
                     for result in group.rows where !model.isPlannedOrCovered(result.target.path) {
@@ -319,23 +467,26 @@ struct CleanupView: View {
     }
 
     private var artifactsSection: some View {
-        ChartSection(title: SuggestionSection.artifacts.title(staleMonths: model.preferences.staleMonths),
-                     note: Category.artifacts.advice, total: model.total(in: .artifacts), padded: false) {
-            if !artifactGroups.isEmpty {
+        let groups = filteredArtifactGroups
+        let total = isSearching ? groups.reduce(0) { $0 + $1.bytes } : model.total(in: .artifacts)
+        return ChartSection(title: SuggestionSection.artifacts.title(staleMonths: model.preferences.staleMonths),
+                     note: Category.artifacts.advice, total: total, padded: false) {
+            if !groups.isEmpty {
+                let shownRows = groups.flatMap(\.rows)
                 Button("Add Ones Older Than 3 Months") {
-                    Motion.with(Motion.feedback) { addArtifacts(olderThan: 90) }
+                    Motion.with(Motion.feedback) { addArtifacts(olderThan: 90, in: shownRows) }
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Theme.sea)
-                .help("Add build folders whose project hasn't changed in 3 months")
+                .help("Add shown build folders whose project hasn't changed in 3 months")
             }
         } content: {
-            if artifactGroups.isEmpty {
+            if groups.isEmpty {
                 SkeletonRows(count: 3).padding(.horizontal, Theme.Space.inset)
             } else {
-                let largest = artifactGroups.first?.bytes ?? 0
+                let largest = groups.first?.bytes ?? 0
                 VStack(spacing: 0) {
-                    ForEach(Array(artifactGroups.enumerated()), id: \.element.id) { index, group in
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                         VStack(spacing: 0) {
                             if index > 0 { Hairline(leading: 46) }
                             kindGroup(group, largest: largest)
@@ -354,6 +505,7 @@ struct CleanupView: View {
             kind: group.kind, count: group.rows.count, bytes: group.bytes, largest: largest,
             ruleTitle: rule.enabled ? "Auto: after \(rule.days) day\(rule.days == 1 ? "" : "s")" : "Auto-clean…",
             ruleHelp: rule.enabled ? "Change this rule in Settings" : "Clean these automatically when a project goes unused",
+            forceExpanded: isSearching,
             openRule: {
                 SettingsTab.select(.autoClean)
                 openSettings()
@@ -384,15 +536,17 @@ struct CleanupView: View {
     // MARK: App caches
 
     private var appCachesSection: some View {
-        let caches = model.appCaches
+        let caches = isSearching ? filteredAppCaches : model.appCaches
+        let total = isSearching ? filteredAppCaches.reduce(0) { $0 + $1.uncoveredBytes } : model.appCachesUncoveredBytes
         return ChartSection(title: "App caches",
                             note: "What each app rebuilds on its own. Folders already counted under Caches are left out of this total.",
-                            total: model.appCachesUncoveredBytes, padded: false) {
+                            total: total, padded: false) {
             EmptyView()
         } content: {
             if let caches, !caches.isEmpty {
                 rowList(.appCaches, caches) { breakdown in
-                    AppCacheRow(breakdown: breakdown, state: state(for: breakdown.id), largest: caches.first?.bytes ?? 0) {
+                    AppCacheRow(breakdown: breakdown, state: state(for: breakdown.id), largest: caches.first?.bytes ?? 0,
+                                forceExpanded: isSearching) {
                         toggleAppCache(breakdown)
                     }
                 }
@@ -420,10 +574,13 @@ struct CleanupView: View {
     // MARK: Music & media
 
     private var mediaSection: some View {
-        let locations = model.media
+        let locations = isSearching ? filteredMedia : model.media
+        let total = isSearching
+            ? filteredMedia.filter { $0.coveredBy == nil }.reduce(0) { $0 + $1.ownBytes }
+            : model.mediaUncoveredBytes
         return ChartSection(title: "Music & media",
                             note: "Downloads, caches and libraries of music, video and photo apps, and how each one comes back.",
-                            total: model.mediaUncoveredBytes, padded: false) {
+                            total: total, padded: false) {
             EmptyView()
         } content: {
             if let locations, !locations.isEmpty {
@@ -454,7 +611,7 @@ struct CleanupView: View {
     // MARK: Installers & apps
 
     private var installersSection: some View {
-        let rows = model.installers
+        let rows = filteredInstallers
         return ChartSection(title: SuggestionSection.installers.title(staleMonths: 0),
                             note: "You can download them again if you need them.",
                             total: rows.reduce(0) { $0 + $1.bytes }, padded: false) {
@@ -479,7 +636,7 @@ struct CleanupView: View {
     }
 
     private var unusedAppsSection: some View {
-        let rows = model.unusedApps
+        let rows = filteredUnusedApps
         return ChartSection(title: SuggestionSection.unusedApps.title(staleMonths: 0),
                             note: "Not opened for \(staleSpan). Uninstalling moves the app and its data to the Trash.",
                             total: rows.reduce(0) { $0 + $1.bytes }, padded: false) {
@@ -506,7 +663,7 @@ struct CleanupView: View {
     private func rowList<Data: RandomAccessCollection, Row: View>(
         _ section: SuggestionSection, _ data: Data, @ViewBuilder row: @escaping (Data.Element) -> Row
     ) -> some View where Data.Element: Identifiable, Data.Index == Int {
-        let showsAll = expanded.contains(section) || data.count <= Self.shortList + 2
+        let showsAll = isSearching || expanded.contains(section) || data.count <= Self.shortList + 2
         let shown = showsAll ? Array(data) : Array(data.prefix(Self.shortList))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, element in
@@ -516,7 +673,7 @@ struct CleanupView: View {
                 }
                 .transition(.row)
             }
-            if data.count > Self.shortList + 2 {
+            if !isSearching, data.count > Self.shortList + 2 {
                 Hairline(leading: 34)
                 ShowMoreButton(total: data.count, expanded: showsAll) {
                     Motion.with(showsAll ? Motion.exit : Motion.layout) {
@@ -568,9 +725,9 @@ struct CleanupView: View {
         }
     }
 
-    private func addArtifacts(olderThan days: Double) {
+    private func addArtifacts(olderThan days: Double, in rows: [ScanResult]) {
         let cutoff = Int64(Date.now.addingTimeInterval(-days * 86_400).timeIntervalSince1970)
-        for result in model.cleanup(in: .artifacts)
+        for result in rows
             where result.newest > 0 && result.newest < cutoff && !model.isPlannedOrCovered(result.target.path) {
             model.toggle(result)
         }

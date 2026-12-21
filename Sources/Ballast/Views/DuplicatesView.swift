@@ -354,8 +354,12 @@ struct CopyRow: View {
 
             if isKept {
                 Text("Keep")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 84, alignment: .trailing)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.verdictSafe)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Theme.verdictSafe.opacity(0.12), in: .capsule)
+                    .frame(width: 86, alignment: .trailing)
             } else {
                 if isPlanned {
                     Image(systemName: "checkmark.circle.fill")
@@ -364,7 +368,7 @@ struct CopyRow: View {
                         .accessibilityLabel("On the Cleanup List")
                 }
                 Sounding(bytes: freed, style: freed == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                    .frame(width: 84, alignment: .trailing)
+                    .frame(width: 86, alignment: .trailing)
                     .help(freed == 0 ? "Shares its storage with the copy you keep, so removing it frees nothing" : "Space removing this copy frees")
             }
         }

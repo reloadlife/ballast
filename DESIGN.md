@@ -8,19 +8,20 @@ colors:
   contour: "rgba(46, 111, 147, 0.18)"
   depth-0: "#D3E7F0"
   depth-1: "#A2CBDD"
-  depth-2: "#5F9EC0"
-  depth-3: "#2A6890"
-  depth-4: "#123049"
-  control: "#2A6890"
+  depth-2: "#66AAC6"
+  depth-3: "#22668A"
+  depth-4: "#10344E"
+  control: "#22668A"
   on-ink: "#F7FAFB"
-  hazard: "#A8126A"
-  verdict-safe: "#1F7A57"
-  verdict-caution: "#9A5B00"
-  verdict-blocked: "#5B6B78"
+  hazard: "#A31263"
+  verdict-safe: "#176D50"
+  verdict-caution: "#8B5200"
+  verdict-blocked: "#536675"
+  path-text: "#516674"
 typography:
   hero:
     fontFamily: "SF Pro, -apple-system, system-ui"
-    fontSize: "44px"
+    fontSize: "40px"
     fontWeight: 600
     fontFeature: "tnum"
   title:
@@ -38,7 +39,7 @@ typography:
   sounding:
     fontFamily: "SF Pro, -apple-system, system-ui"
     fontSize: "13px"
-    fontWeight: 400
+    fontWeight: 500
     fontFeature: "tnum"
   sounding-small:
     fontFamily: "SF Pro, -apple-system, system-ui"
@@ -51,16 +52,16 @@ typography:
     fontWeight: 400
 rounded:
   bar: "7px"
-  tile: "8px"
-  row: "12px"
-  card: "18px"
-  panel: "24px"
+  tile: "6px"
+  row: "10px"
+  card: "16px"
+  panel: "20px"
 spacing:
   row-y: "9px"
   gap: "12px"
   inset: "16px"
-  section: "32px"
-  page-x: "36px"
+  section: "26px"
+  page-x: "32px"
 components:
   button-ink:
     backgroundColor: "{colors.depth-4}"
@@ -144,10 +145,10 @@ A cool chart of blues on near-white water, with buff land and one magenta used r
 
 ## Typography
 
-**Display Font:** SF Pro (system), italic with tabular digits for figures
+**Display Font:** SF Pro (system), upright with tabular digits (`tnum`) for figures
 **Body Font:** SF Pro (system), macOS text styles
 
-**Character:** One family. Figures are the voice: byte counts are set like the soundings on a chart, italic and tabular, so columns line up and counting values don't jitter.
+**Character:** One family. Figures are set upright with tabular digits (`monospacedDigit`) so dense lists stay calm, columns line up cleanly, and counting values never jitter. Explicit contrast-verified foreground pairings (`ChartPalette.dataLabel(forBand:)`) keep every data label >= 5.6:1 in standard appearances and >= 7.2:1 under Increase Contrast.
 
 ### Hierarchy
 - **Hero** (600, italic, tabular; 44px default, 22 to 44 per screen): the one figure that owns a screen: free space on Overview, a folder's size in Explorer, reclaimable bytes in the Cleanup List and on the cleanable panel (22).

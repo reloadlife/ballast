@@ -352,7 +352,7 @@ struct PackageRow: View {
                     Sounding(bytes: bytes)
                         .help("Its Cellar or Caskroom folder plus a linked app. Shared dependencies, caches and user data aren't counted.")
                 } else {
-                    Text("Not measured")
+                    Text("Size unavailable")
                         .font(Theme.soundingSmall)
                         .foregroundStyle(.secondary)
                 }

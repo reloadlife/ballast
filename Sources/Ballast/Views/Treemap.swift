@@ -81,16 +81,19 @@ enum TreemapColoring: String, CaseIterable, Identifiable {
     }
 }
 
-/// A flat treemap drawn in a single Canvas: one view no matter how many
-/// tiles, so hovering and resizing stay smooth. Tiles are depth bands by
-/// relative weight (or age), macOS's own folders are land, locked folders
-/// are uncharted shoal. The squarified layout is worked out only when the
-/// size or the tiles change, never while drawing or hovering.
+/// A flat treemap drawn in a single Canvas with contrast-verified depth-band
+/// labels, crisp 2pt gutters, bidirectional hover/selection with the table,
+/// an unobstructed status/legend strip below the map, and single-click select
+/// + double-click open ergonomics.
 struct TreemapCanvas: View {
     let tiles: [TreemapTile]
     var coloring: TreemapColoring = .size
     /// The tile whose Explorer row is selected.
     var selectedID: String?
+    /// Optional bidirectional hover identity shared with the Explorer table.
+    var hoveredID: Binding<String?>?
+    /// Single-click selection handler; if nil, single-click invokes `onOpen`.
+    var onSelect: ((TreemapTile) -> Void)?
     let onOpen: (TreemapTile) -> Void
 
     /// The tiles and the rectangles laid out for them, kept together so a
@@ -101,6 +104,8 @@ struct TreemapCanvas: View {
         var size: CGSize = .zero
         /// Bytes of the heaviest folder or file tile.
         var largest: Double = 1
+        /// Total bytes represented across all laid-out tiles.
+        var totalBytes: Int64 = 0
 
         init() {}
 
@@ -109,6 +114,7 @@ struct TreemapCanvas: View {
             self.size = size
             rects = TreemapLayout.layout(tiles.map { Double($0.bytes) }, in: CGRect(origin: .zero, size: size))
             largest = Double(tiles.filter { $0.kind == .folder || $0.kind == .file }.map(\.bytes).max() ?? 1)
+            totalBytes = tiles.reduce(0) { $0 + $1.bytes }
         }
 
         func index(at point: CGPoint) -> Int? {
@@ -117,73 +123,166 @@ struct TreemapCanvas: View {
     }
 
     @State private var layout = Layout()
-    @State private var hovered: Int?
+    @State private var localHoveredID: String?
+    @State private var lastTap: (id: String, date: Date)?
     @Environment(\.displayScale) private var displayScale
 
     /// `initialSize` lays the tiles out before the first geometry report:
     /// for snapshots, which render a single frame.
     init(tiles: [TreemapTile], coloring: TreemapColoring = .size, selectedID: String? = nil,
-         initialSize: CGSize? = nil, onOpen: @escaping (TreemapTile) -> Void) {
+         hoveredID: Binding<String?>? = nil, initialSize: CGSize? = nil,
+         onSelect: ((TreemapTile) -> Void)? = nil, onOpen: @escaping (TreemapTile) -> Void) {
         self.tiles = tiles
         self.coloring = coloring
         self.selectedID = selectedID
+        self.hoveredID = hoveredID
+        self.onSelect = onSelect
         self.onOpen = onOpen
         _layout = State(initialValue: initialSize.map { Layout(tiles: tiles, size: $0) } ?? Layout())
     }
 
+    private var activeHoverID: String? {
+        hoveredID?.wrappedValue ?? localHoveredID
+    }
+
+    private var hoveredTile: TreemapTile? {
+        guard let id = activeHoverID else { return nil }
+        return layout.tiles.first { $0.id == id }
+    }
+
     var body: some View {
-        Canvas { context, size in
-            // Draw from the cached layout when it matches; otherwise (the
-            // first frame, before any geometry report) lay out here, so the
-            // map is never blank while the cache catches up.
-            let current = layout.size == size && layout.tiles == tiles ? layout : Layout(tiles: tiles, size: size)
-            draw(current, in: &context)
-        }
-        // Hover and clicks use the cached layout, so it has to see the very
-        // first size too (onGeometryChange alone can miss it).
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { resize(to: proxy.size) }
-                    .onChange(of: proxy.size) { _, size in resize(to: size) }
+        VStack(alignment: .leading, spacing: 6) {
+            Canvas { context, size in
+                let current = layout.size == size && layout.tiles == tiles ? layout : Layout(tiles: tiles, size: size)
+                draw(current, in: &context)
             }
-        }
-        .onChange(of: tiles) {
-            layout = Layout(tiles: tiles, size: layout.size)
-            hovered = nil
-        }
-        .overlay(alignment: .topLeading) { callout }
-        .onContinuousHover { phase in
-            let next: Int?
-            switch phase {
-            case .active(let point): next = layout.index(at: point)
-            case .ended: next = nil
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { resize(to: proxy.size) }
+                        .onChange(of: proxy.size) { _, size in resize(to: size) }
+                }
             }
-            if next != hovered { Motion.with(Motion.feedback) { hovered = next } }
-        }
-        .gesture(SpatialTapGesture().onEnded { value in
-            if let index = layout.index(at: value.location), layout.tiles.indices.contains(index) {
-                onOpen(layout.tiles[index])
+            .onChange(of: tiles) {
+                layout = Layout(tiles: tiles, size: layout.size)
+                setHover(nil)
             }
-        })
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Folder map")
-        .accessibilityValue(tiles.prefix(5).map { "\($0.name) \($0.bytes.bytes)" }.joined(separator: ", "))
-        .accessibilityHint("The folder list below has the same items")
+            .onContinuousHover { phase in
+                let nextID: String?
+                switch phase {
+                case .active(let point):
+                    if let index = layout.index(at: point), layout.tiles.indices.contains(index) {
+                        nextID = layout.tiles[index].id
+                    } else {
+                        nextID = nil
+                    }
+                case .ended:
+                    nextID = nil
+                }
+                setHover(nextID)
+            }
+            .gesture(SpatialTapGesture().onEnded { value in
+                guard let index = layout.index(at: value.location), layout.tiles.indices.contains(index) else { return }
+                handleTap(on: layout.tiles[index])
+            })
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Folder map")
+            .accessibilityValue(tiles.prefix(5).map { "\($0.name) \($0.bytes.bytes)" }.joined(separator: ", "))
+            .accessibilityHint("The folder list below has the same items")
+
+            // Always reserve the fixed 18 pt footer height so hovering a tile
+            // never shrinks the canvas and triggers a resize/hover-clear loop.
+            mapFooter
+        }
+        .animation(Motion.animation(Motion.feedback), value: activeHoverID)
+    }
+
+    private func setHover(_ id: String?) {
+        if let hoveredID {
+            if hoveredID.wrappedValue != id { hoveredID.wrappedValue = id }
+        } else if localHoveredID != id {
+            localHoveredID = id
+        }
+    }
+
+    private func handleTap(on tile: TreemapTile) {
+        guard let onSelect else {
+            onOpen(tile)
+            return
+        }
+        let now = Date.now
+        if let lastTap, lastTap.id == tile.id, now.timeIntervalSince(lastTap.date) < 0.38 {
+            self.lastTap = nil
+            onOpen(tile)
+        } else {
+            lastTap = (tile.id, now)
+            onSelect(tile)
+        }
     }
 
     private func resize(to size: CGSize) {
         guard size != layout.size else { return }
         layout = Layout(tiles: tiles, size: size)
-        hovered = nil
+        setHover(nil)
+    }
+
+    // MARK: Map footer (unobstructed hover readout & Age legend)
+
+    private var mapFooter: some View {
+        HStack(spacing: 12) {
+            if let tile = hoveredTile {
+                HStack(spacing: 8) {
+                    Text(tile.name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if tile.locked {
+                        Text("Locked")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Sounding(bytes: tile.bytes, font: Theme.soundingSmall, style: AnyShapeStyle(.secondary))
+                        if layout.totalBytes > 0 {
+                            let pct = Int((Double(tile.bytes) / Double(layout.totalBytes) * 100).rounded())
+                            Text("(\(pct)%)")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    if coloring == .age, tile.newest > 0 {
+                        Text("· \(Age.relative(tile.newest))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                if onSelect != nil, tile.dirID != nil {
+                    Text("Double-click to open")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            } else if coloring == .age {
+                AgeModeLegend()
+            } else {
+                Text(onSelect != nil ? "Click a tile to select · Double-click to open" : "Click a tile to open")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 18)
+        .accessibilityHidden(true)
     }
 
     // MARK: Drawing
 
     private func draw(_ layout: Layout, in context: inout GraphicsContext) {
         let hairline = 1 / max(displayScale, 1)
+        let hoverID = activeHoverID
         for (index, tile) in layout.tiles.enumerated() where index < layout.rects.count {
-            let rect = layout.rects[index].insetBy(dx: 1.5, dy: 1.5)
+            // Crisp 2 pt total gutter between adjacent tiles.
+            let rect = layout.rects[index].insetBy(dx: 1, dy: 1)
             guard rect.width > 1, rect.height > 1 else { continue }
             let radius = min(Theme.Radius.tile, min(rect.width, rect.height) / 3)
             let shape = Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
@@ -191,32 +290,29 @@ struct TreemapCanvas: View {
             context.fill(shape, with: .color(style.fill))
             if style.outlined {
                 context.stroke(shape, with: .color(Theme.contour),
-                               style: StrokeStyle(lineWidth: hairline, dash: tile.locked ? [3, 2] : []))
+                               style: StrokeStyle(lineWidth: hairline, dash: style.dashed ? [3, 2] : []))
             }
             let inner = Path(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: max(radius - 1.5, 0),
                              style: .continuous)
             if tile.planned {
-                // On the Cleanup List: a dashed line in the label's color,
-                // which always contrasts with the tile.
                 context.stroke(inner, with: .color(style.label.opacity(0.85)),
                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
             }
             if tile.id == selectedID {
-                context.stroke(shape, with: .color(style.label), lineWidth: hairline)
-                context.stroke(inner, with: .color(style.label), lineWidth: hairline)
-            } else if index == hovered {
-                context.stroke(inner, with: .color(style.label.opacity(0.6)), lineWidth: hairline)
+                context.stroke(shape, with: .color(style.label), lineWidth: 2)
+            } else if tile.id == hoverID {
+                context.stroke(shape, with: .color(style.label.opacity(0.75)), lineWidth: 1.5)
             }
-            // 12 pt labels (callout): the chart's text floor is 11 pt.
-            if rect.width > 70, rect.height > 36 {
+            // Adaptive label fitting without overlapping borders.
+            if rect.width > 64, rect.height > 26 {
                 let name = Text(tile.name)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(style.label)
                 context.draw(name, in: CGRect(x: rect.minX + 8, y: rect.minY + 6, width: rect.width - 16, height: 17))
-                if rect.height > 54 {
+                if rect.height > 46, rect.width > 72 {
                     let size = Text(tile.locked ? "Locked" : tile.bytes.bytes)
                         .font(Theme.soundingSmall)
-                        .foregroundStyle(style.label.opacity(0.8))
+                        .foregroundStyle(style.label)
                     context.draw(size, in: CGRect(x: rect.minX + 8, y: rect.minY + 24, width: rect.width - 16, height: 17))
                 }
             }
@@ -226,28 +322,30 @@ struct TreemapCanvas: View {
     struct TileStyle {
         let fill: Color
         let label: Color
-        /// Aggregates and locked folders get a contour line instead of depth.
+        /// Aggregates, locked folders, and unknown-age tiles get a contour line.
         let outlined: Bool
+        var dashed = false
     }
 
-    /// Depth bands by weight relative to the heaviest tile (or by age),
-    /// land for macOS's own folders, shoal for what isn't one measured
-    /// thing. Labels flip to the ink plate's text color on the two deepest
-    /// bands, which keeps them readable in day and night charts.
+    /// Depth bands by weight relative to the heaviest tile (or discrete age
+    /// buckets), land for macOS's own folders, shoal for aggregates/locked/unknown.
+    /// Every foreground/background pair uses explicit contrast-verified colors.
     static func style(for tile: TreemapTile, coloring: TreemapColoring, largest: Double, now: Date = .now) -> TileStyle {
         if tile.locked || tile.kind == .rest || tile.kind == .files {
-            return TileStyle(fill: Theme.shoal, label: .secondary, outlined: true)
+            return TileStyle(fill: Theme.shoal, label: .secondary, outlined: true, dashed: tile.locked)
         }
         if tile.land {
-            return TileStyle(fill: Theme.land, label: .primary, outlined: false)
+            return TileStyle(fill: Theme.land, label: Theme.landLabel, outlined: false)
+        }
+        if coloring == .age, tile.newest <= 0 {
+            return TileStyle(fill: Theme.shoal, label: .secondary, outlined: true, dashed: true)
         }
         let band = band(for: level(of: tile, coloring: coloring, largest: largest, now: now))
-        return TileStyle(fill: Theme.depth[band], label: band >= 3 ? Theme.onInk : .primary, outlined: false)
+        return TileStyle(fill: Theme.depth[band], label: Theme.dataLabel(forBand: band), outlined: false)
     }
 
-    /// 0...1: the square root of the share of the heaviest tile, so the
-    /// bands spread instead of piling up in the shallowest; or, by age, a
-    /// log scale where a year untouched is the deepest.
+    /// 0...1: the square root of the share of the heaviest tile in Size mode,
+    /// or discrete age buckets in Age mode (<=7d, 8–30d, 31–90d, 91–365d, >1 yr).
     static func level(of tile: TreemapTile, coloring: TreemapColoring, largest: Double, now: Date = .now) -> Double {
         switch coloring {
         case .size:
@@ -255,7 +353,13 @@ struct TreemapCanvas: View {
         case .age:
             guard tile.newest > 0 else { return 0 }
             let days = max(now.timeIntervalSince1970 - Double(tile.newest), 0) / 86_400
-            return min(log(1 + days) / log(1 + 365), 1)
+            switch days {
+            case ..<8: return 0.0
+            case ..<31: return 0.25
+            case ..<91: return 0.50
+            case ..<366: return 0.75
+            default: return 1.0
+            }
         }
     }
 
@@ -264,40 +368,45 @@ struct TreemapCanvas: View {
         let last = Theme.depth.count - 1
         return min(max(Int((min(max(level, 0), 1) * Double(last)).rounded()), 0), last)
     }
+}
 
-    // MARK: Hover callout
+/// Explicit discrete legend shown beneath the treemap in Age coloring mode.
+struct AgeModeLegend: View {
+    private static let buckets: [(band: Int, label: String)] = [
+        (0, "≤ 7d"),
+        (1, "8–30d"),
+        (2, "31–90d"),
+        (3, "91–365d"),
+        (4, "> 1 yr"),
+    ]
 
-    /// The hovered tile's name and size on a small glass capsule at the
-    /// tile's corner, kept inside the map.
-    @ViewBuilder
-    private var callout: some View {
-        if let hovered, layout.tiles.indices.contains(hovered), hovered < layout.rects.count {
-            let tile = layout.tiles[hovered]
-            let rect = layout.rects[hovered]
-            let bounds = layout.size
-            HStack(spacing: 8) {
-                Text(tile.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 220, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                if tile.locked {
-                    Text("Locked").font(.callout).foregroundStyle(.secondary)
-                } else {
-                    Sounding(bytes: tile.bytes, font: Theme.soundingSmall)
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Last modified")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            ForEach(Self.buckets, id: \.band) { bucket in
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(Theme.depth[bucket.band])
+                        .frame(width: 9, height: 9)
+                    Text(bucket.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .chartCapsule(interactive: false)
-            .alignmentGuide(.leading) { d in -min(max(rect.minX + 6, 0), max(bounds.width - d.width, 0)) }
-            .alignmentGuide(.top) { d in -min(max(rect.minY + 6, 0), max(bounds.height - d.height, 0)) }
-            .allowsHitTesting(false)
-            .transition(.opacity.animation(Motion.animation(Motion.exit)))
-            .id(tile.id)
-            .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(Theme.shoal)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .strokeBorder(Theme.contour, style: StrokeStyle(lineWidth: 1, dash: [2, 1.5]))
+                    }
+                    .frame(width: 9, height: 9)
+                Text("Unknown")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
-

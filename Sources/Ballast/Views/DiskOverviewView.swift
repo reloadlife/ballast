@@ -16,14 +16,23 @@ struct DiskOverviewView: View {
             let builds = model.buildBytes(on: disk)
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        DiskHeader(model: model, disk: disk, builds: builds)
+                    VStack(alignment: .leading, spacing: 18) {
+                        DiskHeader(model: model, disk: disk, builds: builds, onSelectCategory: { category in
+                            switch category {
+                            case .yourFiles:
+                                if let root = model.diskOverview?.root.id { open(root) }
+                            case .build:
+                                model.openSuggestions(section: .artifacts)
+                            default:
+                                break
+                            }
+                        })
                             .background(alignment: .top) { HeaderContours() }
                         DiskState(model: model, disk: disk) { confirmingForget = true }
                         if disk.isConnected, !disk.isReadOnly, builds > 0 {
                             CleanablePanel(bytes: builds, title: "of build folders on this drive",
                                            detail: "node_modules and other build output that the next install or build recreates.") {
-                                model.requestedPane = .cleanup
+                                model.openSuggestions(section: .artifacts)
                             }
                         }
                     }
@@ -56,6 +65,7 @@ private struct DiskHeader: View {
     let model: AppModel
     let disk: Disk
     let builds: Int64
+    var onSelectCategory: ((DepthBar.Category) -> Void)?
 
     private var used: Int64 {
         guard let mounted = disk.mounted else { return 0 }
@@ -74,7 +84,8 @@ private struct DiskHeader: View {
                       free: free, total: disk.mounted?.total ?? disk.total,
                       segments: AppModel.diskSegments(used: used, folders: model.diskOverview?.root.total, builds: builds),
                       isLow: disk.mounted.map { $0.total > 0 && $0.free * 10 < $0.total } ?? false,
-                      systemNote: "Not in folders: used space that isn't in any folder Ballast measured, such as the file system's own bookkeeping and folders it couldn't read.")
+                      systemNote: "Not in folders: used space that isn't in any folder Ballast measured, such as the file system's own bookkeeping and folders it couldn't read.",
+                      onSelectCategory: onSelectCategory)
     }
 }
 

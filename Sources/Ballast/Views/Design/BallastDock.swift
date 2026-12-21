@@ -1,11 +1,9 @@
 import SwiftUI
 
 /// The Ballast dock: the Cleanup List gathered at the bottom of the detail
-/// column as a few Liquid Glass capsules that merge into one shape. A new
-/// capsule grows out of the group as the list gains a size, or items that
-/// need a decision; the whole dock collapses away when the list empties.
-/// One button: it opens the list (the inspector). It takes plain values so
-/// it previews without AppModel; RootView places and feeds it.
+/// column as merging Liquid Glass capsules. Reading order: item count, total
+/// bytes, outstanding review count (magenta), and "Review List". At compact
+/// widths, outstanding decisions stay visible ahead of secondary detail.
 struct BallastDock: View {
     let count: Int
     let bytes: Int64
@@ -20,14 +18,14 @@ struct BallastDock: View {
 
     var body: some View {
         Button(action: review) {
-            // Wide enough: every capsule. Narrow: count and Review only.
+            // Wide: every capsule. Compact: count, outstanding decisions, Review List.
             ViewThatFits(in: .horizontal) {
                 capsules(compact: false)
                 capsules(compact: true)
             }
         }
         .buttonStyle(DockButtonStyle())
-        .help("Review the Cleanup List")
+        .help("Open the Cleanup List")
         .accessibilityLabel("Review Cleanup List")
         .accessibilityValue(accessibilityValue)
         .accessibilityHint("Opens the Cleanup List")
@@ -62,18 +60,19 @@ struct BallastDock: View {
                         .glassEffectID("bytes", in: glass)
                 }
 
-                if !compact && needsYou > 0 {
-                    Label("\(needsYou) need\(needsYou == 1 ? "s" : "") you", systemImage: "hand.raised.fill")
+                if needsYou > 0 {
+                    Label(compact ? "\(needsYou)" : "\(needsYou) need review", systemImage: "hand.raised.fill")
+                        .font(.body.weight(.medium).monospacedDigit())
                         .foregroundStyle(Theme.hazard)
                         .contentTransition(.numericText(value: Double(needsYou)))
                         .dockCapsule()
                         .glassEffectID("needs", in: glass)
                 }
 
-                Text("Review")
+                Text(compact ? "List" : "Review List")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Theme.sea)
-                    .dockCapsule(tint: Theme.sea.opacity(0.12))
+                    .dockCapsule(tint: Theme.sea.opacity(0.14))
                     .glassEffectID("review", in: glass)
             }
             .lineLimit(1)
@@ -83,7 +82,7 @@ struct BallastDock: View {
     private var accessibilityValue: String {
         var parts = ["\(count) \(count == 1 ? "item" : "items")"]
         if bytes > 0 { parts.append(bytes.bytes) }
-        if needsYou > 0 { parts.append("\(needsYou) need\(needsYou == 1 ? "s" : "") a decision") }
+        if needsYou > 0 { parts.append("\(needsYou) need review") }
         if measuring > 0 { parts.append("measuring \(measuring)") }
         return parts.joined(separator: ", ")
     }
@@ -106,35 +105,3 @@ private struct DockButtonStyle: ButtonStyle {
             .contentShape(.capsule)
     }
 }
-
-// MARK: Preview
-
-private struct DockPreview: View {
-    @State private var count = 3
-    @State private var bytes: Int64 = 14_600_000_000
-    @State private var needsYou = 1
-
-    var body: some View {
-        VStack(spacing: 24) {
-            HStack {
-                Button("Add") { count += 1; bytes += 2_300_000_000 }
-                Button("Needs you") { needsYou += 1 }
-                Button("Clear") { count = 0; bytes = 0; needsYou = 0 }
-            }
-            Spacer()
-            if count > 0 {
-                BallastDock(count: count, bytes: bytes, needsYou: needsYou) {}
-                    .transition(.opacity)
-            }
-            BallastDock(count: 1, bytes: 0, measuring: 1) {}
-                .frame(width: 220)
-        }
-        .padding(24)
-        .frame(width: 560, height: 300)
-        .background { ContourField() }
-        .background(Theme.water)
-    }
-}
-
-#Preview("Dock · light") { DockPreview().preferredColorScheme(.light) }
-#Preview("Dock · dark") { DockPreview().preferredColorScheme(.dark) }

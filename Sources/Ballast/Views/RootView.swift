@@ -173,6 +173,7 @@ struct RootView: View {
         }
         .sheet(isPresented: $model.isHistoryShown) {
             CleanupHistorySheet(model: model)
+                .ownsInkPlate()
         }
         .quickLookPreview($model.quickLookURL)
         // The save panel's format menu picks CSV or JSON.
@@ -463,10 +464,20 @@ private struct Sidebar: View {
     let model: AppModel
     @Binding var selection: SidebarItem?
 
+    private static let storagePanes: [Pane] = [.overview, .explorer, .cleanup]
+    private static let toolPanes: [Pane] = [.health, .homebrew, .worktrees]
+
     var body: some View {
         List(selection: $selection) {
-            ForEach(Pane.allCases) { pane in
-                Label(pane.rawValue, systemImage: pane.symbol).tag(SidebarItem.pane(pane))
+            Section("Storage") {
+                ForEach(Self.storagePanes) { pane in
+                    paneRow(pane).tag(SidebarItem.pane(pane))
+                }
+            }
+            Section("Tools") {
+                ForEach(Self.toolPanes) { pane in
+                    paneRow(pane).tag(SidebarItem.pane(pane))
+                }
             }
             // Only once there's another disk to pick.
             if !model.sidebarDisks.isEmpty {
@@ -488,6 +499,75 @@ private struct Sidebar: View {
         // A forgotten drive's row is gone: land on the Overview it switched to.
         .onChange(of: model.selectedDisk) {
             if case .disk(let disk) = selection, disk != model.selectedDisk { selection = .pane(.overview) }
+        }
+    }
+
+    @ViewBuilder
+    private func paneRow(_ pane: Pane) -> some View {
+        switch pane {
+        case .cleanup where model.hasIndex && model.reclaimable > 0:
+            HStack(spacing: 6) {
+                Label(pane.rawValue, systemImage: pane.symbol)
+                Spacer(minLength: 4)
+                Text(model.reclaimable.compactBytes)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.sea)
+            }
+        case .health:
+            SidebarHealthRow(pane: pane)
+        case .homebrew:
+            SidebarHomebrewRow(pane: pane)
+        default:
+            Label(pane.rawValue, systemImage: pane.symbol)
+        }
+    }
+}
+
+/// Reads already-known Health attention counts passively without triggering any check.
+private struct SidebarHealthRow: View {
+    let pane: Pane
+    private var health: HealthModel { HealthModel.shared }
+
+    private var attentionCount: Int {
+        guard let report = health.local else { return 0 }
+        return (report.storage + report.security).count { $0.state == .attention }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(pane.rawValue, systemImage: pane.symbol)
+            if attentionCount > 0 {
+                Spacer(minLength: 4)
+                Text(attentionCount.formatted())
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.onInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Theme.hazard, in: .capsule)
+                    .accessibilityLabel("\(attentionCount) checks need attention")
+            }
+        }
+    }
+}
+
+/// Reads already-known Homebrew update counts passively without initiating network calls.
+private struct SidebarHomebrewRow: View {
+    let pane: Pane
+    private var tools: DeveloperToolsModel { DeveloperToolsModel.shared }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(pane.rawValue, systemImage: pane.symbol)
+            if tools.brewLoaded, tools.updateCount > 0 {
+                Spacer(minLength: 4)
+                Text(tools.updateCount.formatted())
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(tools.updateCount) updates available")
+            }
         }
     }
 }
@@ -598,10 +678,32 @@ private struct ExportMenuItem: View {
 private struct SidebarFooter: View {
     let model: AppModel
 
-    private var isLow: Bool { model.totalBytes > 0 && model.freeBytes * 10 < model.totalBytes }
+    private var disconnectedDisk: Disk? {
+        guard let disk = model.selectedDiskInfo, !disk.isConnected else { return nil }
+        return disk
+    }
+
+    private var shownFree: Int64? {
+        if let disk = model.selectedDiskInfo { return disk.mounted?.free }
+        return model.freeBytes
+    }
+
+    private var shownTotal: Int64 {
+        model.selectedDiskInfo?.mounted?.total ?? model.selectedDiskInfo?.total ?? model.totalBytes
+    }
+
+    private var shownUsed: Int64 {
+        guard let shownFree else { return 0 }
+        return max(shownTotal - shownFree, 0)
+    }
+
+    private var isLow: Bool {
+        guard let shownFree, shownTotal > 0 else { return false }
+        return shownFree * 10 < shownTotal
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             if let status = model.status {
                 VStack(alignment: .leading, spacing: 5) {
                     DepthProgress(fraction: model.progress)
@@ -616,22 +718,38 @@ private struct SidebarFooter: View {
                     .lineLimit(3)
                     .help(error)
             }
-            Divider().padding(.vertical, 2)
+            Divider().padding(.vertical, 1)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Sounding(bytes: model.freeBytes, font: Theme.sounding.weight(.medium),
-                         style: AnyShapeStyle(isLow ? Theme.hazard : Color.primary))
-                Text("available").font(.callout).foregroundStyle(.secondary)
+                Text(model.activeDiskName)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(shownTotal.compactBytes)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
             }
-            .lineLimit(1)
-            SizeBar(fraction: model.totalBytes > 0 ? Double(model.usedBytes) / Double(model.totalBytes) : 0,
-                    tint: isLow ? Theme.hazard : Theme.sea)
-                .frame(height: 5)
-            Text("of \(model.totalBytes.bytes)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            if disconnectedDisk != nil {
+                Text("Not connected")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if let shownFree {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Sounding(bytes: shownFree, font: Theme.sounding.weight(.semibold),
+                             style: AnyShapeStyle(isLow ? Theme.hazard : Color.primary))
+                    Text("available").font(.callout).foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                SizeBar(fraction: shownTotal > 0 ? Double(shownUsed) / Double(shownTotal) : 0,
+                        tint: isLow ? Theme.hazard : Theme.sea)
+                    .frame(height: 5)
+            }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .animation(Motion.animation(model.status == nil ? Motion.exit : Motion.state), value: model.status == nil)
     }

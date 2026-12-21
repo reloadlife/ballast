@@ -28,22 +28,35 @@ import Testing
         .padding(32)
         .frame(width: 760)
         .background(Theme.water)
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            try Self.render(board, name: "components-\(appearance == .aqua ? "light" : "dark")", appearance: appearance)
+        let variants: [(String, NSAppearance.Name)] = [
+            ("light", .aqua),
+            ("dark", .darkAqua),
+            ("light-hc", .accessibilityHighContrastAqua),
+            ("dark-hc", .accessibilityHighContrastDarkAqua),
+        ]
+        for (suffix, appearance) in variants {
+            try Self.render(board, name: "components-\(suffix)", appearance: appearance)
         }
     }
 
+    enum RenderError: Error { case failed(String) }
+
     static func render(_ view: some View, name: String, appearance: NSAppearance.Name) throws {
-        let dark = appearance == .darkAqua
+        let dark = appearance == .darkAqua || appearance == .accessibilityHighContrastDarkAqua
+        let hc = appearance == .accessibilityHighContrastAqua || appearance == .accessibilityHighContrastDarkAqua
         var data: Data?
         NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-            let renderer = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
+            let content = view
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\._colorSchemeContrast, hc ? .increased : .standard)
+            let renderer = ImageRenderer(content: content)
             renderer.scale = 2
             if let image = renderer.nsImage, let tiff = image.tiffRepresentation {
                 data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
             }
         }
+        guard let data else { throw RenderError.failed("Could not render PNG for \(name)") }
         let url = URL(fileURLWithPath: folder!).appendingPathComponent(name + ".png")
-        try data?.write(to: url)
+        try data.write(to: url)
     }
 }

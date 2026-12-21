@@ -32,6 +32,7 @@ struct Disk {
     }
 
     var used: Int64 { max(total - free, 0) }
+    var isLow: Bool { total > 0 && free * 10 < total }
     /// Whether the disk has been scanned, so there's a breakdown to show.
     var isMeasured: Bool { !segments.isEmpty }
 }
@@ -90,7 +91,7 @@ struct MediumStatus: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
                 FreeSummary(disk: disk)
-                if disk.isMeasured, disk.safeToClean > 0 {
+                if disk.isMeasured, disk.safeToClean > 0, disk.staleSince == nil {
                     SafeToClean(bytes: disk.safeToClean, style: .link)
                         .font(.caption)
                         .padding(.top, 10)
@@ -184,7 +185,7 @@ private struct FreeSummary: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            FreeFigure(bytes: disk.free, size: 30)
+            FreeFigure(bytes: disk.free, size: 30, isLow: disk.isLow)
             Text("free of \(disk.total.compactBytes)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -216,7 +217,7 @@ private struct Headline: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 0) {
-                FreeFigure(bytes: disk.free, size: 28)
+                FreeFigure(bytes: disk.free, size: 28, isLow: disk.isLow)
                 Text("available")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -226,15 +227,17 @@ private struct Headline: View {
     }
 }
 
-/// The one rounded figure, as on the Overview.
+/// The one upright tabular figure, matching the main app's hero hierarchy.
 private struct FreeFigure: View {
     let bytes: Int64
     let size: CGFloat
+    var isLow = false
 
     var body: some View {
         Text(bytes.bytes)
-            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .font(.system(size: size, weight: .semibold, design: .default))
             .monospacedDigit()
+            .foregroundStyle(isLow ? AnyShapeStyle(ChartPalette.hazard) : AnyShapeStyle(.primary))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .contentTransition(.numericText(value: Double(bytes)))
@@ -242,33 +245,44 @@ private struct FreeFigure: View {
     }
 }
 
-/// The Overview's storage bar: a segment per category, free space as the
-/// empty track. Before a scan it shows used space as one segment.
+/// The Overview's storage bar: depth-banded categories, open-water track with
+/// contour hairline, and the signature waterline at the used/available edge.
 private struct WidgetStorageBar: View {
     let disk: Disk
     let height: CGFloat
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            HStack(spacing: 2) {
-                if disk.isMeasured {
-                    ForEach(disk.segments, id: \.kind) { segment in
+            let shape = RoundedRectangle(cornerRadius: min(6, height / 2), style: .continuous)
+            let hairline = 1 / max(displayScale, 1)
+            ZStack(alignment: .leading) {
+                ChartPalette.water
+                HStack(spacing: 1.5) {
+                    if disk.isMeasured {
+                        ForEach(disk.segments, id: \.kind) { segment in
+                            Rectangle()
+                                .fill(CategoryStyle(kind: segment.kind))
+                                .frame(width: segmentWidth(segment.bytes, in: width))
+                        }
+                    } else {
                         Rectangle()
-                            .fill(CategoryStyle(kind: segment.kind))
-                            .frame(width: segmentWidth(segment.bytes, in: width))
+                            .fill(ChartPalette.depth[3])
+                            .frame(width: segmentWidth(disk.used, in: width))
                     }
-                } else {
-                    Rectangle()
-                        .fill(Color.accentColor)
-                        .frame(width: segmentWidth(disk.used, in: width))
+                    if disk.used > 0, disk.free > 0 {
+                        Rectangle()
+                            .fill(ChartPalette.depth[4].opacity(0.6))
+                            .frame(width: max(hairline * 1.5, 1.25))
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .widgetAccentable()
             }
-            .widgetAccentable()
             .frame(width: width, alignment: .leading)
-            .background(.quaternary)
-            .clipShape(RoundedRectangle(cornerRadius: min(6, height / 2), style: .continuous))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(ChartPalette.contour, lineWidth: hairline))
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
@@ -304,7 +318,10 @@ private struct Dot: View {
     let kind: StatusSnapshot.Kind
 
     var body: some View {
-        Circle().fill(CategoryStyle(kind: kind)).frame(width: 8, height: 8).widgetAccentable()
+        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+            .fill(CategoryStyle(kind: kind))
+            .frame(width: 8, height: 8)
+            .widgetAccentable()
     }
 }
 
@@ -370,7 +387,9 @@ private struct SafeToClean: View {
         Label {
             Text("\(bytes.compactBytes) safe to clean").monospacedDigit().lineLimit(1)
         } icon: {
-            Image(systemName: "checkmark.shield").foregroundStyle(.tint).widgetAccentable()
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(ChartPalette.verdictSafe)
+                .widgetAccentable()
         }
     }
 }
@@ -381,7 +400,7 @@ private struct Footer: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            if disk.safeToClean > 0 {
+            if disk.safeToClean > 0, disk.staleSince == nil {
                 SafeToClean(bytes: disk.safeToClean, style: .link)
             }
             Spacer(minLength: 8)

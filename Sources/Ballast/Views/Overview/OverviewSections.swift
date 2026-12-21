@@ -327,10 +327,13 @@ struct GrowthSection: View {
 
 // MARK: Free space over time
 
-/// Free space as a quiet depth chart; points mark cleanups that freed space.
+/// Free space as a quiet interactive depth chart: hovering reveals the
+/// nearest recorded sample with a vertical rule, timestamp, available bytes,
+/// and any cleanup recorded at that moment.
 struct HistorySection: View {
     let points: [HistoryPoint]
     @State private var summary = Summary()
+    @State private var hovered: HistoryPoint?
 
     private struct Summary: Equatable {
         var freed: Int64 = 0
@@ -342,24 +345,42 @@ struct HistorySection: View {
         let last: Date?
     }
 
+    private var headerNote: String? {
+        if let hovered {
+            let when = hovered.date.formatted(date: .abbreviated, time: .shortened)
+            if let freed = hovered.freed, freed > 0 {
+                return "\(when) · \(hovered.free.bytes) available · \(freed.bytes) freed"
+            }
+            return "\(when) · \(hovered.free.bytes) available"
+        }
+        return summary.freed > 0 ? "\(summary.freed.bytes) freed with Ballast" : nil
+    }
+
     var body: some View {
-        ChartSection(title: "Free space over time",
-                     note: summary.freed > 0 ? "\(summary.freed.bytes) freed with Ballast" : nil) {
+        ChartSection(title: "Free space over time", note: headerNote) {
             Chart {
                 ForEach(points) { point in
                     AreaMark(x: .value("Date", point.date), y: .value("Free", Double(point.free)))
-                        .foregroundStyle(.linearGradient(colors: [Theme.sea.opacity(0.28), Theme.sea.opacity(0.02)],
+                        .foregroundStyle(.linearGradient(colors: [Theme.sea.opacity(0.26), Theme.sea.opacity(0.02)],
                                                          startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                     LineMark(x: .value("Date", point.date), y: .value("Free", Double(point.free)))
                         .foregroundStyle(Theme.sea)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        .lineStyle(StrokeStyle(lineWidth: 1.75))
                         .interpolationMethod(.monotone)
                     if let freed = point.freed, freed > 0 {
                         PointMark(x: .value("Date", point.date), y: .value("Free", Double(point.free)))
                             .foregroundStyle(Theme.ink)
-                            .symbolSize(28)
+                            .symbolSize(34)
                     }
+                }
+                if let hovered {
+                    RuleMark(x: .value("Selected", hovered.date))
+                        .foregroundStyle(Theme.contour)
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    PointMark(x: .value("Selected", hovered.date), y: .value("Free", Double(hovered.free)))
+                        .foregroundStyle(Theme.ink)
+                        .symbolSize(52)
                 }
             }
             .chartYAxis {
@@ -380,7 +401,30 @@ struct HistorySection: View {
                 }
             }
             .chartXScale(range: .plotDimension(padding: 18))
-            .frame(height: 140)
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let location):
+                                guard let plotFrame = proxy.plotFrame else { return }
+                                let origin = geo[plotFrame].origin
+                                let x = location.x - origin.x
+                                guard x >= 0, x <= geo[plotFrame].width,
+                                      let date: Date = proxy.value(atX: x) else {
+                                    hovered = nil
+                                    return
+                                }
+                                hovered = nearestPoint(to: date)
+                            case .ended:
+                                hovered = nil
+                            }
+                        }
+                }
+            }
+            .frame(height: 150)
             .accessibilityLabel("Free space over time")
             .accessibilityValue(accessibilitySummary)
         }
@@ -390,6 +434,10 @@ struct HistorySection: View {
             summary = Summary(freed: points.compactMap(\.freed).reduce(0, +),
                               spansDays: first.flatMap { first in last.map { $0.timeIntervalSince(first) > 36 * 3600 } } ?? false)
         }
+    }
+
+    private func nearestPoint(to date: Date) -> HistoryPoint? {
+        points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
     }
 
     private var accessibilitySummary: String {

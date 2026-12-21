@@ -8,12 +8,28 @@ extension StatusSnapshot {
     /// The Overview storage bar: Applications, the home folder split into
     /// caches, build files and the rest, and System Data as everything else
     /// that's used. `cleanup` is the Suggestions list.
+    ///
+    /// Trash (`.emptyTrash`) is excluded from `caches` so it stays in `yourFiles`
+    /// until `DepthBar.segments(_:trash:)` carves it into its own hatched band
+    /// without double-subtracting. Nested catalog paths are counted once.
     static func segments(overview: Overview, cleanup: [ScanResult], used: Int64) -> [Segment] {
         let apps = overview.top.first { $0.name == "Applications" }?.total ?? 0
         let homePath = NSHomeDirectory() + "/"
         func inHome(_ category: Category) -> Int64 {
-            cleanup.filter { $0.target.category == category && $0.target.path.hasPrefix(homePath) }
-                .reduce(0) { $0 + $1.bytes }
+            let candidates = cleanup
+                .filter {
+                    $0.target.category == category
+                        && $0.target.action != .emptyTrash
+                        && $0.target.path.hasPrefix(homePath)
+                }
+                .sorted { $0.target.path < $1.target.path }
+            var kept: [ScanResult] = []
+            for result in candidates where !kept.contains(where: {
+                Catalog.covers($0.target.path, action: $0.target.action ?? .remove, result.target.path)
+            }) {
+                kept.append(result)
+            }
+            return kept.reduce(0) { $0 + $1.bytes }
         }
         let homeTotal = overview.home?.total ?? 0
         let caches = min(inHome(.caches), homeTotal)
@@ -31,11 +47,13 @@ extension StatusSnapshot {
         ].filter { $0.bytes > 0 }
     }
 
-    /// What "Add All Safe Items" would clean: caches and build files whose
-    /// list item is ready, outermost first, nested items counted once.
+    /// What "Add All Safe Items" would clean: recoverable caches and build
+    /// files whose list item is ready, outermost first, nested items counted
+    /// once. Empty Trash is always excluded from bulk staging so irreversible
+    /// Trash deletion requires its own explicit confirmation.
     static func safeSuggestions(_ cleanup: [ScanResult], item: (ScanResult) -> PlanItem?) -> [ScanResult] {
         let candidates = cleanup
-            .filter { $0.target.category.isReclaimable }
+            .filter { $0.target.category.isReclaimable && $0.target.action != .emptyTrash }
             .sorted { $0.target.path < $1.target.path }
         var kept: [ScanResult] = []
         for result in candidates where !kept.contains(where: {

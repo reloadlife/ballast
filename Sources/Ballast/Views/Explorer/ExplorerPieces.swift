@@ -232,16 +232,11 @@ struct SectionNote: View {
     }
 }
 
-/// A hairline between rows: one device pixel, drawn once.
+/// A hairline between rows: delegates to the unified `ChartDivider`.
 struct RowHairline: View {
     var leading: CGFloat = 0
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Rectangle()
-            .fill(Theme.contour)
-            .frame(height: 1 / max(displayScale, 1))
-            .padding(.leading, leading)
-            .accessibilityHidden(true)
+        ChartDivider(leading: leading)
     }
 }

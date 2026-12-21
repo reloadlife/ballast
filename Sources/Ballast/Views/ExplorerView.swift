@@ -3,6 +3,7 @@ import SwiftUI
 struct ExplorerView: View {
     let model: AppModel
     @State private var selection: ExplorerRow.ID?
+    @State private var hoveredID: ExplorerRow.ID?
     @State private var sortOrder = [KeyPathComparator(\ExplorerRow.total, order: .reverse)]
     @AppStorage("explorerColoring") private var coloring: TreemapColoring = .size
     /// Large files listed among the folders, in the table and the map.
@@ -12,11 +13,13 @@ struct ExplorerView: View {
     @State private var mapHeight: CGFloat = 320
     @State private var shownMapHeight: CGFloat = 320
     @State private var dragStartHeight: CGFloat?
+    @State private var isCompactWidth = false
     @AppStorage("explorerShowsMap") private var showsMap = true
 
     // Search
     @State private var query = ""
     @State private var hits: [SearchHit] = []
+    @State private var hitVerdicts: [String: Safety] = [:]
     @State private var searchedFor = ""
     @State private var hitSelection: SearchHit.ID?
     @State private var explainingHit: SearchHit.ID?
@@ -75,6 +78,7 @@ struct ExplorerView: View {
         .task(id: query) {
             guard isSearching else {
                 hits = []
+                hitVerdicts = [:]
                 searchedFor = ""
                 return
             }
@@ -85,6 +89,15 @@ struct ExplorerView: View {
             hits = found
             searchedFor = query
             hitSelection = nil
+        }
+        .task(id: VerdictKey(rows: hits.map(\.path), protected: model.preferences.protectedFolders)) {
+            let wanted = Set(hits.map(\.path))
+            hitVerdicts = hitVerdicts.filter { wanted.contains($0.key) }
+            guard !hits.isEmpty else { return }
+            let requests = hits.map { VerdictRequest(path: $0.path, isDirectory: true) }
+            await model.verdicts(for: requests) { found in
+                hitVerdicts.merge(found) { _, new in new }
+            }
         }
         .onAppear {
             model.isExplorerShown = true
@@ -228,6 +241,7 @@ struct ExplorerView: View {
         }
         .animation(Motion.animation(Motion.state), value: selection == nil)
         .animation(Motion.animation(Motion.state), value: openFailed)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 540 } action: { isCompactWidth = $0 }
     }
 
     private var crumbs: [Crumb] {
@@ -263,13 +277,28 @@ struct ExplorerView: View {
                     .loadingShimmer(true)
                     .accessibilityLabel("Loading map")
             } else {
-                TreemapCanvas(tiles: tiles, coloring: coloring, selectedID: selection) { tile in
-                    if let id = tile.dirID {
-                        open(id)
-                    } else if let path = tile.filePath {
-                        QuickLook.toggle(path)
+                TreemapCanvas(
+                    tiles: tiles,
+                    coloring: coloring,
+                    selectedID: selection,
+                    hoveredID: $hoveredID,
+                    onSelect: { tile in
+                        if tile.kind == .files, model.folderFiles != nil {
+                            showsFiles = true
+                        } else if rowsByID[tile.id] != nil {
+                            selection = tile.id
+                        }
+                    },
+                    onOpen: { tile in
+                        if let id = tile.dirID {
+                            open(id)
+                        } else if let path = tile.filePath {
+                            QuickLook.toggle(path)
+                        } else if tile.kind == .files, model.folderFiles != nil {
+                            showsFiles = true
+                        }
                     }
-                }
+                )
                 .opacity(pendingOpen != nil && showsSkeleton ? 0.45 : 1)
                 .animation(Motion.animation(Motion.state), value: showsSkeleton)
             }
@@ -348,25 +377,32 @@ struct ExplorerView: View {
         let parentTotal = max(model.trail.last?.total ?? 1, 1)
         return Table(of: ExplorerRow.self, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.name) { row in
-                ExplorerNameCell(row: row)
+                ExplorerNameCell(row: row, isMapHovered: hoveredID == row.id)
+                    .onHover { hovering in
+                        if hovering {
+                            hoveredID = row.id
+                        } else if hoveredID == row.id {
+                            hoveredID = nil
+                        }
+                    }
             }
-            .width(min: 140, ideal: 180)
+            .width(min: 110, ideal: 180)
 
             TableColumn("Items", value: \.items) { row in
                 ExplorerItemsCell(row: row)
             }
-            .width(min: 52, ideal: 72)
+            .width(min: isCompactWidth ? 0 : 52, ideal: isCompactWidth ? 0 : 72, max: isCompactWidth ? 0 : 120)
             .alignment(.trailing)
 
             TableColumn("Last Changed", value: \.newest) { row in
                 AgeText(newest: row.newest, muted: !isActionable(row))
             }
-            .width(min: 72, ideal: 96)
+            .width(min: isCompactWidth ? 0 : 72, ideal: isCompactWidth ? 0 : 96, max: isCompactWidth ? 0 : 140)
 
             TableColumn("Size", value: \.total) { row in
                 ExplorerSizeCell(row: row, parentTotal: parentTotal, largest: largest)
             }
-            .width(min: 120, ideal: 140)
+            .width(min: 108, ideal: 148)
 
             TableColumn("") { row in
                 actions(row)
@@ -391,10 +427,20 @@ struct ExplorerView: View {
                 if let folder = row.folder { open(folder.id) } else if let file = row.file { QuickLook.toggle(file.path) }
             }
         }
-        // Space previews the selected row, as in Finder.
+        // Space previews the selected row, Return opens/previews, Escape clears selection.
         .onKeyPress(.space) {
             guard let path = selection.flatMap({ rowsByID[$0] })?.path else { return .ignored }
             QuickLook.toggle(path)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard let row = selection.flatMap({ rowsByID[$0] }) else { return .ignored }
+            if let folder = row.folder { open(folder.id) } else if let file = row.file { QuickLook.toggle(file.path) }
+            return .handled
+        }
+        .onKeyPress(.escape) {
+            guard selection != nil else { return .ignored }
+            selection = nil
             return .handled
         }
     }
@@ -496,22 +542,35 @@ struct ExplorerView: View {
 
     // MARK: Selection
 
-    /// The selected row on a glass callout: where it is, its verdict, and
-    /// the screen's one ink action, adding it to the Cleanup List.
+    /// The selected row on a glass callout: name, size, path, verdict, and
+    /// adaptive actions that reflow cleanly on narrow panes.
     private func selectionCallout(_ row: ExplorerRow) -> some View {
         let safety = verdict(row)
         let isPlanned = row.path.map(model.isPlanned) ?? false
-        return HStack(alignment: .center, spacing: 12) {
+        let details = HStack(alignment: .top, spacing: 10) {
             if let safety {
                 SafetyMark(level: safety.level)
                     .font(.title3)
+                    .padding(.top, 1)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.path ?? row.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(row.name)
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !row.isLocked {
+                        Sounding(bytes: row.total, font: Theme.soundingSmall, style: AnyShapeStyle(.secondary))
+                    }
+                }
+                if let path = row.path {
+                    Text(homeRelative(path))
+                        .font(.caption)
+                        .foregroundStyle(Theme.pathText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
                 Text(safety?.reason ?? (row.isLocked ? "Ballast couldn't read this folder. Overview › Scan as Admin can measure it." : "Checking…"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -519,6 +578,8 @@ struct ExplorerView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        let buttons = HStack(spacing: 8) {
             if let folder = row.folder {
                 Button("Open") { open(folder.id) }
                     .buttonStyle(.bordered)
@@ -534,6 +595,16 @@ struct ExplorerView: View {
                     Button("Add to Cleanup List") { toggle(row) }
                         .buttonStyle(.ink)
                 }
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                details
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                details
+                buttons
             }
         }
         .padding(.horizontal, Theme.Space.inset)
@@ -618,14 +689,23 @@ struct ExplorerView: View {
             .width(min: 72, ideal: 96)
 
             TableColumn("") { hit in
-                InfoPopoverButton(path: hit.path, isShown: Binding(
-                    get: { explainingHit == hit.id },
-                    set: { explainingHit = $0 ? hit.id : (explainingHit == hit.id ? nil : explainingHit) }))
-                    .opacity(hitSelection == hit.id || explainingHit == hit.id ? 1 : 0)
-                    .allowsHitTesting(hitSelection == hit.id || explainingHit == hit.id)
-                    .accessibilityHidden(hitSelection != hit.id && explainingHit != hit.id)
+                HStack(spacing: 6) {
+                    InfoPopoverButton(path: hit.path, level: hitVerdicts[hit.path]?.level, isShown: Binding(
+                        get: { explainingHit == hit.id },
+                        set: { explainingHit = $0 ? hit.id : (explainingHit == hit.id ? nil : explainingHit) }))
+                        .opacity(hitSelection == hit.id || explainingHit == hit.id ? 1 : 0)
+                        .allowsHitTesting(hitSelection == hit.id || explainingHit == hit.id)
+                        .accessibilityHidden(hitSelection != hit.id && explainingHit != hit.id)
+                    let item = hitVerdicts[hit.path].map {
+                        PlanItem(name: hit.row.name, path: hit.path, bytes: hit.row.total, action: .remove,
+                                 isDirectory: true, safety: $0, included: $0.level == .safe)
+                    }
+                    ListToggle(item: item, isOn: model.isPlanned(hit.path)) {
+                        Motion.with(Motion.feedback) { model.toggle(model.listItem(for: hit)) }
+                    }
+                }
             }
-            .width(24)
+            .width(52)
         }
         .scrollContentBackground(.hidden)
         .alternatingRowBackgrounds(.disabled)
@@ -634,6 +714,11 @@ struct ExplorerView: View {
                 Button("Show in Explorer") { show(hit) }
                 Button("Show in Finder") { Finder.reveal(hit.path) }
                 Button("Quick Look") { QuickLook.toggle(hit.path) }
+                if hitVerdicts[hit.path]?.level != .blocked {
+                    Button(model.isPlanned(hit.path) ? "Remove from Cleanup List" : "Add to Cleanup List") {
+                        Motion.with(Motion.feedback) { model.toggle(model.listItem(for: hit)) }
+                    }
+                }
                 Button("What Is This?") {
                     hitSelection = hit.id
                     explainingHit = hit.id
@@ -668,13 +753,18 @@ struct ExplorerView: View {
 
 // MARK: Cells
 
-/// The Name column: icon and name. Locked folders get a lock.
+/// The Name column: icon and name. Locked folders get a lock; tiles
+/// hovered in the treemap gently tint their matching table row.
 struct ExplorerNameCell: View {
     let row: ExplorerRow
+    var isMapHovered = false
 
     var body: some View {
         Label {
-            Text(row.name).lineLimit(1).truncationMode(.middle)
+            Text(row.name)
+                .fontWeight(isMapHovered ? .medium : .regular)
+                .lineLimit(1)
+                .truncationMode(.middle)
         } icon: {
             if let file = row.file {
                 Image(nsImage: Icons.icon(for: file.path)).resizable().frame(width: 16, height: 16).frame(width: 18)
@@ -685,6 +775,12 @@ struct ExplorerNameCell: View {
                     .frame(width: 18)
             }
         }
+        .padding(.horizontal, isMapHovered ? 4 : 0)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(isMapHovered ? Theme.sea.opacity(0.14) : .clear)
+        )
         .help(help)
     }
 
@@ -742,7 +838,7 @@ struct ExplorerSizeCell: View {
                     Sounding(bytes: row.total)
                 }
             }
-            .frame(width: 78, alignment: .trailing)
+            .frame(minWidth: 84, alignment: .trailing)
         }
     }
 }

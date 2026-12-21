@@ -184,18 +184,32 @@ struct HealthSummary: View {
     var check: () -> Void = {}
     var cancel: () -> Void = {}
 
-    private var attention: Int {
-        guard let report else { return 0 }
-        return (report.storage + report.security).count { $0.state == .attention }
+    private var allFindings: [HealthFinding] {
+        guard let report else { return [] }
+        return report.storage + report.security
     }
+
+    private var attention: Int { allFindings.count { $0.state == .attention } }
+    private var passed: Int { allFindings.count { $0.state == .passed } }
+    private var unavailable: Int { allFindings.count { $0.state == .unavailable } }
+    private var checkedCount: Int { allFindings.count { $0.state != .unavailable } }
 
     private var headline: String {
         guard report != nil else { return isChecking ? "Checking this Mac…" : "Not checked yet" }
-        switch attention {
-        case 0: return isChecking ? "Nothing needs attention so far" : "Nothing needs attention"
-        case 1: return "1 check needs attention"
-        default: return "\(attention) checks need attention"
-        }
+        if attention == 1 { return "1 check needs attention" }
+        if attention > 1 { return "\(attention) checks need attention" }
+        if isChecking { return "Nothing needs attention so far" }
+        if unavailable > 0 { return "No issues in \(checkedCount) checked" }
+        return passed > 0 ? "All \(passed) checks passed" : "Nothing needs attention"
+    }
+
+    private var summaryCounts: String? {
+        guard report != nil else { return nil }
+        var parts: [String] = []
+        if attention > 0 { parts.append("\(attention) \(attention == 1 ? "needs" : "need") attention") }
+        if checkedCount > 0 { parts.append("\(checkedCount) checked") }
+        if unavailable > 0 { parts.append("\(unavailable) unavailable") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -204,7 +218,7 @@ struct HealthSummary: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if report != nil {
-                            StatusMark(state: attention > 0 ? .attention : .passed)
+                            StatusMark(state: attention > 0 ? .attention : (unavailable > 0 && passed == 0 ? .unavailable : .passed))
                                 .font(.title2)
                         }
                         Text(headline)
@@ -212,6 +226,12 @@ struct HealthSummary: View {
                             .foregroundStyle(attention > 0 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
                             .contentTransition(.numericText(value: Double(attention)))
                             .animation(Motion.animation(Motion.state), value: attention)
+                    }
+                    if let summaryCounts {
+                        Text(summaryCounts)
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
                     }
                     Text(subtitle)
                         .font(.callout)

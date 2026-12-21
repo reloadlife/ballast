@@ -113,32 +113,56 @@ struct DepthBar: View {
     let free: Int64
     let total: Int64
     var drain: Drain?
-    var height: CGFloat = 18
+    var height: CGFloat = 22
+    /// Optional shared hovered/focused category synced with an interactive legend.
+    var focusedCategory: Binding<Category?>?
+    /// Optional action when a user clicks a category band directly.
+    var onSelect: ((Category) -> Void)?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated static let gap: CGFloat = 1.5
-    /// The Trash band's base: buff land washed toward grey. Theme has no
-    /// token for it; it's composed from land and the blocked verdict grey.
+    /// The Trash band's base: buff land washed toward grey.
     nonisolated static var trashBase: Color { Theme.land.opacity(0.75) }
 
     var body: some View {
         GeometryReader { geo in
             let bands = Self.layout(segments, total: total, width: geo.size.width)
+            let hairline = 1 / max(displayScale, 1)
+            let usedEnd = bands.last?.end ?? 0
             ZStack(alignment: .leading) {
                 Theme.water
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering {
+                            updateFocus(.free)
+                        } else if focusedCategory?.wrappedValue == .free {
+                            updateFocus(nil)
+                        }
+                    }
+                    .onTapGesture { onSelect?(.free) }
                 bandRow(bands)
                     // Reduce Motion: the bar crossfades to its new state on
                     // a drop instead of draining.
                     .id(reduceMotion ? drain?.token ?? 0 : 0)
                     .transition(.opacity)
+                // The signature waterline: a crisp, subtle marker at the exact
+                // used/available boundary that advances when space returns.
+                if usedEnd > 2, usedEnd < geo.size.width - 2 {
+                    Rectangle()
+                        .fill(Theme.ink.opacity(0.55))
+                        .frame(width: max(hairline * 1.5, 1.5), height: height)
+                        .offset(x: usedEnd - 0.5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if !reduceMotion {
                     ghost(bands: bands, width: geo.size.width)
                 }
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Theme.contour, lineWidth: 1 / max(displayScale, 1)))
+            .overlay(shape.strokeBorder(Theme.contour, lineWidth: hairline))
             .help(Category.free.title + ": " + max(free, 0).bytes)
         }
         .frame(height: height)
@@ -153,14 +177,53 @@ struct DepthBar: View {
         .accessibilityValue(summary)
     }
 
+    private func updateFocus(_ category: Category?) {
+        guard let focusedCategory, focusedCategory.wrappedValue != category else { return }
+        Motion.with(Motion.feedback) { focusedCategory.wrappedValue = category }
+    }
+
     private func bandRow(_ bands: [Band]) -> some View {
-        HStack(spacing: Self.gap) {
+        let active = focusedCategory?.wrappedValue
+        let interactive = focusedCategory != nil || onSelect != nil
+        return HStack(spacing: Self.gap) {
             ForEach(bands, id: \.segment.id) { band in
+                let isFocused = active == band.segment.category
+                let isDimmed = active != nil && !isFocused
                 DepthSwatch(category: band.segment.category, corner: 0)
                     .frame(width: band.width)
+                    .opacity(isDimmed ? 0.52 : 1)
+                    .overlay {
+                        if isFocused {
+                            Rectangle()
+                                .strokeBorder(Theme.dataLabel(forBand: bandIndex(for: band.segment.category)),
+                                              lineWidth: 1.5)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        guard interactive else { return }
+                        if hovering {
+                            updateFocus(band.segment.category)
+                        } else if focusedCategory?.wrappedValue == band.segment.category {
+                            updateFocus(nil)
+                        }
+                    }
+                    .onTapGesture {
+                        onSelect?(band.segment.category)
+                    }
                     .help(band.segment.category.help(bytes: band.segment.bytes, name: band.segment.name))
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private func bandIndex(for category: Category) -> Int {
+        switch category {
+        case .applications: 4
+        case .yourFiles: 3
+        case .caches: 2
+        case .build: 1
+        case .other, .system, .trash, .free: 0
         }
     }
 

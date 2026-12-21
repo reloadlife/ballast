@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The top of Suggestions: what can be cleaned safely as the screen's one
-/// figure, what the app caches and media sections add on top, and the
-/// screen's one primary action.
+/// upright hero figure, what App caches and Music & media add on top, and
+/// the screen's one primary action.
 struct SuggestionsSummary: View {
     let reclaimable: Int64
     /// What App caches and Music & media add, not counted in `reclaimable`.
@@ -19,7 +19,7 @@ struct SuggestionsSummary: View {
                 Spacer(minLength: 12)
                 action
             }
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 figure
                 action
             }
@@ -28,22 +28,24 @@ struct SuggestionsSummary: View {
 
     private var figure: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Sounding(bytes: reclaimable, font: Theme.hero(44))
-                .loadingShimmer(loading)
-            Text("can be cleaned safely")
-                .font(.title3)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Sounding(bytes: reclaimable, font: Theme.hero(40))
+                    .loadingShimmer(loading)
+                Text("safe to clean")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
             if let extra {
                 Text(extra)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Review a suggestion, add it to the Cleanup List, then clean up when you’re ready.")
+            Text("Caches and build files recreate automatically. Empty Trash is handled separately.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
+                .padding(.top, 2)
         }
         .accessibilityElement(children: .combine)
     }
@@ -52,8 +54,8 @@ struct SuggestionsSummary: View {
         Button("Add All Safe Items", systemImage: "plus", action: addAll)
             .buttonStyle(.ink)
             .disabled(!canAddAll)
-            .help(canAddAll ? "Add every cache and build folder that passes the safety check to the Cleanup List"
-                            : "Every safe cache and build folder is on the Cleanup List already")
+            .help(canAddAll ? "Add every safe cache and build folder to the Cleanup List (excludes Empty Trash)"
+                            : "Every safe cache and build folder is already on the Cleanup List")
     }
 
     /// "Another 3.1 GB in app caches and 1.2 GB in music and media can go on
@@ -64,6 +66,6 @@ struct SuggestionsSummary: View {
         if appCaches > 0 { parts.append("\(appCaches.bytes) in app caches") }
         if media > 0 { parts.append("\(media.bytes) in music and media") }
         guard !parts.isEmpty else { return nil }
-        return "Another " + parts.joined(separator: " and ") + " can go on the list too. Check those before you clean them."
+        return "Another " + parts.joined(separator: " and ") + " can go on the list too. Review those before cleaning."
     }
 }

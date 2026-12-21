@@ -56,6 +56,7 @@ struct CleanupHistorySheet: View {
                 }
                 Spacer()
                 Button("Done") { dismiss() }
+                    .buttonStyle(.ink)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(16)
@@ -119,7 +120,8 @@ private struct HistoryStatus: View {
     }
 }
 
-/// One cleanup: when, what, where it stands, and Put Back while it can.
+/// One cleanup: when, what, where it stands, expandable item breakdown,
+/// and Put Back while it can.
 struct HistoryRow: View {
     let record: CleanupRecord
     /// Nil while the Trash is being checked.
@@ -127,6 +129,7 @@ struct HistoryRow: View {
     let putBackReport: PutBackReport?
     var busy = false
     var putBack: () -> Void = {}
+    @State private var expanded = false
 
     var body: some View {
         let pending = trash?.pending ?? 0
@@ -138,12 +141,31 @@ struct HistoryRow: View {
                     .frame(width: 22)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    Text(title).fontWeight(.medium)
+                    if record.items.count > 1 {
+                        Button {
+                            Motion.with(Motion.layout) { expanded.toggle() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(detail)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(detail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                     if let trash {
                         Label(status(trash), systemImage: statusSymbol(trash))
                             .font(.subheadline)
@@ -160,7 +182,7 @@ struct HistoryRow: View {
                 }
                 Spacer(minLength: 12)
                 VStack(alignment: .trailing, spacing: 6) {
-                    ByteColumn(bytes: record.bytes, width: 84)
+                    ByteColumn(bytes: record.bytes, width: 86)
                     if pending > 0 {
                         Button("Put Back", action: putBack)
                             .buttonStyle(.bordered)
@@ -169,6 +191,23 @@ struct HistoryRow: View {
                             .help("Move \(pending) item\(pending == 1 ? "" : "s") from the Trash back where they were")
                     }
                 }
+            }
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(record.items, id: \.path) { item in
+                        HStack(spacing: 8) {
+                            Text(item.name)
+                                .font(.callout)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Sounding(bytes: item.bytes, font: Theme.soundingSmall, style: AnyShapeStyle(.secondary))
+                        }
+                    }
+                }
+                .padding(.leading, 34)
+                .padding(.top, 2)
+                .transition(.opacity)
             }
             if let putBackReport {
                 PutBackSummary(report: putBackReport)

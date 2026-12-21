@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// "Can be cleaned safely": the floating glass panel under the storage
-/// bar, with Review as the screen's one ink plate. When something waits in
-/// the Trash it says so and offers to empty it, the step that actually
-/// gives the space back. The light sweep crosses it once per drop that
-/// freed space.
+/// "Can be cleaned safely": the floating Liquid Glass opportunity panel under
+/// the storage bar. Uses unified action vocabulary ("Add Safe & Review",
+/// "Review List", "Browse Suggestions") and isolates Empty Trash into its own
+/// secondary row so irreversible Trash deletion never hides behind bulk safe
+/// staging. The light sweep crosses it once per drop that freed space.
 struct CleanablePanel: View {
     let bytes: Int64
-    /// Replaces "can be cleaned safely" (another drive's build folders).
+    /// Replaces "ready to clean safely" (another drive's build folders).
     var title: String?
     var detail = "Caches and build files that apps and tools recreate on their own."
     /// What waits in the Trash; 0 hides the line.
@@ -16,34 +16,42 @@ struct CleanablePanel: View {
     var sweep = 0
     /// False while work the user started runs: Empty Trash would be refused.
     var canEmptyTrash = true
+    /// True when every safe suggestion is already staged on the Cleanup List.
+    var allStaged = false
+    /// Optional count of safe locations for extra clarity.
+    var itemCount: Int?
+    /// Stages safe items and opens the Cleanup List inspector when provided.
+    var stageAndReview: (() -> Void)?
+    /// Navigates to Suggestions ("Browse Suggestions").
     let review: () -> Void
     var emptyTrash: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Theme.Space.inset) {
                     symbol
                     message
                     Spacer(minLength: Theme.Space.gap)
-                    button
+                    actions
                 }
                 HStack(alignment: .top, spacing: Theme.Space.inset) {
                     symbol
-                    VStack(alignment: .leading, spacing: Theme.Space.gap) {
+                    VStack(alignment: .leading, spacing: 10) {
                         message
-                        button
+                        actions
                     }
                     Spacer(minLength: 0)
                 }
             }
             if trash > 0, let emptyTrash {
+                ChartDivider(leading: 34 + Theme.Space.inset)
                 trashLine(emptyTrash)
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
         .padding(.horizontal, Theme.Space.inset + 4)
-        .padding(.vertical, Theme.Space.inset)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .chartGlass()
         .lightSweep(trigger: sweep)
@@ -61,31 +69,55 @@ struct CleanablePanel: View {
 
     @ViewBuilder
     private var message: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             if bytes > 0 {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Sounding(bytes: bytes, font: Theme.hero(22))
-                    Text(title ?? "can be cleaned safely").font(.headline)
+                    Text(title ?? (allStaged ? "staged on your Cleanup List" : "can be cleaned safely"))
+                        .font(.headline)
                 }
                 .accessibilityElement(children: .combine)
-                Text(detail).foregroundStyle(.secondary)
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             } else {
                 Text("Nothing to clean safely right now").font(.headline)
-                Text("Caches and build files show up here as apps and tools make them. Suggestions also lists big folders to review by hand.")
+                Text("Caches and build files appear here as apps create them. Browse Suggestions for large folders to review by hand.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var subtitle: String {
+        if let itemCount, itemCount > 0, title == nil {
+            return "\(itemCount) cache and build \(itemCount == 1 ? "location" : "locations"). \(detail)"
+        }
+        return detail
+    }
+
     @ViewBuilder
-    private var button: some View {
+    private var actions: some View {
         if bytes > 0 {
-            Button("Review", action: review)
-                .buttonStyle(.ink)
-                .help("Open Suggestions and add what's safe to the Cleanup List")
+            if let stageAndReview {
+                HStack(spacing: 10) {
+                    Button("Browse Suggestions", action: review)
+                        .buttonStyle(.bordered)
+                        .help("Open Suggestions to inspect each category")
+                    Button(allStaged ? "Review List" : "Add Safe & Review", action: stageAndReview)
+                        .buttonStyle(.ink)
+                        .help(allStaged
+                              ? "Open the Cleanup List to review and clean staged items"
+                              : "Add all safe caches and build files to the Cleanup List and open it for review")
+                }
+            } else {
+                Button("Browse Suggestions", action: review)
+                    .buttonStyle(.ink)
+                    .help("Open Suggestions to inspect what's safe to clean")
+            }
         } else {
-            Button("Open Suggestions", action: review)
+            Button("Browse Suggestions", action: review)
                 .buttonStyle(.bordered)
         }
     }
@@ -113,9 +145,9 @@ struct CleanablePanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Sounding(bytes: trash, font: Theme.sounding.weight(.medium))
-                    Text("is in the Trash")
+                    Text("in Trash")
                 }
-                Text("It still takes up space until the Trash is emptied.")
+                Text("Still occupies disk space until emptied permanently.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -135,7 +167,6 @@ struct CleanablePanel: View {
 
 /// A notice on the water: a symbol, what's going on, what to do about it,
 /// and its actions at the trailing edge (or under the text when narrow).
-/// Locked folders, the usage-data question, a drive's index state.
 struct QuietNotice<Actions: View>: View {
     let symbol: String
     let title: String

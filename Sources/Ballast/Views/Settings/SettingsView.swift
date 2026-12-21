@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
 
-enum SettingsTab: String {
-    case general, scanning, safety, notifications, permissions, data, autoClean, privacy, about
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general, scanning, safety, autoClean, notifications, permissions, data, privacy, about
+
+    var id: Self { self }
 
     /// Remembers the open tab; other screens set it before `openSettings()`
     /// to land on the right one.
@@ -11,62 +13,96 @@ enum SettingsTab: String {
     static func select(_ tab: SettingsTab) {
         UserDefaults.standard.set(tab.rawValue, forKey: key)
     }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .scanning: "Scanning"
+        case .safety: "Safety"
+        case .autoClean: "Auto-Clean"
+        case .notifications: "Notifications"
+        case .permissions: "Permissions"
+        case .data: "Data"
+        case .privacy: "Privacy"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .scanning: "internaldrive"
+        case .safety: "checkmark.shield"
+        case .autoClean: "clock.arrow.circlepath"
+        case .notifications: "bell.badge"
+        case .permissions: "hand.raised"
+        case .data: "cylinder.split.1x2"
+        case .privacy: "lock.shield"
+        case .about: "info.circle"
+        }
+    }
+
+    static let appTabs: [SettingsTab] = [.general, .scanning, .safety, .autoClean, .notifications]
+    static let systemTabs: [SettingsTab] = [.permissions, .data, .privacy, .about]
 }
 
+/// Native sidebar-navigated macOS Settings window supporting all nine
+/// preference categories cleanly without toolbar crowding or clipped forms.
 struct SettingsView: View {
     let model: AppModel
     @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("General", systemImage: "gearshape", value: .general) {
-                GeneralSettingsView(model: model)
+        NavigationSplitView {
+            List(selection: Binding<SettingsTab?>(
+                get: { tab },
+                set: { if let next = $0 { tab = next } }
+            )) {
+                Section("Ballast") {
+                    ForEach(SettingsTab.appTabs) { item in
+                        Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
+                Section("System") {
+                    ForEach(SettingsTab.systemTabs) { item in
+                        Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
             }
-            Tab("Scanning", systemImage: "internaldrive", value: .scanning) {
-                ScanningSettingsView(model: model)
-            }
-            Tab("Safety", systemImage: "checkmark.shield", value: .safety) {
-                SafetySettingsView(model: model)
-            }
-            Tab("Notifications", systemImage: "bell.badge", value: .notifications) {
-                NotificationsSettingsView(model: model)
-            }
-            Tab("Permissions", systemImage: "hand.raised", value: .permissions) {
-                PermissionsSettingsView(model: model)
-            }
-            Tab("Data", systemImage: "cylinder.split.1x2", value: .data) {
-                DataSettingsView(model: model)
-            }
-            Tab("Auto-Clean", systemImage: "clock.arrow.circlepath", value: .autoClean) {
-                AutoCleanSettingsView(model: model)
-            }
-            Tab("Privacy", systemImage: "lock.shield", value: .privacy) {
-                PrivacySettingsView(model: model)
-            }
-            Tab("About", systemImage: "info.circle", value: .about) {
-                AboutSettingsView()
-            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 196, max: 220)
+        } detail: {
+            detailView(for: tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .navigationTitle(tab.title)
         }
+        .frame(minWidth: 740, minHeight: 520)
         // Settings can open before the main window has loaded anything.
         .task { await model.start() }
+    }
+
+    @ViewBuilder
+    private func detailView(for tab: SettingsTab) -> some View {
+        switch tab {
+        case .general: GeneralSettingsView(model: model)
+        case .scanning: ScanningSettingsView(model: model)
+        case .safety: SafetySettingsView(model: model)
+        case .autoClean: AutoCleanSettingsView(model: model)
+        case .notifications: NotificationsSettingsView(model: model)
+        case .permissions: PermissionsSettingsView(model: model)
+        case .data: DataSettingsView(model: model)
+        case .privacy: PrivacySettingsView(model: model)
+        case .about: AboutSettingsView()
+        }
     }
 }
 
 extension View {
-    /// A settings tab: a grouped form, as tall as its content. Tabs that can
-    /// grow past a screen (long folder lists) pass `scrolls` instead.
-    @ViewBuilder
+    /// A settings pane: scrollable grouped form that adapts gracefully to
+    /// longer descriptions, lists, and larger accessibility text.
     func settingsPane(scrolls: Bool = false) -> some View {
-        if scrolls {
-            formStyle(.grouped)
-                .frame(width: 600)
-                .frame(minHeight: 560, maxHeight: .infinity)
-        } else {
-            formStyle(.grouped)
-                .scrollDisabled(true)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 600)
-        }
+        formStyle(.grouped)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -90,7 +126,7 @@ struct FolderList: View {
                     Text((path as NSString).lastPathComponent)
                     Text(path.replacingOccurrences(of: Catalog.home, with: "~"))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.pathText)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }

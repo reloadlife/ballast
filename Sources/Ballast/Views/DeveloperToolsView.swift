@@ -120,17 +120,15 @@ struct HomebrewView: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("Sort")
-                Button("Check for Updates", systemImage: "arrow.clockwise") { tools.checkForUpdates() }
-                    .labelStyle(.iconOnly)
+                Button("Check Updates", systemImage: "icloud.and.arrow.down") { tools.checkForUpdates() }
                     .buttonStyle(.glass)
-                    .help("Asks Homebrew for new versions (brew update). Package changes run through brew; uninstalling doesn't use the Trash.")
-                    .accessibilityLabel("Check for Updates")
-                Button("Reload Installed Packages", systemImage: "arrow.triangle.2.circlepath") {
+                    .help("Asks Homebrew online for new versions (brew update). Package changes run through brew; uninstalling doesn't use the Trash.")
+                Button("Reload Installed", systemImage: "arrow.clockwise") {
                     Task { await tools.loadBrew(force: true) }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glass)
-                .help("Read the installed packages again from disk (no network)")
+                .help("Reload installed packages from disk (offline)")
                 .accessibilityLabel("Reload Installed Packages")
             }
             .controlSize(.small)

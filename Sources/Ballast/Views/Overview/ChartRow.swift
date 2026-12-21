@@ -56,7 +56,7 @@ struct ChartRow<Content: View, Menu: View>: View {
         .padding(.vertical, Theme.Space.rowY)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .fill(flash ? Theme.sea.opacity(0.14) : Color.primary.opacity(hovered ? 0.045 : 0))
+                .fill(flash ? Theme.sea.opacity(0.14) : Theme.sea.opacity(hovered ? 0.065 : 0))
         )
         .onHover { hovered = $0 }
         .draggable(URL(fileURLWithPath: path))
@@ -141,7 +141,7 @@ struct ChartRowText<Icon: View>: View {
                     .truncationMode(.middle)
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.pathText)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -156,7 +156,7 @@ struct ChartRowText<Icon: View>: View {
                 Sounding(bytes: bytes)
             }
             .lineLimit(1)
-            .frame(width: 84, alignment: .trailing)
+            .frame(minWidth: 88, alignment: .trailing)
         }
     }
 

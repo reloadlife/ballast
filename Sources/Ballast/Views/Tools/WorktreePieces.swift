@@ -45,12 +45,12 @@ struct WorktreeRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Button("Clean Build Files…", action: clean)
+                Button("Add Build Files", action: clean)
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .disabled(cleanDisabledReason != nil)
                     .help(cleanDisabledReason ?? "Find this worktree's ignored build folders and add them to the Cleanup List")
-                Button("Remove…", role: .destructive, action: remove)
+                Button("Remove Worktree…", role: .destructive, action: remove)
                     .buttonStyle(.borderless)
                     .controlSize(.small)
                     .disabled(state != .removable)

@@ -17,7 +17,7 @@ struct PlanGroup: Identifiable, Equatable {
 
         var title: String {
             switch self {
-            case .needsYou: "Needs you"
+            case .needsYou: "Review"
             case .caches: "Caches"
             case .build: "Build files"
             case .apps: "Apps"
@@ -98,13 +98,20 @@ struct PlanRow: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(item.name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if case .command = item.action {
+                        ToolTag(text: "Command")
+                    } else if case .vacuum = item.action {
+                        ToolTag(text: "Compact")
+                    }
+                }
                 Text(homeRelative(item.path))
                     .font(.subheadline)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.pathText)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if case .uninstall(_, let data) = item.action {
@@ -127,7 +134,7 @@ struct PlanRow: View {
             // The figure ends on the list's one byte edge, the same edge
             // as the group totals; the row's tools sit under it.
             VStack(alignment: .trailing, spacing: 6) {
-                ByteColumn(bytes: item.bytes, width: 70, font: Theme.soundingSmall, dimmed: !item.isReady)
+                ByteColumn(bytes: item.bytes, width: 74, font: Theme.soundingSmall, dimmed: !item.isReady)
                 HStack(spacing: 6) {
                     WhatIsThisButton(path: item.path, level: item.safety.level)
                     Button(action: actions.remove) {
@@ -189,10 +196,14 @@ struct PlanGroupHeader: View {
                     .font(.headline)
                     .foregroundStyle(group.waiting > 0 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
                 if group.waiting > 0 {
-                    Text("\(group.waiting) waiting")
+                    Text("\(group.waiting) awaiting")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.hazard)
                         .monospacedDigit()
+                } else {
+                    Text("Reviewed")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.verdictSafe)
                 }
             } else {
                 Label(group.kind.title, systemImage: group.kind.symbol)
@@ -376,11 +387,45 @@ struct CleanResultView: View {
     /// Off for snapshots, which can't draw a scroll view's content.
     var scrolls = true
 
-    /// Counts up from zero to what was freed, once.
-    @State private var shownFreed: Int64 = 0
+    /// Counts up from zero to what was freed when live; starts at the final
+    /// value when `scrolls == false` (static snapshots) so renders never show 0.
+    @State private var shownFreed: Int64
+
+    init(report: CleanReport, canPutBack: Bool?, putBackReport: PutBackReport?, busy: Bool = false,
+         putBack: @escaping () -> Void = {}, emptyTrash: @escaping () -> Void = {},
+         done: @escaping () -> Void = {}, history: @escaping () -> Void = {}, scrolls: Bool = true) {
+        self.report = report
+        self.canPutBack = canPutBack
+        self.putBackReport = putBackReport
+        self.busy = busy
+        self.putBack = putBack
+        self.emptyTrash = emptyTrash
+        self.done = done
+        self.history = history
+        self.scrolls = scrolls
+        _shownFreed = State(initialValue: scrolls ? 0 : report.freed)
+    }
 
     private var cleaned: [CleanOutcome] { report.outcomes.filter(\.succeeded) }
-    private var deleted: Int64 { cleaned.filter { $0.moves.isEmpty }.reduce(0) { $0 + $1.item.bytes } }
+    private var inPlaceCount: Int {
+        cleaned.count {
+            switch $0.item.action {
+            case .command, .vacuum: true
+            default: false
+            }
+        }
+    }
+    private var deletedPermanently: Int64 {
+        let permanentRun = report.record?.permanent ?? false
+        return cleaned.filter { outcome in
+            guard outcome.moves.isEmpty, outcome.note == nil else { return false }
+            switch outcome.item.action {
+            case .emptyTrash: return true
+            case .command, .vacuum, .uninstall: return false
+            case .remove, .contents: return permanentRun
+            }
+        }.reduce(0) { $0 + $1.item.bytes }
+    }
     private var notes: [CleanOutcome] { report.outcomes.filter { $0.note != nil } }
 
     var body: some View {
@@ -442,19 +487,32 @@ struct CleanResultView: View {
 
     private var hero: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(report.failures.isEmpty ? "Cleaned" : "Cleaned, with problems",
+            Label(heroBadgeTitle,
                   systemImage: report.failures.isEmpty ? "checkmark.seal.fill" : "exclamationmark.triangle")
                 .font(.headline)
-                .foregroundStyle(report.failures.isEmpty ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
+                .foregroundStyle(report.failures.isEmpty ? AnyShapeStyle(Theme.verdictSafe) : AnyShapeStyle(Theme.verdictCaution))
             if report.freed > 0 {
-                Sounding(bytes: shownFreed, font: Theme.hero(40))
-                Text("of space back on the disk")
+                Sounding(bytes: shownFreed, font: Theme.hero(36))
+                Text("of space recovered on disk")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-            } else {
-                Text("No space came back yet")
+            } else if report.movedToTrash > 0 {
+                Sounding(bytes: report.movedToTrash, font: Theme.hero(34))
+                Text("moved to the Trash — empty it to reclaim space")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if inPlaceCount > 0 {
+                Text("Maintenance completed")
                     .font(.title2.weight(.semibold))
-                Text(report.movedToTrash > 0 ? "It's in the Trash until you empty it." : "The disk measured the same as before.")
+                Text("Tool cleanup and compaction finished. The disk measured the same available space.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("No space recovered yet")
+                    .font(.title2.weight(.semibold))
+                Text("The disk measured the same available space as before.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -463,17 +521,28 @@ struct CleanResultView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var heroBadgeTitle: String {
+        if !report.failures.isEmpty { return "Cleaned, with problems" }
+        if report.freed > 0 { return "Space freed" }
+        if report.movedToTrash > 0 { return "Moved to Trash" }
+        return "Completed"
+    }
+
     private var tally: some View {
         VStack(spacing: 0) {
-            tallyRow("Cleaned", value: "\(cleaned.count) of \(report.outcomes.count) item\(report.outcomes.count == 1 ? "" : "s")",
+            tallyRow("Processed", value: "\(cleaned.count) of \(report.outcomes.count) item\(report.outcomes.count == 1 ? "" : "s")",
                      bytes: nil)
             if report.movedToTrash > 0 {
                 Hairline()
-                tallyRow("Moved to the Trash", value: nil, bytes: report.movedToTrash)
+                tallyRow("Moved to Trash", value: nil, bytes: report.movedToTrash)
             }
-            if deleted > 0 {
+            if inPlaceCount > 0 {
                 Hairline()
-                tallyRow("Deleted", value: nil, bytes: deleted)
+                tallyRow("In-place maintenance", value: "\(inPlaceCount) \(inPlaceCount == 1 ? "task" : "tasks")", bytes: nil)
+            }
+            if deletedPermanently > 0 {
+                Hairline()
+                tallyRow("Deleted permanently", value: nil, bytes: deletedPermanently)
             }
         }
         .padding(.horizontal, 12)
