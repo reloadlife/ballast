@@ -31,7 +31,9 @@ jobs:
       POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY || vars.POSTHOG_API_KEY }}
       POSTHOG_HOST: ${{ secrets.POSTHOG_HOST || vars.POSTHOG_HOST }}
       HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
-      HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' }}
+      HAS_NOTARY_KEY: ${{ secrets.NOTARY_KEY_P8 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' }}
+      HAS_NOTARY_APPLE_ID: ${{ secrets.APPLE_ID != '' && secrets.NOTARY_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+      HAS_NOTARY: ${{ (secrets.NOTARY_KEY_P8 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '') || (secrets.APPLE_ID != '' && secrets.NOTARY_PASSWORD != '' && secrets.APPLE_TEAM_ID != '') }}
       HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v5
@@ -48,13 +50,11 @@ jobs:
       # ad-hoc signed (users click Open Anyway), as 0.7.0 did.
       - name: Check Apple signing and notarization
         if: github.ref_type == 'tag'
-        env:
-          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
-          if [ "$HAS_SIGNING" != "true" ] || [ "$HAS_NOTARY" != "true" ] || [ -z "$CERT_PASSWORD" ] || [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER_ID" ]; then
-            echo "::warning::No Developer ID signing and notarization secrets: this release ships ad-hoc signed."
+          if [ "$HAS_SIGNING" != "true" ]; then
+            echo "::warning::No Developer ID signing secrets: this release ships ad-hoc signed."
+          elif [ "$HAS_NOTARY" != "true" ]; then
+            echo "::warning::Developer ID signing is enabled, but no notarization secrets are configured."
           fi
 
       - name: Select latest Xcode
@@ -78,7 +78,7 @@ jobs:
           security set-keychain-settings -lut 3600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
           KEYCHAINS=()
           while IFS= read -r item; do
             KEYCHAINS+=("$item")
@@ -119,11 +119,20 @@ jobs:
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
           ditto -c -k --keepParent Ballast.app "$RUNNER_TEMP/notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
-            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait
+          if [ "$HAS_NOTARY_KEY" = "true" ]; then
+            echo "$NOTARY_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+            xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+              --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --wait
+            rm -f "$RUNNER_TEMP/notary.p8"
+          else
+            xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+              --apple-id "$APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          fi
           xcrun stapler staple Ballast.app
           spctl --assess --type execute --verbose Ballast.app
 
@@ -132,7 +141,8 @@ jobs:
           # ditto keeps Sparkle.framework's symlinks, which its signature covers.
           ditto -c -k --keepParent Ballast.app Ballast.zip
           shasum -a 256 Ballast.zip > Ballast.zip.sha256
-          if [ "$HAS_SIGNING" = "true" ]; then echo "SIGNING_NOTE=Signed with Developer ID." >> "$GITHUB_ENV";
+          if [ "$HAS_SIGNING" = "true" ] && [ "$HAS_NOTARY" = "true" ]; then echo "SIGNING_NOTE=Signed with Developer ID and notarized by Apple." >> "$GITHUB_ENV";
+          elif [ "$HAS_SIGNING" = "true" ]; then echo "SIGNING_NOTE=Signed with Developer ID." >> "$GITHUB_ENV";
           else echo "SIGNING_NOTE=Ad-hoc signed (not notarized): on first launch, open System Settings › Privacy & Security and click Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/Ballast.app\`." >> "$GITHUB_ENV"; fi
 
       # In-app updates read https://github.com/reloadlife/ballast/releases/latest/download/appcast.xml,
