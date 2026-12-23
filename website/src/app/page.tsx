@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  IconActivity,
   IconArrowRight,
   IconArrowUpRight,
   IconBrandApple,
@@ -12,6 +13,7 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { StorageSculpture } from "@/components/storage-sculpture";
+import { MonitorShowcase } from "@/components/monitor-showcase";
 import { JsonLd } from "@/components/json-ld";
 import { absolute, asset, github, description } from "@/lib/site";
 import { faqs } from "@/lib/content";
@@ -54,8 +56,9 @@ export default function Home() {
             for what’s <span>next.</span>
           </h1>
           <p>
-            Your Mac has more to give. Find what’s taking up space, clear what
-            you don’t need, and get back to it.
+            See every gigabyte on your Mac, drop caches and build ballast
+            safely, and monitor live CPU, RAM, and network right from your menu
+            bar.
           </p>
           <div className="hero-actions">
             <Button asChild size="lg">
@@ -69,14 +72,20 @@ export default function Home() {
               <IconArrowUpRight size={17} />
             </a>
           </div>
-          <p className="hero-note">Free. Fully open source. macOS 26+.</p>
+          <p className="hero-note">
+            Free · Open source · Developer ID signed &amp; notarized · macOS 26+
+          </p>
         </div>
         <StorageSculpture />
       </section>
       <div className="promise-strip section-width">
         <span>
           <IconBrandApple />
-          Native SwiftUI
+          Native SwiftUI &amp; Notarized
+        </span>
+        <span>
+          <IconActivity />
+          Live CPU, RAM &amp; Disk Monitor
         </span>
         <span>
           <IconShieldCheck />
@@ -84,7 +93,7 @@ export default function Home() {
         </span>
         <span>
           <IconBrandGithub />
-          Yours to inspect
+          100% Open Source
         </span>
       </div>
       <section className="overview-section section-width" id="features">
@@ -116,7 +125,9 @@ export default function Home() {
               <span className="sidebar-active">Overview</span>
               <span>Explorer</span>
               <span>Suggestions</span>
-              <div>Developer tools</div>
+              <div>Tools</div>
+              <span>System Monitor</span>
+              <span>Health</span>
               <span>Homebrew</span>
               <span>Git Worktrees</span>
               <small>Macintosh HD</small>
@@ -149,6 +160,23 @@ export default function Home() {
               installers, unused apps, and more in one cleanup list.
             </p>
           </div>
+        </div>
+      </section>
+      <section className="monitor-section" id="monitor">
+        <div className="section-width">
+          <div className="section-heading monitor-heading">
+            <h2>
+              Monitor everything.
+              <br />
+              Right from the top bar.
+            </h2>
+            <p>
+              Hover the menu bar strip to peek at live CPU cores, memory
+              pressure, swap, network, disk I/O, battery, and top processes—or
+              click to pin it open without breaking focus.
+            </p>
+          </div>
+          <MonitorShowcase />
         </div>
       </section>
       <section className="speed-section">
@@ -254,9 +282,10 @@ export default function Home() {
         <div>
           <h2>More than space.<br />A little peace of mind.</h2>
           <p>
-            Meet Health in Ballast 0.6.0. Read your drive’s warning signs,
-            review Mac security settings, and check supported packages for
-            known vulnerabilities. Every check explains what it can see. Keep a current backup; no check is a guarantee.
+            Health reads your drive’s warning signs, reviews Mac security
+            settings, and checks supported packages for known vulnerabilities.
+            Every check explains what it can see. Keep a current backup; no
+            check is a guarantee.
           </p>
           <Link className="text-link" href="/guides/mac-health-checks/">
             What Health checks—and what it doesn’t
@@ -314,10 +343,17 @@ export default function Home() {
             <span>Recognized build folders</span>
           </div>
           <div>
-            <code>brew / git worktree</code>
-            <span>Managed through their own tools</span>
+            <code>Docker / Simulators / AI</code>
+            <span>Buildx caches, unused images, Ollama, HF &amp; Android SDK</span>
           </div>
-          <p>Plus npm, Bun, pnpm, pip, uv, Cargo, Gradle, and more.</p>
+          <div>
+            <code>brew / git worktree</code>
+            <span>Managed safely through their own tools</span>
+          </div>
+          <p>
+            Plus npm, Bun, pnpm, pip, uv, Cargo, Gradle, SQLite VACUUM,
+            Telegram, Photos caches, and coding agent sandboxes.
+          </p>
         </div>
       </section>
       <section className="open-section section-width">

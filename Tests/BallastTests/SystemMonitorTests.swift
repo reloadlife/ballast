@@ -142,4 +142,32 @@ import Testing
         )
         #expect(SystemDataPhase.after(report: report, hasIndex: true) == .loaded)
     }
+
+    @Test func enclosingAppBundleGroupsHelperProcesses() {
+        #expect(SystemMath.enclosingAppBundle(
+            for: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+        ) == "/Applications/Google Chrome.app")
+        #expect(SystemMath.enclosingAppBundle(for: "/usr/local/bin/node") == nil)
+    }
+
+    @Test func appGroupingAndCulpritDetectionFlagHeavyApps() {
+        let chromeBundle = "/Applications/Google Chrome.app"
+        let readings = [
+            ProcessReading(pid: 100, name: "Google Chrome", cpuPercent: 18, memoryBytes: 900_000_000, bundlePath: chromeBundle, canTerminate: true),
+            ProcessReading(pid: 101, name: "Google Chrome Helper", cpuPercent: 85, memoryBytes: 3_400_000_000, bundlePath: chromeBundle, canTerminate: true),
+            ProcessReading(pid: 200, name: "Notes", cpuPercent: 0.4, memoryBytes: 120_000_000, bundlePath: "/System/Applications/Notes.app", canTerminate: true),
+        ]
+        let groups = SystemMath.groupProcesses(readings, guiAppPIDs: [100, 200])
+        #expect(groups.count == 2)
+        #expect(groups[0].name == "Google Chrome")
+        #expect(groups[0].processCount == 2)
+        #expect(abs(groups[0].cpuPercent - 103) < 0.01)
+        #expect(groups[0].memoryBytes == 4_300_000_000)
+
+        let mem = MemorySnapshot(total: 16_000_000_000, used: 12_000_000_000, app: 8_000_000_000, wired: 2_000_000_000, compressed: 2_000_000_000, cached: 1_000_000_000, swapUsed: 0, swapTotal: 0, pressure: .normal)
+        let culprits = SystemMath.detectCulprits(groups: groups, memory: mem, cpu: .empty, thermal: .nominal)
+        #expect(culprits.count == 1)
+        #expect(culprits[0].group.name == "Google Chrome")
+        #expect(culprits[0].kind == .cpuAndMemory)
+    }
 }

@@ -2,8 +2,9 @@ import AppKit
 import BallastCore
 import SwiftUI
 
-/// Compact live strip rendered directly inside the macOS top menu bar:
-/// icon plus any enabled metrics (CPU %, RAM %, Storage free, Network ↓/↑).
+/// Ultra-minimal, icon-and-glyph topbar readout for macOS: custom CPU bar
+/// glyph, circular RAM ring glyph, compact disk free, stacked micro network
+/// rates, and an instant culprit dot when an app is hammering the Mac.
 struct MenuBarStatusStrip: View {
     let model: AppModel
     let monitor: SystemMonitor
@@ -13,46 +14,76 @@ struct MenuBarStatusStrip: View {
 
     private var cpuHigh: Bool { snap.cpu.total >= 0.85 }
     private var memHigh: Bool { snap.memory.pressure != .normal || snap.memory.usedFraction >= 0.88 }
+    private var hasCulprit: Bool { !snap.culprits.isEmpty }
+    private var showsAnyMetric: Bool {
+        prefs.menuBarShowsCPU || prefs.menuBarShowsMemory || prefs.menuBarShowsFreeSpace || prefs.menuBarShowsNetwork
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "internaldrive")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(model.isLowOnSpace ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+            if !showsAnyMetric || hasCulprit || model.isLowOnSpace {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: hasCulprit ? "bolt.circle.fill" : "internaldrive")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle((hasCulprit || model.isLowOnSpace) ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                }
+            }
 
             if prefs.menuBarShowsCPU {
-                metricPill("CPU", "\(snap.cpu.percent)%", alert: cpuHigh)
+                HStack(spacing: 3.5) {
+                    MenuBarCPUGlyph(load: snap.cpu.total, alert: cpuHigh)
+                    Text("\(snap.cpu.percent)%")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(cpuHigh ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                }
             }
+
             if prefs.menuBarShowsMemory && snap.memory.total > 0 {
-                metricPill("RAM", "\(snap.memory.percent)%", alert: memHigh)
+                HStack(spacing: 3.5) {
+                    MenuBarRingGlyph(fraction: snap.memory.usedFraction, alert: memHigh)
+                    Text("\(snap.memory.percent)%")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(memHigh ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                }
             }
+
             if prefs.menuBarShowsFreeSpace && model.totalBytes > 0 {
-                Text(model.freeBytes.compactBytes)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(model.isLowOnSpace ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                HStack(spacing: 3) {
+                    Image(systemName: "internaldrive")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(model.isLowOnSpace ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.secondary))
+                    Text(compactDisk(model.freeBytes))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(model.isLowOnSpace ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                }
             }
+
             if prefs.menuBarShowsNetwork {
-                Text("↓\(RateText.compactRate(snap.network.downloadBytesPerSec)) ↑\(RateText.compactRate(snap.network.uploadBytesPerSec))")
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: -1) {
+                    Text("↓\(RateText.compactRate(snap.network.downloadBytesPerSec))")
+                    Text("↑\(RateText.compactRate(snap.network.uploadBytesPerSec))")
+                }
+                .font(.system(size: 8.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 6)
         .frame(height: 22)
         .fixedSize()
+        .help(tooltipText)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Ballast System Monitor: CPU \(snap.cpu.percent)%, RAM \(snap.memory.percent)%, \(model.freeBytes.compactBytes) free")
+        .accessibilityLabel(tooltipText)
     }
 
-    private func metricPill(_ label: String, _ value: String, alert: Bool) -> some View {
-        HStack(spacing: 2.5) {
-            Text(label)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(alert ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.secondary))
-            Text(value)
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(alert ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+    private func compactDisk(_ bytes: Int64) -> String {
+        bytes.compactBytes.replacingOccurrences(of: " GB", with: "G").replacingOccurrences(of: " TB", with: "T").replacingOccurrences(of: " MB", with: "M")
+    }
+
+    private var tooltipText: String {
+        if let top = snap.culprits.first {
+            return "Ballast · Heavy load: \(top.group.name) (\(top.summary))"
         }
+        return "Ballast · CPU \(snap.cpu.percent)% · RAM \(snap.memory.percent)% · \(model.freeBytes.compactBytes) free"
     }
 }
 
@@ -65,19 +96,35 @@ struct MenuBarLabel: View {
     }
 }
 
-/// Tabs inside the topbar hover panel.
+/// Icon-first tabs inside the topbar hover panel.
 enum MenuBarTab: String, CaseIterable, Identifiable {
-    case all = "All"
-    case cpu = "CPU"
-    case ram = "RAM"
-    case disk = "Disk"
-    case net = "Net"
+    case all, cpu, ram, disk, net
 
     var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .all: "gauge.with.dots.needle.67percent"
+        case .cpu: "cpu"
+        case .ram: "memorychip"
+        case .disk: "internaldrive"
+        case .net: "network"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all: "Overview"
+        case .cpu: "CPU"
+        case .ram: "Memory"
+        case .disk: "Storage"
+        case .net: "Network & Power"
+        }
+    }
 }
 
-/// Topbar hover/click floating panel: monitors CPU, RAM, Top Processes,
-/// Network, Disk I/O, Battery/Thermals, and Storage in one unified view.
+/// Minimal, icon-led topbar hover/click panel: spots which app is slowing your
+/// Mac down immediately, with compact gauges, grouped apps, and one-click Quit.
 struct MenuBarContent: View {
     let model: AppModel
     var monitor: SystemMonitor = SystemMonitor.shared
@@ -89,6 +136,7 @@ struct MenuBarContent: View {
     private let updater = AppUpdater.shared
     @State private var tab: MenuBarTab = .all
     @State private var processSort: ProcessSort = .cpu
+    @State private var groupByApp = true
     @State private var segments: [DepthBar.Segment] = []
 
     enum ProcessSort: String, CaseIterable {
@@ -102,18 +150,18 @@ struct MenuBarContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerBar
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.horizontal, 12)
+                .padding(.top, 11)
                 .padding(.bottom, 8)
 
-            tabStrip
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+            iconTabStrip
+                .padding(.horizontal, 12)
+                .padding(.bottom, 9)
 
-            Divider().padding(.horizontal, 14)
+            Divider().padding(.horizontal, 12)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     switch tab {
                     case .all: allOverviewContent
                     case .cpu: cpuDetailContent
@@ -122,18 +170,18 @@ struct MenuBarContent: View {
                     case .net: netAndPowerContent
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
             .frame(maxHeight: 430)
 
-            Divider().padding(.horizontal, 14)
+            Divider().padding(.horizontal, 12)
 
             footerActions
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
         }
-        .frame(width: 360)
+        .frame(width: 344)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -143,100 +191,101 @@ struct MenuBarContent: View {
         .onChange(of: tab) { onResize() }
     }
 
-    // MARK: Header
+    // MARK: Minimal Icon Header
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text("Ballast")
-                        .font(.headline)
-                    if snap.thermalState != .nominal {
-                        Text(snap.thermalState.title)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(snap.thermalState.rawValue >= 2 ? Theme.hazard : Theme.verdictCaution)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background((snap.thermalState.rawValue >= 2 ? Theme.hazard : Theme.verdictCaution).opacity(0.14), in: .capsule)
-                    }
+            // Compact glyph telemetry badges (uptime, battery, thermal)
+            HStack(spacing: 8) {
+                if snap.uptime > 0 {
+                    Label(RateText.uptime(snap.uptime), systemImage: "clock")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("Uptime")
                 }
-                Text(subtitleLine)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                if let battery = snap.battery {
+                    Label("\(battery.percent)%",
+                          systemImage: battery.isCharging ? "battery.100percent.bolt" : "battery.100percent")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(battery.percent <= 15 && !battery.isCharging ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.secondary))
+                        .help(battery.isCharging ? "Charging" : (battery.isPluggedIn ? "Power Adapter" : "On Battery"))
+                }
+                if snap.thermalState != .nominal {
+                    Image(systemName: snap.thermalState.rawValue >= 2 ? "thermometer.high" : "thermometer.medium")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(snap.thermalState.rawValue >= 2 ? Theme.hazard : Theme.verdictCaution)
+                        .help("Thermal: \(snap.thermalState.title)")
+                }
             }
+            .labelStyle(TightIconLabelStyle())
+
             Spacer()
-            Button {
-                onTogglePin()
-            } label: {
-                Image(systemName: panelState.isPinned ? "pin.fill" : "pin")
-                    .font(.caption)
-                    .foregroundStyle(panelState.isPinned ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
-                    .frame(width: 24, height: 24)
-                    .background(Color.primary.opacity(panelState.isPinned ? 0.1 : 0.04), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help(panelState.isPinned ? "Unpin panel" : "Pin panel open")
 
-            Button {
-                openPane(.monitor)
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(Color.primary.opacity(0.04), in: Circle())
+            HStack(spacing: 4) {
+                headerIconButton(
+                    symbol: panelState.isPinned ? "pin.fill" : "pin",
+                    active: panelState.isPinned,
+                    help: panelState.isPinned ? "Unpin panel" : "Pin panel open",
+                    action: onTogglePin
+                )
+                headerIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    active: false,
+                    help: "Open full System Monitor",
+                    action: { openPane(.monitor) }
+                )
             }
-            .buttonStyle(.plain)
-            .help("Open full System Monitor in Ballast")
         }
     }
 
-    private var subtitleLine: String {
-        var parts: [String] = []
-        if snap.uptime > 0 { parts.append("Up \(RateText.uptime(snap.uptime))") }
-        if let battery = snap.battery {
-            let icon = battery.isCharging ? "⚡" : ""
-            parts.append("\(icon)\(battery.percent)%")
+    private func headerIconButton(symbol: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(active ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
+                .frame(width: 24, height: 24)
+                .background(Color.primary.opacity(active ? 0.11 : 0.05), in: Circle())
         }
-        if let iface = snap.network.interfaceName, let ip = snap.network.ipAddress {
-            parts.append("\(iface) \(ip)")
-        }
-        return parts.isEmpty ? Paths.volumeName : parts.joined(separator: " · ")
+        .buttonStyle(.plain)
+        .help(help)
     }
 
-    private var tabStrip: some View {
+    private var iconTabStrip: some View {
         HStack(spacing: 4) {
             ForEach(MenuBarTab.allCases) { item in
                 let selected = tab == item
                 Button {
                     Motion.with(Motion.feedback) { tab = item }
                 } label: {
-                    Text(item.rawValue)
-                        .font(.caption.weight(selected ? .semibold : .medium))
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? AnyShapeStyle(Theme.onInk) : AnyShapeStyle(.secondary))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                        .frame(height: 26)
                         .background(selected ? Theme.ink : Color.primary.opacity(0.05),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .help(item.title)
+                .accessibilityLabel(item.title)
             }
         }
     }
 
-    // MARK: All-in-one Overview Tab
+    // MARK: Overview Tab (Culprit Finder + Minimal Gauges)
 
     private var allOverviewContent: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            // CPU + RAM side-by-side live cards
+        VStack(alignment: .leading, spacing: 9) {
+            culpritBanner
+
+            // CPU + RAM minimal ring-gauge cards
             HStack(spacing: 8) {
                 Button { tab = .cpu } label: {
-                    vitalCard(
-                        title: "CPU",
+                    minimalVitalTile(
+                        symbol: "cpu",
                         value: "\(snap.cpu.percent)%",
-                        detail: "Usr \(Int((snap.cpu.user * 100).rounded()))% · Sys \(Int((snap.cpu.system * 100).rounded()))%",
+                        fraction: snap.cpu.total,
+                        sub: "\(Int((snap.cpu.user * 100).rounded()))u · \(Int((snap.cpu.system * 100).rounded()))s",
                         alert: snap.cpu.total >= 0.85,
                         history: monitor.cpuHistory,
                         tint: snap.cpu.total >= 0.85 ? Theme.hazard : Theme.sea
@@ -245,11 +294,12 @@ struct MenuBarContent: View {
                 .buttonStyle(.plain)
 
                 Button { tab = .ram } label: {
-                    vitalCard(
-                        title: "Memory",
+                    minimalVitalTile(
+                        symbol: "memorychip",
                         value: "\(snap.memory.percent)%",
-                        detail: snap.memory.total > 0
-                            ? "\(Int64(snap.memory.used).compactBytes) / \(Int64(snap.memory.total).compactBytes)"
+                        fraction: snap.memory.usedFraction,
+                        sub: snap.memory.total > 0
+                            ? "\(Int64(snap.memory.used).compactBytes)/\(Int64(snap.memory.total).compactBytes)"
                             : "—",
                         alert: snap.memory.pressure != .normal,
                         history: monitor.memoryHistory,
@@ -259,93 +309,188 @@ struct MenuBarContent: View {
                 .buttonStyle(.plain)
             }
 
-            // Network & Disk I/O compact bar
-            HStack(spacing: 8) {
+            // Ultra-compact I/O glyph bar (Network + Disk R/W)
+            HStack(spacing: 6) {
                 Button { tab = .net } label: {
-                    ioCompactCard(
-                        title: "Network",
-                        symbol: "network",
-                        firstLabel: "↓", firstValue: RateText.bytesPerSecond(snap.network.downloadBytesPerSec),
-                        secondLabel: "↑", secondValue: RateText.bytesPerSecond(snap.network.uploadBytesPerSec)
-                    )
+                    HStack(spacing: 6) {
+                        Image(systemName: "network")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.sea)
+                        Text("↓\(RateText.compactRate(snap.network.downloadBytesPerSec))")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                        Text("↑\(RateText.compactRate(snap.network.uploadBytesPerSec))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .help("Network throughput")
 
                 Button { tab = .disk } label: {
-                    ioCompactCard(
-                        title: "Disk I/O",
-                        symbol: "internaldrive",
-                        firstLabel: "R", firstValue: RateText.bytesPerSecond(snap.diskIO.readBytesPerSec),
-                        secondLabel: "W", secondValue: RateText.bytesPerSecond(snap.diskIO.writeBytesPerSec)
-                    )
+                    HStack(spacing: 6) {
+                        Image(systemName: "internaldrive")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.depth[2])
+                        Text("R \(RateText.compactRate(snap.diskIO.readBytesPerSec))")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                        Text("W \(RateText.compactRate(snap.diskIO.writeBytesPerSec))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .help("Disk I/O throughput")
             }
 
-            // Top Processes (inline CPU / RAM toggle)
+            // Apps / Processes list with icon-only toggles
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Top Processes")
+                HStack(spacing: 6) {
+                    Image(systemName: groupByApp ? "square.stack.3d.up.fill" : "terminal")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(groupByApp ? "Apps" : "Processes")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Picker("", selection: $processSort) {
-                        ForEach(ProcessSort.allCases, id: \.self) { sort in
-                            Text(sort.rawValue).tag(sort)
+
+                    // Group toggle (Apps vs Raw PIDs)
+                    HStack(spacing: 2) {
+                        miniToggleIcon(symbol: "square.stack.3d.up", active: groupByApp, help: "Group by app") {
+                            groupByApp = true
+                        }
+                        miniToggleIcon(symbol: "terminal", active: !groupByApp, help: "Individual processes") {
+                            groupByApp = false
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .controlSize(.mini)
-                    .frame(width: 94)
-                    .labelsHidden()
+                    .padding(2)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                    // Sort toggle (CPU vs RAM)
+                    HStack(spacing: 2) {
+                        miniToggleIcon(symbol: "cpu", active: processSort == .cpu, help: "Sort by CPU") {
+                            processSort = .cpu
+                        }
+                        miniToggleIcon(symbol: "memorychip", active: processSort == .ram, help: "Sort by Memory") {
+                            processSort = .ram
+                        }
+                    }
+                    .padding(2)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                processListView(
-                    processes: Array((processSort == .cpu ? snap.topCPU : snap.topMemory).prefix(5)),
-                    highlight: processSort
-                )
+
+                if groupByApp {
+                    groupedAppListView(limit: 5, highlight: processSort)
+                } else {
+                    processListView(
+                        processes: Array((processSort == .cpu ? snap.topCPU : snap.topMemory).prefix(5)),
+                        highlight: processSort
+                    )
+                }
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            // Storage summary card (preserves Ballast's signature storage depth bar)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Storage")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(model.freeBytes.bytes) available")
+            // Minimal storage strip
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "internaldrive.fill")
+                        .font(.caption)
+                        .foregroundStyle(model.isLowOnSpace ? Theme.hazard : Theme.sea)
+                    Text(model.freeBytes.bytes)
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(model.isLowOnSpace ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                    Text("free")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if model.reclaimable > 0 {
+                        Button {
+                            openPane(.cleanup)
+                        } label: {
+                            Label(model.reclaimable.compactBytes, systemImage: "sparkles")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Theme.sea)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Theme.sea.opacity(0.12), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(model.reclaimable.compactBytes) safe to clean — open Suggestions")
+                    }
                 }
                 if model.hasIndex && !segments.isEmpty {
-                    DepthBar(segments: segments, free: model.freeBytes, total: model.totalBytes, height: 9)
+                    DepthBar(segments: segments, free: model.freeBytes, total: model.totalBytes, height: 8)
                 } else {
                     SizeBar(fraction: model.totalBytes > 0 ? Double(max(model.totalBytes - model.freeBytes, 0)) / Double(model.totalBytes) : 0,
                             tint: model.isLowOnSpace ? Theme.hazard : Theme.sea)
-                        .frame(height: 9)
-                }
-                HStack(spacing: 6) {
-                    if model.reclaimable > 0 {
-                        Text("\(model.reclaimable.compactBytes) safe to clean")
-                            .font(.caption)
-                            .foregroundStyle(Theme.sea)
-                            .monospacedDigit()
-                    } else {
-                        MenuStatus(model: model)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if reviewIsPrimary {
-                        Button("Suggestions") { openPane(.cleanup) }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                    }
+                        .frame(height: 8)
                 }
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    // MARK: Culprit Spotlight Banner ("What's slowing your Mac down")
+
+    @ViewBuilder
+    private var culpritBanner: some View {
+        if snap.culprits.isEmpty {
+            HStack(spacing: 7) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.verdictSafe)
+                Text("Running smoothly")
+                    .font(.caption.weight(.medium))
+                Spacer()
+                if let load1 = snap.cpu.loadAverage.first {
+                    Text(String(format: "Load %.2f", load1))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Theme.verdictSafe.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.hazard)
+                    Text("Heavy load right now")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.hazard)
+                    Spacer()
+                    if snap.memory.pressure != .normal {
+                        Text(snap.memory.pressure.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.hazard)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Theme.hazard.opacity(0.16), in: .capsule)
+                    }
+                }
+                ForEach(snap.culprits) { culprit in
+                    CulpritRow(
+                        culprit: culprit,
+                        onQuit: { monitor.terminateGroup(culprit.group, force: false) },
+                        onForceQuit: { monitor.terminateGroup(culprit.group, force: true) }
+                    )
+                }
+            }
+            .padding(9)
+            .background(Theme.hazard.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Theme.hazard.opacity(0.28), lineWidth: 0.75)
+            )
         }
     }
 
@@ -353,18 +498,25 @@ struct MenuBarContent: View {
 
     private var cpuDetailContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(snap.cpu.percent)%")
-                    .font(Theme.hero(28))
-                    .foregroundStyle(snap.cpu.total >= 0.85 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
-                Text("CPU usage")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if snap.cpu.loadAverage.count == 3 {
-                    Text("Load \(snap.cpu.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: " "))")
-                        .font(.caption.monospacedDigit())
+            HStack(spacing: 10) {
+                MiniRingGauge(fraction: snap.cpu.total, tint: snap.cpu.total >= 0.85 ? Theme.hazard : Theme.sea, size: 36, lineWidth: 4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(snap.cpu.percent)%")
+                        .font(Theme.hero(24))
+                        .foregroundStyle(snap.cpu.total >= 0.85 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                    Text("Usr \(Int((snap.cpu.user * 100).rounded()))% · Sys \(Int((snap.cpu.system * 100).rounded()))% · Idle \(Int((snap.cpu.idle * 100).rounded()))%")
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let load1 = snap.cpu.loadAverage.first {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(String(format: "%.2f", load1))
+                            .font(.callout.weight(.semibold).monospacedDigit())
+                        Text("load")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -374,57 +526,44 @@ struct MenuBarContent: View {
                 .padding(8)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            HStack(spacing: 12) {
-                statChip("User", "\(Int((snap.cpu.user * 100).rounded()))%")
-                statChip("System", "\(Int((snap.cpu.system * 100).rounded()))%")
-                statChip("Idle", "\(Int((snap.cpu.idle * 100).rounded()))%")
-                if snap.cpu.coreCount > 0 {
-                    statChip("Cores", "\(snap.cpu.coreCount)")
-                }
-            }
-
             if !snap.cpu.perCore.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(coreSubtitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Image(systemName: "square.grid.3x2").font(.caption2).foregroundStyle(.secondary)
+                        Text(coreSubtitle).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(Array(snap.cpu.perCore.enumerated()), id: \.offset) { idx, load in
-                            VStack(spacing: 2) {
-                                GeometryReader { geo in
-                                    VStack(spacing: 0) {
-                                        Spacer(minLength: 0)
-                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                            .fill(load >= 0.85 ? Theme.hazard : (load >= 0.5 ? Theme.sea : Theme.depth[2]))
-                                            .frame(height: max(geo.size.height * CGFloat(load), 2))
-                                    }
+                            GeometryReader { geo in
+                                VStack(spacing: 0) {
+                                    Spacer(minLength: 0)
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(load >= 0.85 ? Theme.hazard : (load >= 0.5 ? Theme.sea : Theme.depth[2]))
+                                        .frame(height: max(geo.size.height * CGFloat(load), 2))
                                 }
-                                .frame(height: 30)
                             }
+                            .frame(height: 30)
                             .help("Core \(idx + 1): \(Int((load * 100).rounded()))%")
                         }
                     }
                 }
-                .padding(10)
+                .padding(9)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Top CPU Processes")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                processListView(processes: snap.topCPU, highlight: .cpu)
+                groupedAppListView(limit: 6, highlight: .cpu)
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 
     private var coreSubtitle: String {
         if snap.cpu.performanceCores > 0 && snap.cpu.efficiencyCores > 0 {
-            return "Per-core (\(snap.cpu.performanceCores)P + \(snap.cpu.efficiencyCores)E)"
+            return "\(snap.cpu.coreCount) cores (\(snap.cpu.performanceCores)P+\(snap.cpu.efficiencyCores)E)"
         }
-        return "Per-core (\(snap.cpu.coreCount))"
+        return "\(snap.cpu.coreCount) cores"
     }
 
     // MARK: RAM Tab
@@ -432,57 +571,50 @@ struct MenuBarContent: View {
     private var ramDetailContent: some View {
         let mem = snap.memory
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(mem.percent)%")
-                    .font(Theme.hero(28))
-                    .foregroundStyle(mem.pressure != .normal ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
-                if mem.total > 0 {
-                    Text("\(Int64(mem.used).bytes) of \(Int64(mem.total).bytes)")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                MiniRingGauge(fraction: mem.usedFraction, tint: mem.pressure != .normal ? Theme.hazard : Theme.depth[2], size: 36, lineWidth: 4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(mem.percent)%")
+                        .font(Theme.hero(24))
+                        .foregroundStyle(mem.pressure != .normal ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                    if mem.total > 0 {
+                        Text("\(Int64(mem.used).bytes) / \(Int64(mem.total).bytes)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Text(mem.pressure.title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(mem.pressure == .normal ? Theme.verdictSafe : Theme.hazard)
                     .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 2.5)
                     .background((mem.pressure == .normal ? Theme.verdictSafe : Theme.hazard).opacity(0.14), in: .capsule)
             }
 
             MemoryCompositionBar(memory: mem, height: 10)
 
-            SparklineChart(values: monitor.memoryHistory, maxValue: 1.0,
-                           tint: mem.pressure != .normal ? Theme.hazard : Theme.depth[2], lineWidth: 1.8)
-                .frame(height: 36)
-                .padding(8)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            VStack(spacing: 5) {
-                memRow("App Memory", bytes: mem.app, swatch: Theme.depth[4])
-                memRow("Wired Memory", bytes: mem.wired, swatch: Theme.depth[3])
+            VStack(spacing: 4) {
+                memRow("App", bytes: mem.app, swatch: Theme.depth[4])
+                memRow("Wired", bytes: mem.wired, swatch: Theme.depth[3])
                 memRow("Compressed", bytes: mem.compressed, swatch: Theme.depth[2])
-                memRow("Cached Files", bytes: mem.cached, swatch: Theme.depth[0])
+                memRow("Cached", bytes: mem.cached, swatch: Theme.depth[0])
                 Divider()
                 HStack {
-                    Text("Swap Used")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("Swap").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text(mem.swapTotal > 0 ? "\(Int64(mem.swapUsed).bytes) / \(Int64(mem.swapTotal).bytes)" : Int64(mem.swapUsed).bytes)
                         .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(mem.swapUsed > 2_000_000_000 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
                 }
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Top Memory Processes")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                processListView(processes: snap.topMemory, highlight: .ram)
+                groupedAppListView(limit: 6, highlight: .ram)
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
@@ -499,7 +631,7 @@ struct MenuBarContent: View {
     // MARK: Disk Tab
 
     private var diskDetailContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             MenuSummary(free: model.freeBytes, total: model.totalBytes, volume: Paths.volumeName,
                         segments: model.hasIndex ? segments : nil, reclaimable: model.reclaimable,
                         grewToday: model.growth.today.flatMap { $0 >= Growth.minimum ? $0 : nil },
@@ -509,8 +641,7 @@ struct MenuBarContent: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Disk Activity").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
+                    Image(systemName: "waveform.path.ecg").font(.caption2).foregroundStyle(.secondary)
                     Text("R \(RateText.bytesPerSecond(snap.diskIO.readBytesPerSec)) · W \(RateText.bytesPerSecond(snap.diskIO.writeBytesPerSec))")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -518,14 +649,14 @@ struct MenuBarContent: View {
                 DualSparklineChart(primary: monitor.diskReadHistory, secondary: monitor.diskWriteHistory)
                     .frame(height: 36)
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             HStack(spacing: 8) {
                 Button {
                     openPane(.cleanup)
                 } label: {
-                    Text("Browse Suggestions").frame(maxWidth: .infinity)
+                    Label("Suggestions", systemImage: "sparkles").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.ink)
                 .disabled(!model.hasIndex)
@@ -559,126 +690,149 @@ struct MenuBarContent: View {
                     }
                 }
                 HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Download").font(.caption2).foregroundStyle(.secondary)
-                        Text(RateText.bytesPerSecond(snap.network.downloadBytesPerSec))
-                            .font(.callout.weight(.semibold).monospacedDigit())
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Upload").font(.caption2).foregroundStyle(.secondary)
-                        Text(RateText.bytesPerSecond(snap.network.uploadBytesPerSec))
-                            .font(.callout.weight(.semibold).monospacedDigit())
-                    }
+                    Label(RateText.bytesPerSecond(snap.network.downloadBytesPerSec), systemImage: "arrow.down")
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                    Label(RateText.bytesPerSecond(snap.network.uploadBytesPerSec), systemImage: "arrow.up")
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
+                .labelStyle(TightIconLabelStyle())
                 DualSparklineChart(primary: monitor.netInHistory, secondary: monitor.netOutHistory)
                     .frame(height: 44)
             }
-            .padding(10)
+            .padding(9)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             if let battery = snap.battery {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("Battery", systemImage: battery.isCharging ? "battery.100percent.bolt" : "battery.100percent")
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        Text("\(battery.percent)%")
+                        Label("\(battery.percent)%", systemImage: battery.isCharging ? "battery.100percent.bolt" : "battery.100percent")
                             .font(.callout.weight(.semibold).monospacedDigit())
                             .foregroundStyle(battery.percent <= 15 && !battery.isCharging ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
-                    }
-                    SizeBar(fraction: Double(battery.percent) / 100.0,
-                            tint: battery.percent <= 15 && !battery.isCharging ? Theme.hazard : Theme.verdictSafe)
-                        .frame(height: 6)
-                    HStack {
-                        Text(battery.isCharging ? "Charging" : (battery.isPluggedIn ? "Power Adapter" : "On Battery"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         Spacer()
                         if let mins = battery.timeRemainingMinutes {
                             let h = mins / 60
                             let m = mins % 60
-                            Text(h > 0 ? "\(h)h \(m)m remaining" : "\(m)m remaining")
+                            Text(h > 0 ? "\(h)h \(m)m" : "\(m)m")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    SizeBar(fraction: Double(battery.percent) / 100.0,
+                            tint: battery.percent <= 15 && !battery.isCharging ? Theme.hazard : Theme.verdictSafe)
+                        .frame(height: 6)
                 }
-                .padding(10)
+                .padding(9)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             HStack(spacing: 8) {
-                statChip("Thermal", snap.thermalState.title)
-                statChip("Uptime", RateText.uptime(snap.uptime))
+                statChip(symbol: "thermometer.medium", value: snap.thermalState.title)
+                statChip(symbol: "clock", value: RateText.uptime(snap.uptime))
             }
         }
     }
 
-    // MARK: Shared compact pieces
+    // MARK: Compact Shared Pieces
 
-    private func vitalCard(title: String, value: String, detail: String, alert: Bool, history: [Double], tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Text(value)
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(alert ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+    private func minimalVitalTile(
+        symbol: String,
+        value: String,
+        fraction: Double,
+        sub: String,
+        alert: Bool,
+        history: [Double],
+        tint: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ZStack {
+                    MiniRingGauge(fraction: fraction, tint: tint, size: 28, lineWidth: 3)
+                    Image(systemName: symbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(alert ? Theme.hazard : .secondary)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(value)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(alert ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                    Text(sub)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            SparklineChart(values: history, maxValue: 1.0, tint: tint, lineWidth: 1.5)
-                .frame(height: 24)
-            Text(detail)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func ioCompactCard(title: String, symbol: String, firstLabel: String, firstValue: String,
-                               secondLabel: String, secondValue: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            HStack {
-                Text(firstLabel).font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                Text(firstValue).font(.caption.weight(.medium).monospacedDigit())
-            }
-            HStack {
-                Text(secondLabel).font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                Text(secondValue).font(.caption.weight(.medium).monospacedDigit())
-            }
+            SparklineChart(values: history, maxValue: 1.0, tint: tint, lineWidth: 1.4)
+                .frame(height: 20)
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private func statChip(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.caption.weight(.semibold).monospacedDigit())
+    private func miniToggleIcon(symbol: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                .frame(width: 22, height: 18)
+                .background(active ? Color.primary.opacity(0.12) : .clear,
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func statChip(symbol: String, value: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.caption.weight(.semibold).monospacedDigit())
+            Spacer(minLength: 0)
+        }
         .padding(.horizontal, 9)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func groupedAppListView(limit: Int, highlight: ProcessSort) -> some View {
+        let sorted: [AppResourceGroup] = {
+            switch highlight {
+            case .cpu:
+                snap.appGroups.sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
+            case .ram:
+                snap.appGroups.sorted { ($0.memoryBytes, $0.cpuPercent) > ($1.memoryBytes, $1.cpuPercent) }
+            }
+        }()
+        if sorted.isEmpty {
+            Text("Sampling…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+        } else {
+            VStack(spacing: 3) {
+                ForEach(Array(sorted.prefix(limit))) { group in
+                    AppGroupHoverRow(
+                        group: group,
+                        highlight: highlight,
+                        onQuit: { monitor.terminateGroup(group, force: false) },
+                        onForceQuit: { monitor.terminateGroup(group, force: true) }
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder
     private func processListView(processes: [ProcessReading], highlight: ProcessSort) -> some View {
         if processes.isEmpty {
-            Text("Sampling processes…")
+            Text("Sampling…")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 4)
         } else {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 ForEach(processes) { proc in
                     ProcessHoverRow(process: proc, highlight: highlight) {
                         monitor.terminateProcess(proc, force: false)
@@ -688,60 +842,54 @@ struct MenuBarContent: View {
         }
     }
 
-    // MARK: Footer
+    // MARK: Minimal Icon Footer
 
     private var footerActions: some View {
         HStack(spacing: 4) {
-            Button {
+            footerIconButton(symbol: "macwindow", label: "Ballast", help: "Open Ballast") {
                 openPane(.overview)
-            } label: {
-                Label("Ballast", systemImage: "macwindow")
-                    .font(.caption.weight(.medium))
             }
-            .buttonStyle(CompactFooterButtonStyle())
-
-            Button {
+            footerIconButton(symbol: "waveform.path.ecg", label: "Monitor", help: "Open System Monitor") {
                 openPane(.monitor)
-            } label: {
-                Label("Monitor", systemImage: "waveform.path.ecg")
-                    .font(.caption.weight(.medium))
             }
-            .buttonStyle(CompactFooterButtonStyle())
-
             Spacer()
-
             if updater.isAvailable {
                 Button {
                     onDismiss()
                     updater.checkForUpdates()
                 } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.caption)
+                    Image(systemName: "arrow.down.circle").font(.caption)
                 }
                 .buttonStyle(CompactFooterButtonStyle())
                 .disabled(!updater.canCheckForUpdates)
                 .help("Check for Updates…")
             }
-
             Button {
                 onDismiss()
                 MainWindow.openSettings()
             } label: {
-                Image(systemName: "gearshape")
-                    .font(.caption)
+                Image(systemName: "gearshape").font(.caption)
             }
             .buttonStyle(CompactFooterButtonStyle())
             .help("Settings…")
-
             Button {
                 NSApp.terminate(nil)
             } label: {
-                Image(systemName: "power")
-                    .font(.caption)
+                Image(systemName: "power").font(.caption)
             }
             .buttonStyle(CompactFooterButtonStyle())
             .help("Quit Ballast")
         }
+    }
+
+    private func footerIconButton(symbol: String, label: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: symbol)
+                .font(.caption.weight(.medium))
+                .labelStyle(TightIconLabelStyle())
+        }
+        .buttonStyle(CompactFooterButtonStyle())
+        .help(help)
     }
 
     private func openPane(_ pane: Pane) {
@@ -751,9 +899,200 @@ struct MenuBarContent: View {
     }
 }
 
-/// One compact row inside the hover panel's Top Processes list, revealing a
-/// Quit button on hover for user-owned processes. Non-GUI processes require a
-/// second click ("Confirm?") so an accidental hover click never stops a build.
+private struct TightIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+/// Culprit alert row with instant Quit / Force Quit icon actions.
+private struct CulpritRow: View {
+    let culprit: SystemCulprit
+    let onQuit: () -> Void
+    let onForceQuit: () -> Void
+    @State private var confirmingForce = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let path = culprit.group.bundlePath {
+                Image(nsImage: Icons.icon(for: path))
+                    .resizable()
+                    .frame(width: 17, height: 17)
+            } else {
+                Image(systemName: culprit.kind.symbol)
+                    .font(.caption)
+                    .foregroundStyle(Theme.hazard)
+                    .frame(width: 17, height: 17)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(culprit.group.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    if culprit.group.processCount > 1 {
+                        Text("\(culprit.group.processCount)")
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 0.5)
+                            .background(Color.primary.opacity(0.08), in: .capsule)
+                    }
+                }
+                Text(culprit.summary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.hazard)
+            }
+            Spacer(minLength: 4)
+            if culprit.group.canTerminate {
+                if confirmingForce {
+                    Button {
+                        confirmingForce = false
+                        onForceQuit()
+                    } label: {
+                        Image(systemName: "xmark.octagon.fill")
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Theme.destructive, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Confirm Force Quit")
+                } else {
+                    Button(action: onQuit) {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Quit \(culprit.group.name)")
+
+                    Button { confirmingForce = true } label: {
+                        Image(systemName: "xmark.circle")
+                            .font(.callout)
+                            .foregroundStyle(Theme.hazard)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Force Quit \(culprit.group.name)")
+                }
+            }
+        }
+        .onHover { if !$0 { confirmingForce = false } }
+    }
+}
+
+/// Grouped-app row showing combined CPU/RAM across all helper processes.
+private struct AppGroupHoverRow: View {
+    let group: AppResourceGroup
+    let highlight: MenuBarContent.ProcessSort
+    let onQuit: () -> Void
+    let onForceQuit: () -> Void
+    @State private var hovered = false
+    @State private var confirmingStop = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if let path = group.bundlePath {
+                Image(nsImage: Icons.icon(for: path))
+                    .resizable()
+                    .frame(width: 15, height: 15)
+            } else {
+                Image(systemName: "terminal.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 15, height: 15)
+            }
+            Text(group.name)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if group.processCount > 1 {
+                Text("\(group.processCount)")
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 4)
+            if hovered && group.canTerminate {
+                if group.isGUIApp {
+                    HStack(spacing: 4) {
+                        Button(action: onQuit) {
+                            Image(systemName: "stop.circle")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Quit \(group.name)")
+
+                        if confirmingStop {
+                            Button {
+                                confirmingStop = false
+                                onForceQuit()
+                            } label: {
+                                Image(systemName: "xmark.octagon.fill")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.destructive)
+                            .controlSize(.mini)
+                            .help("Confirm Force Quit")
+                        } else {
+                            Button { confirmingStop = true } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help("Force Quit \(group.name)")
+                        }
+                    }
+                } else if confirmingStop {
+                    Button {
+                        confirmingStop = false
+                        onQuit()
+                    } label: {
+                        Image(systemName: "stop.fill").font(.caption2)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.destructive)
+                    .controlSize(.mini)
+                    .help("Confirm Stop \(group.name)")
+                } else {
+                    Button { confirmingStop = true } label: {
+                        Image(systemName: "stop.circle").font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Stop \(group.name)")
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(String(format: "%.1f%%", group.cpuPercent))
+                        .font(.caption.monospacedDigit())
+                        .fontWeight(highlight == .cpu ? .semibold : .regular)
+                        .foregroundStyle(group.cpuPercent >= 70 ? AnyShapeStyle(Theme.hazard) : (highlight == .cpu ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)))
+                        .frame(width: 46, alignment: .trailing)
+                    Text(Int64(group.memoryBytes).compactBytes)
+                        .font(.caption.monospacedDigit())
+                        .fontWeight(highlight == .ram ? .semibold : .regular)
+                        .foregroundStyle(highlight == .ram ? .primary : .secondary)
+                        .frame(width: 50, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2.5)
+        .background(Color.primary.opacity(hovered ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .onHover { inside in
+            hovered = inside
+            if !inside { confirmingStop = false }
+        }
+    }
+}
+
+/// One compact row inside the hover panel's raw PID list.
 private struct ProcessHoverRow: View {
     let process: ProcessReading
     let highlight: MenuBarContent.ProcessSort
@@ -770,7 +1109,7 @@ private struct ProcessHoverRow: View {
                     .resizable()
                     .frame(width: 15, height: 15)
             } else {
-                Image(systemName: "gearshape.fill")
+                Image(systemName: "terminal")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(width: 15, height: 15)
@@ -782,24 +1121,30 @@ private struct ProcessHoverRow: View {
             Spacer(minLength: 4)
             if hovered && process.canTerminate {
                 if isGUIApp {
-                    Button("Quit", action: onQuit)
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .font(.caption2)
+                    Button(action: onQuit) {
+                        Image(systemName: "stop.circle").font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Quit \(process.name)")
                 } else if confirmingStop {
-                    Button("Confirm Stop") {
+                    Button {
                         confirmingStop = false
                         onQuit()
+                    } label: {
+                        Image(systemName: "stop.fill").font(.caption2)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.destructive)
                     .controlSize(.mini)
-                    .font(.caption2)
+                    .help("Confirm Stop \(process.name)")
                 } else {
-                    Button("Stop") { confirmingStop = true }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .font(.caption2)
+                    Button { confirmingStop = true } label: {
+                        Image(systemName: "stop.circle").font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Stop \(process.name)")
                 }
             } else {
                 HStack(spacing: 8) {

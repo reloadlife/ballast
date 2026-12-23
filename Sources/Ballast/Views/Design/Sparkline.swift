@@ -117,3 +117,84 @@ struct MemoryCompositionBar: View {
         .accessibilityValue("\(memory.percent) percent used")
     }
 }
+
+// MARK: - Minimal Topbar Custom Glyphs
+
+/// Custom 3-bar vertical micro-meter glyph for the macOS menu bar (CPU).
+/// Crisp at 12×12 pt with zero text clutter.
+struct MenuBarCPUGlyph: View {
+    let load: Double
+    var alert: Bool = false
+
+    var body: some View {
+        let clamped = min(max(load, 0), 1)
+        let tint: Color = alert ? Theme.hazard : .primary
+        Canvas { context, size in
+            let barCount = 3
+            let spacing: CGFloat = 1.5
+            let barW = (size.width - spacing * CGFloat(barCount - 1)) / CGFloat(barCount)
+            // Three staggered threshold heights give an instant visual curve.
+            let levels: [Double] = [
+                min(max(clamped * 1.15, 0.16), 1),
+                min(max(clamped * 0.92 + 0.08, 0.16), 1),
+                min(max(clamped * 0.72 + 0.06, 0.14), 1),
+            ]
+            for idx in 0..<barCount {
+                let x = CGFloat(idx) * (barW + spacing)
+                let track = CGRect(x: x, y: 0, width: barW, height: size.height)
+                context.fill(Path(roundedRect: track, cornerRadius: barW / 2), with: .color(tint.opacity(0.22)))
+                let h = max(size.height * CGFloat(levels[idx]), barW)
+                let fill = CGRect(x: x, y: size.height - h, width: barW, height: h)
+                context.fill(Path(roundedRect: fill, cornerRadius: barW / 2), with: .color(tint))
+            }
+        }
+        .frame(width: 11, height: 11)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Custom circular ring gauge glyph for the macOS menu bar (Memory).
+struct MenuBarRingGlyph: View {
+    let fraction: Double
+    var alert: Bool = false
+    var lineWidth: CGFloat = 2.0
+    var size: CGFloat = 11.5
+
+    var body: some View {
+        let clamped = min(max(fraction, 0), 1)
+        let tint: Color = alert ? Theme.hazard : .primary
+        ZStack {
+            Circle()
+                .stroke(tint.opacity(0.22), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: max(clamped, 0.04))
+                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact circular progress ring used inside the hover monitor cards.
+struct MiniRingGauge: View {
+    let fraction: Double
+    var tint: Color = Theme.sea
+    var size: CGFloat = 30
+    var lineWidth: CGFloat = 3.2
+
+    var body: some View {
+        let clamped = min(max(fraction, 0), 1)
+        ZStack {
+            Circle()
+                .stroke(Color.primary.opacity(0.10), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: max(clamped, 0.03))
+                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+

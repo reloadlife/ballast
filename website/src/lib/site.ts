@@ -7,4 +7,4 @@ export const absolute = (path = "") => `${siteUrl}/${path.replace(/^\//, "")}`;
 export const github = "https://github.com/reloadlife/ballast";
 export const download = `${github}/releases/latest/download/Ballast.zip`;
 export const description =
-  "Free, open-source Mac disk cleanup. Find large files, clear developer caches, and reclaim storage with a native SwiftUI app that checks every cleanup.";
+  "Free, open-source Mac disk analyzer, safe cleaner, and live CPU/RAM menu bar monitor. Reclaim storage and watch system vitals in native SwiftUI.";

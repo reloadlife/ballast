@@ -11,6 +11,7 @@ export function Header() {
       </Link>
       <nav aria-label="Main navigation">
         <Link href="/#features">Features</Link>
+        <Link href="/#monitor">Monitor</Link>
         <Link href="/guides/">Guides</Link>
         <a href={github} className="github-nav">
           <IconBrandGithub size={17} />

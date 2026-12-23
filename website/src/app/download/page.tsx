@@ -38,12 +38,12 @@ export default function Download() {
           <IconArrowUpRight size={16} />
         </a>
       </div>
-      <h2>New in 0.6.0: Health</h2>
+      <h2>New in 0.10: System Monitor &amp; Signed Updates</h2>
       <p>
-        Read SMART and SSD health data where supported, review FileVault, SIP,
-        Gatekeeper, and firewall status, and choose to check installed Homebrew
-        core formulae against OSV advisories. Mac apps and casks are not covered
-        by vulnerability checks. <Link href="/guides/mac-health-checks/">See coverage and privacy details.</Link>
+        Ballast now includes a live CPU, RAM, network, disk I/O, and top
+        processes monitor with a hover-to-peek topbar panel—and ships signed
+        with a Developer ID certificate and Apple notarization so your Full Disk
+        Access and privacy permissions stay intact across every Sparkle update.
       </p>
       <h2>Install in a few steps</h2>
 
@@ -51,14 +51,13 @@ export default function Download() {
         <li>Download Ballast.zip and unzip it.</li>
         <li>Move Ballast to your Applications folder.</li>
         <li>
-          Open Ballast. Current release instructions describe ad-hoc signing,
-          without Apple notarization. If macOS blocks the first launch, review
-          the release source, then go to System Settings → Privacy & Security →
-          Open Anyway.
+          Open Ballast. Releases are signed with a Developer ID certificate so
+          macOS preserves your privacy grants across in-app updates.
         </li>
         <li>
           Let the initial disk scan finish. If you want to measure
-          privacy-protected folders, follow Ballast’s Full Disk Access guidance.
+          privacy-protected folders (Mail, Photos, app containers), grant Full
+          Disk Access once in System Settings.
         </li>
       </ol>
       <p>

@@ -1,60 +1,45 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { IconArrowUpRight, IconRotateClockwise } from "@tabler/icons-react";
+import {
+  IconActivity,
+  IconArrowUpRight,
+  IconRotateClockwise,
+  IconStack2,
+} from "@tabler/icons-react";
 import { asset } from "@/lib/site";
-import type { createStorageScene } from "./storage-scene";
-import type { animate } from "motion";
+import type { SculptureMode, createStorageScene } from "./storage-scene";
 
 type Scene = ReturnType<typeof createStorageScene>;
+
 export function StorageSculpture() {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<Scene | null>(null);
-  const animateRef = useRef<typeof animate | null>(null);
-  const animation = useRef<{ stop: () => void } | null>(null);
   const mounted = useRef(false);
   const initializing = useRef(false);
-  const target = useRef(false);
-  const progress = useRef(0);
+  const dragging = useRef<{ x: number; y: number } | null>(null);
+
   const [hydrated, setHydrated] = useState(false);
   const [ready, setReady] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<SculptureMode>("packed");
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+
   const reduce = () =>
+    typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function transition(next: boolean) {
-    animation.current?.stop();
-    if (!scene.current || !animateRef.current) return;
-    if (reduce()) {
-      progress.current = next ? 1 : 0;
-      scene.current.update(progress.current);
-      return;
-    }
-    animation.current = animateRef.current(progress.current, next ? 1 : 0, {
-      type: "spring",
-      bounce: 0,
-      duration: 0.65,
-      onUpdate(value) {
-        progress.current = value;
-        scene.current?.update(value);
-      },
-    });
-  }
-  async function activate() {
+
+  async function activate(initialMode: SculptureMode = mode) {
     if (initializing.current || scene.current || failed) return;
     initializing.current = true;
     setLoading(true);
     try {
-      const [{ createStorageScene }, { animate }] = await Promise.all([
-        import("./storage-scene"),
-        import("motion"),
-      ]);
+      const { createStorageScene } = await import("./storage-scene");
       if (!mounted.current || !host.current) return;
-      scene.current = createStorageScene(host.current);
-      animateRef.current = animate;
-      scene.current.update(progress.current);
+      const instance = createStorageScene(host.current);
+      instance.setReducedMotion(reduce());
+      instance.setMode(initialMode);
+      scene.current = instance;
       setReady(true);
-      transition(target.current);
     } catch {
       if (mounted.current) setFailed(true);
     } finally {
@@ -62,47 +47,87 @@ export function StorageSculpture() {
       initializing.current = false;
     }
   }
+
   useEffect(() => {
     mounted.current = true;
     setHydrated(true);
+
     const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => {
-      if (media.matches) {
-        animation.current?.stop();
-        progress.current = target.current ? 1 : 0;
-        scene.current?.update(progress.current);
-      }
-    };
+    const onChange = () => scene.current?.setReducedMotion(media.matches);
     media.addEventListener("change", onChange);
+
+    // Auto-mount 3D studio scene as soon as hero is visible (even on mobile/touch)
+    let observer: IntersectionObserver | null = null;
+    if (host.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            void activate("packed");
+            observer?.disconnect();
+          }
+        },
+        { threshold: 0.05 },
+      );
+      observer.observe(host.current);
+    }
+
     return () => {
       mounted.current = false;
+      observer?.disconnect();
       media.removeEventListener("change", onChange);
-      animation.current?.stop();
       scene.current?.dispose();
       scene.current = null;
     };
   }, []);
+
+  function selectMode(next: SculptureMode) {
+    setMode(next);
+    if (!scene.current) {
+      void activate(next);
+    } else {
+      scene.current.setMode(next);
+    }
+  }
+
+  const isOpen = mode === "open";
+
   return (
-    <div className={`sculpture ${open ? "is-open" : ""}`}>
+    <div className={`sculpture ${isOpen ? "is-open" : ""} mode-${mode}`}>
       <div
         className="sculpture-stage"
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse" && !reduce()) void activate();
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !scene.current) return;
+          dragging.current = { x: event.clientX, y: event.clientY };
+          event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={(event) => {
-          if (reduce() || event.pointerType !== "mouse" || !scene.current)
+          if (!scene.current) return;
+          if (dragging.current) {
+            const dx = (event.clientX - dragging.current.x) * 0.008;
+            const dy = (event.clientY - dragging.current.y) * 0.008;
+            dragging.current = { x: event.clientX, y: event.clientY };
+            scene.current.drag(dx, dy);
             return;
+          }
+          if (reduce() || event.pointerType !== "mouse") return;
           const box = event.currentTarget.getBoundingClientRect();
           scene.current.pointer(
             (event.clientX - box.left) / box.width - 0.5,
             (event.clientY - box.top) / box.height - 0.5,
           );
         }}
-        onPointerLeave={() => scene.current?.pointer(0, 0)}
+        onPointerUp={() => {
+          dragging.current = null;
+        }}
+        onPointerLeave={() => {
+          dragging.current = null;
+          scene.current?.pointer(0, 0);
+        }}
+        onDoubleClick={() => scene.current?.resetOrbit()}
       >
         <img
           className={`sculpture-poster ${ready ? "hidden" : ""}`}
-          src={asset(open && failed ? "sculpture-open.webp" : "sculpture.webp")}
+          src={asset(isOpen && failed ? "sculpture-open.webp" : "sculpture.webp")}
           width="906"
           height="675"
           alt=""
@@ -112,44 +137,72 @@ export function StorageSculpture() {
         <div ref={host} className="canvas-host" aria-hidden="true" />
         <div className="disk-shadow" />
         <span className="sculpture-label label-top">
-          Less weight.
-          <br />
-          <strong>More possibility.</strong>
+          {mode === "vitals" ? (
+            <>
+              CPU · RAM · Disk
+              <br />
+              <strong>Live in your menu bar.</strong>
+            </>
+          ) : (
+            <>
+              Less weight.
+              <br />
+              <strong>More possibility.</strong>
+            </>
+          )}
         </span>
         <span className="sculpture-label label-bottom">
-          <span className="color-key" />
-          Caches & build files
+          <span className={`color-key ${mode === "vitals" ? "is-sea" : ""}`} />
+          {mode === "vitals"
+            ? "Glass telemetry halo"
+            : "Caches & build ballast"}
         </span>
       </div>
-      <button
-        className="sculpture-control"
-        disabled={!hydrated}
-        onFocus={() => {
-          void activate();
-        }}
-        onClick={() => {
-          const next = !target.current;
-          target.current = next;
-          setOpen(next);
-          void activate();
-          transition(next);
-        }}
-        aria-pressed={open}
-        aria-describedby="sculpture-status"
-      >
-        {open ? (
-          <IconRotateClockwise size={16} />
-        ) : (
-          <IconArrowUpRight size={16} />
-        )}
-        {open ? "Bring it back together" : "A little room to breathe"}
-      </button>
+
+      <div className="sculpture-controls" role="group" aria-label="3D sculpture view">
+        <button
+          type="button"
+          className={`sculpture-pill ${mode === "packed" ? "is-active" : ""}`}
+          disabled={!hydrated}
+          onClick={() => selectMode("packed")}
+          aria-pressed={mode === "packed"}
+        >
+          <IconStack2 size={15} />
+          Packed
+        </button>
+        <button
+          type="button"
+          className={`sculpture-control ${mode === "open" ? "is-active" : ""}`}
+          disabled={!hydrated}
+          onClick={() => selectMode(mode === "open" ? "packed" : "open")}
+          aria-pressed={mode === "open"}
+          aria-describedby="sculpture-status"
+        >
+          {mode === "open" ? (
+            <IconRotateClockwise size={15} />
+          ) : (
+            <IconArrowUpRight size={15} />
+          )}
+          {mode === "open" ? "Reassemble" : "Drop ballast"}
+        </button>
+        <button
+          type="button"
+          className={`sculpture-pill ${mode === "vitals" ? "is-active" : ""}`}
+          disabled={!hydrated}
+          onClick={() => selectMode("vitals")}
+          aria-pressed={mode === "vitals"}
+        >
+          <IconActivity size={15} />
+          Live vitals
+        </button>
+      </div>
+
       <span id="sculpture-status" className="demo-caption" role="status">
         {loading
-          ? "Loading the interactive illustration…"
+          ? "Loading interactive 3D studio…"
           : failed
-            ? "Static illustration · 3D unavailable on this device"
-            : "Interactive illustration · not your disk"}
+            ? "Static render · WebGL unavailable on this device"
+            : "Interactive 3D · drag to orbit, double-click to reset"}
       </span>
     </div>
   );

@@ -44,6 +44,9 @@ struct SystemMonitorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
+                if !snap.culprits.isEmpty {
+                    culpritsSection
+                }
                 vitalsHeroStrip
                 cpuSection
                 memorySection
@@ -75,6 +78,56 @@ struct SystemMonitorView: View {
             Button("Cancel", role: .cancel) { pendingForceQuit = nil }
         } message: { process in
             Text("Unsaved changes in \(process.name) (PID \(process.pid)) may be lost.")
+        }
+    }
+
+    // MARK: Culprits
+
+    private var culpritsSection: some View {
+        ChartSection(
+            title: "Heavy load right now",
+            note: "Apps and processes (including helpers) currently driving high CPU, memory, or thermal load."
+        ) {
+            VStack(spacing: 0) {
+                ForEach(Array(snap.culprits.enumerated()), id: \.element.id) { index, culprit in
+                    if index > 0 { ChartDivider(leading: 32) }
+                    HStack(spacing: 10) {
+                        if let path = culprit.group.bundlePath {
+                            Image(nsImage: Icons.icon(for: path))
+                                .resizable()
+                                .frame(width: 22, height: 22)
+                        } else {
+                            Image(systemName: culprit.kind.symbol)
+                                .foregroundStyle(Theme.hazard)
+                                .frame(width: 22, height: 22)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text(culprit.group.name).fontWeight(.semibold)
+                                if culprit.group.processCount > 1 {
+                                    Text("\(culprit.group.processCount) processes")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(culprit.summary)
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(Theme.hazard)
+                        }
+                        Spacer()
+                        if culprit.group.canTerminate {
+                            Button("Quit") { monitor.terminateGroup(culprit.group, force: false) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            Button("Force Quit") { monitor.terminateGroup(culprit.group, force: true) }
+                                .buttonStyle(.bordered)
+                                .tint(Theme.destructive)
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(.vertical, Theme.Space.rowY)
+                }
+            }
         }
     }
 

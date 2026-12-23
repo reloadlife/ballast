@@ -22,6 +22,14 @@ struct SystemSnapshot: Sendable, Equatable {
     var topMemory: [ProcessReading] = []
     /// Full active process list (up to 150 entries) for live search/filtering.
     var allProcesses: [ProcessReading] = []
+    /// Processes aggregated by owning app bundle (e.g. Chrome + all Renderer helpers).
+    var appGroups: [AppResourceGroup] = []
+    /// Apps/processes currently causing heavy CPU, RAM, swap, or thermal load.
+    var culprits: [SystemCulprit] = []
+
+    var hasAlert: Bool {
+        !culprits.isEmpty || cpu.total >= 0.85 || memory.pressure != .normal || thermalState.rawValue >= 2
+    }
 
     static let empty = SystemSnapshot()
 }
@@ -160,6 +168,56 @@ struct ProcessReading: Identifiable, Sendable, Equatable {
     var id: pid_t { pid }
 }
 
+/// Processes rolled up under their owning `.app` bundle (so Chrome, Cursor,
+/// Electron apps, and Xcode show their true combined CPU and memory impact).
+struct AppResourceGroup: Identifiable, Sendable, Equatable {
+    let id: String
+    let name: String
+    let bundlePath: String?
+    let primaryPID: pid_t
+    let pids: [pid_t]
+    let cpuPercent: Double
+    let memoryBytes: UInt64
+    let canTerminate: Bool
+    let isGUIApp: Bool
+
+    var processCount: Int { pids.count }
+}
+
+/// An app or process actively degrading Mac performance right now.
+struct SystemCulprit: Identifiable, Sendable, Equatable {
+    enum Severity: Int, Sendable, Comparable {
+        case elevated = 1
+        case critical = 2
+        static func < (lhs: Severity, rhs: Severity) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    enum Kind: Sendable, Equatable {
+        case cpuHog
+        case memoryHog
+        case cpuAndMemory
+        case pressureDriver
+        case thermalDriver
+
+        var symbol: String {
+            switch self {
+            case .cpuHog: "flame.fill"
+            case .memoryHog: "memorychip.fill"
+            case .cpuAndMemory: "bolt.trianglebadge.exclamationmark.fill"
+            case .pressureDriver: "exclamationmark.triangle.fill"
+            case .thermalDriver: "thermometer.high"
+            }
+        }
+    }
+
+    let group: AppResourceGroup
+    let severity: Severity
+    let kind: Kind
+    let summary: String
+
+    var id: String { group.id }
+}
+
 // MARK: - Formatting helpers
 
 enum RateText {
@@ -264,6 +322,163 @@ enum SystemMath {
         guard elapsed > 0.05, current >= previous else { return 0 }
         return Double(current - previous) / elapsed
     }
+
+    /// Extracts the enclosing `.app` bundle path from an executable path
+    /// (e.g. `.../Google Chrome.app/Contents/Frameworks/.../Helper` -> `.../Google Chrome.app`).
+    static func enclosingAppBundle(for executablePath: String) -> String? {
+        guard let range = executablePath.range(of: ".app/") else {
+            return executablePath.hasSuffix(".app") ? executablePath : nil
+        }
+        return String(executablePath[..<range.upperBound].dropLast())
+    }
+
+    /// Rolls raw processes into app-level resource groups (bundling helpers with
+    /// their parent app) and sorts by combined impact.
+    static func groupProcesses(_ readings: [ProcessReading], guiAppPIDs: Set<pid_t> = []) -> [AppResourceGroup] {
+        struct Acc {
+            var id: String
+            var name: String
+            var bundlePath: String?
+            var primaryPID: pid_t
+            var primaryIsGUI: Bool
+            var highestCPU: Double
+            var pids: [pid_t]
+            var cpu: Double
+            var memory: UInt64
+            var canTerminate: Bool
+            var isGUIApp: Bool
+        }
+
+        var buckets: [String: Acc] = [:]
+        for p in readings {
+            let key = p.bundlePath ?? "proc:\(p.name):\(p.pid)"
+            let isGUI = p.bundlePath != nil && guiAppPIDs.contains(p.pid)
+            let groupName: String
+            if let bp = p.bundlePath {
+                let base = (bp as NSString).lastPathComponent
+                groupName = base.hasSuffix(".app") ? String(base.dropLast(4)) : p.name
+            } else {
+                groupName = p.name
+            }
+
+            if var existing = buckets[key] {
+                existing.pids.append(p.pid)
+                existing.cpu += p.cpuPercent
+                existing.memory &+= p.memoryBytes
+                existing.canTerminate = existing.canTerminate || p.canTerminate
+                existing.isGUIApp = existing.isGUIApp || isGUI
+                if (isGUI && !existing.primaryIsGUI) || (isGUI == existing.primaryIsGUI && p.cpuPercent > existing.highestCPU) {
+                    existing.primaryPID = p.pid
+                    existing.primaryIsGUI = isGUI
+                    existing.highestCPU = p.cpuPercent
+                }
+                buckets[key] = existing
+            } else {
+                buckets[key] = Acc(
+                    id: key,
+                    name: groupName,
+                    bundlePath: p.bundlePath,
+                    primaryPID: p.pid,
+                    primaryIsGUI: isGUI,
+                    highestCPU: p.cpuPercent,
+                    pids: [p.pid],
+                    cpu: p.cpuPercent,
+                    memory: p.memoryBytes,
+                    canTerminate: p.canTerminate,
+                    isGUIApp: isGUI || p.bundlePath != nil
+                )
+            }
+        }
+
+        return buckets.values
+            .map {
+                AppResourceGroup(
+                    id: $0.id,
+                    name: $0.name,
+                    bundlePath: $0.bundlePath,
+                    primaryPID: $0.primaryPID,
+                    pids: $0.pids,
+                    cpuPercent: $0.cpu,
+                    memoryBytes: $0.memory,
+                    canTerminate: $0.canTerminate,
+                    isGUIApp: $0.isGUIApp
+                )
+            }
+            .sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
+    }
+
+    /// Identifies the top 1–3 apps or processes actively slowing the Mac down.
+    static func detectCulprits(
+        groups: [AppResourceGroup],
+        memory: MemorySnapshot,
+        cpu: CPUSnapshot,
+        thermal: ThermalLevel
+    ) -> [SystemCulprit] {
+        let totalRAM = max(memory.total, 1)
+        let ramPressureHigh = memory.pressure != .normal
+        let hot = thermal.rawValue >= 2
+
+        var found: [SystemCulprit] = []
+        for g in groups {
+            let ramFraction = Double(g.memoryBytes) / Double(totalRAM)
+            let isHeavyCPU = g.cpuPercent >= 70.0
+            let isCriticalCPU = g.cpuPercent >= 140.0
+            let isHeavyRAM = ramFraction >= 0.22 || (ramPressureHigh && ramFraction >= 0.12 && g.memoryBytes >= 1_500_000_000)
+            let isCriticalRAM = ramFraction >= 0.35 || (memory.pressure == .critical && ramFraction >= 0.15)
+
+            if isHeavyCPU && isHeavyRAM {
+                found.append(SystemCulprit(
+                    group: g,
+                    severity: (isCriticalCPU || isCriticalRAM) ? .critical : .elevated,
+                    kind: .cpuAndMemory,
+                    summary: "\(Int(g.cpuPercent.rounded()))% · \(Int64(g.memoryBytes).compactBytes)"
+                ))
+            } else if isHeavyCPU {
+                found.append(SystemCulprit(
+                    group: g,
+                    severity: (isCriticalCPU || hot) ? .critical : .elevated,
+                    kind: hot ? .thermalDriver : .cpuHog,
+                    summary: "\(Int(g.cpuPercent.rounded()))% CPU"
+                ))
+            } else if isHeavyRAM {
+                let pct = Int((ramFraction * 100).rounded())
+                found.append(SystemCulprit(
+                    group: g,
+                    severity: isCriticalRAM ? .critical : .elevated,
+                    kind: ramPressureHigh ? .pressureDriver : .memoryHog,
+                    summary: "\(Int64(g.memoryBytes).compactBytes) (\(pct)%)"
+                ))
+            }
+        }
+
+        // If the Mac is under overall pressure/heat/high CPU but no single app
+        // crossed the solo threshold, surface the #1 driver anyway.
+        if found.isEmpty {
+            if (hot || cpu.total >= 0.80), let top = groups.first, top.cpuPercent >= 25 {
+                found.append(SystemCulprit(
+                    group: top,
+                    severity: hot ? .critical : .elevated,
+                    kind: hot ? .thermalDriver : .cpuHog,
+                    summary: "\(Int(top.cpuPercent.rounded()))% CPU"
+                ))
+            } else if ramPressureHigh,
+                      let topMem = groups.max(by: { $0.memoryBytes < $1.memoryBytes }),
+                      topMem.memoryBytes >= 500_000_000 {
+                let pct = Int((Double(topMem.memoryBytes) / Double(totalRAM) * 100).rounded())
+                found.append(SystemCulprit(
+                    group: topMem,
+                    severity: memory.pressure == .critical ? .critical : .elevated,
+                    kind: .pressureDriver,
+                    summary: "\(Int64(topMem.memoryBytes).compactBytes) (\(pct)%)"
+                ))
+            }
+        }
+
+        return found
+            .sorted { ($0.severity, $0.group.cpuPercent, $0.group.memoryBytes) > ($1.severity, $1.group.cpuPercent, $1.group.memoryBytes) }
+            .prefix(3)
+            .map { $0 }
+    }
 }
 
 // MARK: - Low-level sampler (actor-isolated so concurrent ticks never race)
@@ -301,16 +516,19 @@ private actor SystemSampler {
         let thermal = ThermalLevel(ProcessInfo.processInfo.thermalState)
         let uptime = readUptime()
 
-        let (topCPU, topMemory, allProcesses): ([ProcessReading], [ProcessReading], [ProcessReading])
+        let (topCPU, topMemory, allProcesses, appGroups): ([ProcessReading], [ProcessReading], [ProcessReading], [AppResourceGroup])
         if includeProcesses {
-            (topCPU, topMemory, allProcesses) = readTopProcesses(now: now, runningApps: runningApps)
+            (topCPU, topMemory, allProcesses, appGroups) = readTopProcesses(now: now, runningApps: runningApps)
         } else {
             // Reset process delta baseline so when the panel opens again the
             // first sample doesn't compute stale averages over minutes.
             previousProcCPU.removeAll(keepingCapacity: true)
             previousProcTime = nil
-            (topCPU, topMemory, allProcesses) = ([], [], [])
+            (topCPU, topMemory, allProcesses, appGroups) = ([], [], [], [])
         }
+        let culprits = includeProcesses
+            ? SystemMath.detectCulprits(groups: appGroups, memory: memory, cpu: cpu, thermal: thermal)
+            : []
 
         return SystemSnapshot(
             timestamp: .now,
@@ -323,7 +541,9 @@ private actor SystemSampler {
             uptime: uptime,
             topCPU: topCPU,
             topMemory: topMemory,
-            allProcesses: allProcesses
+            allProcesses: allProcesses,
+            appGroups: appGroups,
+            culprits: culprits
         )
     }
 
@@ -584,13 +804,13 @@ private actor SystemSampler {
     private func readTopProcesses(
         now: TimeInterval,
         runningApps: [pid_t: (name: String, bundlePath: String?)]
-    ) -> (cpu: [ProcessReading], memory: [ProcessReading], all: [ProcessReading]) {
+    ) -> (cpu: [ProcessReading], memory: [ProcessReading], all: [ProcessReading], groups: [AppResourceGroup]) {
         let estimated = proc_listallpids(nil, 0)
-        guard estimated > 0 else { return ([], [], []) }
+        guard estimated > 0 else { return ([], [], [], []) }
         let capacity = Int(estimated) + 64
         var pids = [pid_t](repeating: 0, count: capacity)
         let bytesReturned = proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.stride))
-        guard bytesReturned > 0 else { return ([], [], []) }
+        guard bytesReturned > 0 else { return ([], [], [], []) }
         let count = Int(bytesReturned) / MemoryLayout<pid_t>.stride
 
         let elapsed = previousProcTime.map { now - $0 }
@@ -603,6 +823,7 @@ private actor SystemSampler {
         let taskInfoSize = Int32(MemoryLayout<proc_taskallinfo>.stride)
         var taskInfo = proc_taskallinfo()
         var rusage = rusage_info_v4()
+        var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
 
         for i in 0..<count {
             let pid = pids[i]
@@ -636,6 +857,14 @@ private actor SystemSampler {
             guard cpuPercent >= 0.05 || memBytes >= 8_000_000 else { continue }
 
             let appInfo = runningApps[pid]
+            var bundlePath = appInfo?.bundlePath
+            if bundlePath == nil {
+                let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+                if len > 0 {
+                    let rawPath = String(decoding: pathBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                    bundlePath = SystemMath.enclosingAppBundle(for: rawPath)
+                }
+            }
             let rawName = appInfo?.name ?? Self.processName(from: taskInfo.pbsd)
             guard !rawName.isEmpty else { continue }
             let canTerminate = pid != ownPID && pid > 1 && taskInfo.pbsd.pbi_uid == ownUID
@@ -645,7 +874,7 @@ private actor SystemSampler {
                 name: rawName,
                 cpuPercent: cpuPercent,
                 memoryBytes: memBytes,
-                bundlePath: appInfo?.bundlePath,
+                bundlePath: bundlePath,
                 canTerminate: canTerminate
             ))
         }
@@ -655,7 +884,8 @@ private actor SystemSampler {
 
         let byCPU = readings.sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
         let byMemory = readings.sorted { ($0.memoryBytes, $0.cpuPercent) > ($1.memoryBytes, $1.cpuPercent) }
-        return (Array(byCPU.prefix(8)), Array(byMemory.prefix(8)), Array(byCPU.prefix(150)))
+        let groups = SystemMath.groupProcesses(readings, guiAppPIDs: Set(runningApps.keys))
+        return (Array(byCPU.prefix(8)), Array(byMemory.prefix(8)), Array(byCPU.prefix(150)), groups)
     }
 
     private static func processName(from bsd: proc_bsdinfo) -> String {
@@ -743,6 +973,28 @@ final class SystemMonitor {
         }
     }
 
+    func terminateGroup(_ group: AppResourceGroup, force: Bool = false) {
+        guard group.canTerminate else { return }
+        if let bundlePath = group.bundlePath {
+            let matching = NSWorkspace.shared.runningApplications.filter {
+                $0.bundleURL?.path == bundlePath && $0.processIdentifier != getpid()
+            }
+            if !matching.isEmpty {
+                for app in matching {
+                    if force { app.forceTerminate() } else { app.terminate() }
+                }
+            } else {
+                kill(group.primaryPID, force ? SIGKILL : SIGTERM)
+            }
+        } else {
+            kill(group.primaryPID, force ? SIGKILL : SIGTERM)
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            await performSample(includeProcesses: true)
+        }
+    }
+
     private func syncLoop(immediate: Bool = false) {
         let shouldRun = detailedViewers > 0 || menuBarActive
         if !shouldRun {
@@ -754,9 +1006,14 @@ final class SystemMonitor {
             loopTask?.cancel()
             loopTask = Task { [weak self] in
                 guard let self else { return }
+                var tickCount = 0
                 while !Task.isCancelled {
                     let detailed = self.detailedViewers > 0
-                    await self.performSample(includeProcesses: detailed)
+                    // Even when the panel is closed, check culprits every ~6s
+                    // so the menu bar icon alerts you immediately when an app spikes.
+                    let sampleProcs = detailed || (tickCount % 2 == 0)
+                    tickCount &+= 1
+                    await self.performSample(includeProcesses: sampleProcs)
                     let interval: Duration = detailed ? .milliseconds(1500) : .seconds(3)
                     try? await Task.sleep(for: interval)
                 }
@@ -789,6 +1046,8 @@ final class SystemMonitor {
             merged.topCPU = snapshot.topCPU
             merged.topMemory = snapshot.topMemory
             merged.allProcesses = snapshot.allProcesses
+            merged.appGroups = snapshot.appGroups
+            merged.culprits = snapshot.culprits
         }
         snapshot = merged
         appendHistory(next)
