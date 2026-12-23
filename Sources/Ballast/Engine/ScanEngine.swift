@@ -80,6 +80,7 @@ enum FullScanReason: String, Sendable, CustomStringConvertible {
     case replayTimedOut = "the change log took too long to read"
     case replayUnavailable = "the change log couldn't be opened"
     case tooManyChanges = "too many folders changed"
+    case corruptIndex = "the saved index couldn't be read cleanly"
 
     var description: String { rawValue }
 }
@@ -344,6 +345,35 @@ enum ScanEngine {
         if let volume = target.volume, !volume.isJournaled { throw fullScanNeeded(.notJournaled, target) }
         let lock = try IndexLock.acquire(index: target.index, wait: waitForLock, cancel: cancel, report: report)
         defer { lock.release() }
+        do {
+            return try updateLocked(target, report: report, cancel: cancel, changes: source)
+        } catch let error as IndexError where error.isCorruption {
+            log.error("Index corruption during update (code \(error.extendedCode)): \(error.message, privacy: .public)")
+            throw fullScanNeeded(.corruptIndex, target)
+        } catch let error as IndexError where error.isIOError {
+            try target.checkStillMounted()
+            // Transient SQLITE_IOERR (stale -shm/-wal after sleep/wake or a swapped
+            // index file): checkpoint on a fresh handle and retry once cleanly.
+            log.error("Transient SQLite I/O error during update (code \(error.extendedCode)): \(error.message, privacy: .public); retrying once")
+            usleep(200_000)
+            if let recovery = try? IndexDB(path: target.index, mode: .write) {
+                try? recovery.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+                recovery.close()
+            }
+            do {
+                return try updateLocked(target, report: report, cancel: cancel, changes: source)
+            } catch let retryError as IndexError where retryError.isCorruption || retryError.isIOError {
+                try target.checkStillMounted()
+                log.error("Index still failing after retry (code \(retryError.extendedCode)): \(retryError.message, privacy: .public); rebuilding")
+                throw fullScanNeeded(.corruptIndex, target)
+            }
+        }
+    }
+
+    private static func updateLocked(
+        _ target: IndexTarget, report: StatusHandler, cancel: CancelFlag,
+        changes source: (ReplayRequest, (Int) -> Void) -> ChangeLog.Outcome
+    ) throws -> Int {
         let throttle = Throttle(milliseconds: reportInterval)
         func send(_ status: ScanStatus) { if throttle.ready() { report(status) } }
 

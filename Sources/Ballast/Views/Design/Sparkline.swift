@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Live line-and-area sparkline rendered in Ballast's Chart Under Glass style.
+/// Smooth live line-and-area sparkline rendered with midpoint quadratic curves.
 /// Used in the topbar hover monitor and the main System Monitor screen.
 struct SparklineChart: View {
     let values: [Double]
     /// Fixed upper bound (e.g. 1.0 for percentages); nil auto-scales to peak.
     var maxValue: Double? = 1.0
     var tint: Color = Theme.sea
-    var fillOpacity: Double = 0.22
+    var fillOpacity: Double = 0.18
     var lineWidth: CGFloat = 1.5
+    var showEndDot: Bool = false
 
     var body: some View {
         Canvas { context, size in
@@ -20,7 +21,6 @@ struct SparklineChart: View {
                 peak = max(values.max() ?? 0, 1)
             }
 
-            let count = max(values.count, 2)
             let samples: [Double]
             if values.isEmpty {
                 samples = [0, 0]
@@ -30,34 +30,51 @@ struct SparklineChart: View {
                 samples = values
             }
 
+            let count = max(samples.count, 2)
+            let insetY = lineWidth + 1.5
+            let usableHeight = max(size.height - insetY * 2, 1)
             let stepX = size.width / CGFloat(max(count - 1, 1))
             let startOffset = size.width - CGFloat(samples.count - 1) * stepX
 
-            var line = Path()
-            var area = Path()
-
+            var points: [CGPoint] = []
+            points.reserveCapacity(samples.count)
             for (index, raw) in samples.enumerated() {
                 let x = startOffset + CGFloat(index) * stepX
                 let norm = min(max(raw / peak, 0), 1)
-                let y = size.height - CGFloat(norm) * (size.height - lineWidth) - lineWidth / 2
-                let pt = CGPoint(x: x, y: y)
-                if index == 0 {
-                    line.move(to: pt)
-                    area.move(to: CGPoint(x: x, y: size.height))
-                    area.addLine(to: pt)
-                } else {
-                    line.addLine(to: pt)
-                    area.addLine(to: pt)
-                }
-            }
-            if let lastX = samples.indices.last.map({ startOffset + CGFloat($0) * stepX }) {
-                area.addLine(to: CGPoint(x: lastX, y: size.height))
-                area.closeSubpath()
+                let y = size.height - insetY - CGFloat(norm) * usableHeight
+                points.append(CGPoint(x: x, y: y))
             }
 
-            let gradient = Gradient(colors: [tint.opacity(fillOpacity), tint.opacity(0.02)])
+            guard let first = points.first, let last = points.last else { return }
+
+            var line = Path()
+            line.move(to: first)
+            if points.count == 2 {
+                line.addLine(to: last)
+            } else {
+                for i in 1..<points.count {
+                    let prev = points[i - 1]
+                    let curr = points[i]
+                    let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+                    line.addQuadCurve(to: mid, control: prev)
+                }
+                line.addLine(to: last)
+            }
+
+            var area = line
+            area.addLine(to: CGPoint(x: last.x, y: size.height))
+            area.addLine(to: CGPoint(x: first.x, y: size.height))
+            area.closeSubpath()
+
+            let gradient = Gradient(colors: [tint.opacity(fillOpacity), tint.opacity(0.0)])
             context.fill(area, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
             context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+
+            if showEndDot {
+                let r: CGFloat = 2.4
+                let dotRect = CGRect(x: last.x - r, y: last.y - r, width: r * 2, height: r * 2)
+                context.fill(Path(ellipseIn: dotRect), with: .color(tint))
+            }
         }
         .accessibilityHidden(true)
     }
@@ -68,7 +85,7 @@ struct DualSparklineChart: View {
     let primary: [Double]
     let secondary: [Double]
     var primaryTint: Color = Theme.sea
-    var secondaryTint: Color = Theme.depth[1]
+    var secondaryTint: Color = Color.secondary.opacity(0.65)
 
     private var peak: Double {
         max(primary.max() ?? 0, secondary.max() ?? 0, 1024)
@@ -76,8 +93,8 @@ struct DualSparklineChart: View {
 
     var body: some View {
         ZStack {
-            SparklineChart(values: secondary, maxValue: peak, tint: secondaryTint, fillOpacity: 0.14, lineWidth: 1.25)
-            SparklineChart(values: primary, maxValue: peak, tint: primaryTint, fillOpacity: 0.22, lineWidth: 1.5)
+            SparklineChart(values: secondary, maxValue: peak, tint: secondaryTint, fillOpacity: 0.10, lineWidth: 1.2)
+            SparklineChart(values: primary, maxValue: peak, tint: primaryTint, fillOpacity: 0.18, lineWidth: 1.5)
         }
     }
 }
@@ -85,7 +102,7 @@ struct DualSparklineChart: View {
 /// Stacked horizontal composition bar for memory breakdown (App / Wired / Compressed / Cached).
 struct MemoryCompositionBar: View {
     let memory: MemorySnapshot
-    var height: CGFloat = 10
+    var height: CGFloat = 7
 
     var body: some View {
         GeometryReader { geo in
@@ -96,7 +113,7 @@ struct MemoryCompositionBar: View {
             let cachedW = geo.size.width * min(Double(memory.cached) / total, 1)
 
             ZStack(alignment: .leading) {
-                Theme.water
+                Color.primary.opacity(0.07)
                 HStack(spacing: 1) {
                     if appW > 0.5 { Rectangle().fill(Theme.depth[4]).frame(width: appW) }
                     if wiredW > 0.5 { Rectangle().fill(Theme.depth[3]).frame(width: wiredW) }
@@ -105,11 +122,7 @@ struct MemoryCompositionBar: View {
                     Spacer(minLength: 0)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-                    .strokeBorder(Theme.contour, lineWidth: 0.5)
-            )
+            .clipShape(Capsule())
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
@@ -118,10 +131,10 @@ struct MemoryCompositionBar: View {
     }
 }
 
-// MARK: - Minimal Topbar Custom Glyphs
+// MARK: - Minimal Custom Glyphs
 
 /// Custom 3-bar vertical micro-meter glyph for the macOS menu bar (CPU).
-/// Crisp at 12×12 pt with zero text clutter.
+/// Crisp at 11×11 pt with zero text clutter.
 struct MenuBarCPUGlyph: View {
     let load: Double
     var alert: Bool = false
@@ -133,7 +146,6 @@ struct MenuBarCPUGlyph: View {
             let barCount = 3
             let spacing: CGFloat = 1.5
             let barW = (size.width - spacing * CGFloat(barCount - 1)) / CGFloat(barCount)
-            // Three staggered threshold heights give an instant visual curve.
             let levels: [Double] = [
                 min(max(clamped * 1.15, 0.16), 1),
                 min(max(clamped * 0.92 + 0.08, 0.16), 1),
@@ -176,18 +188,42 @@ struct MenuBarRingGlyph: View {
     }
 }
 
-/// Compact circular progress ring used inside the hover monitor cards.
+/// Distinct stacked horizontal memory-bank glyph so Memory never looks identical
+/// to the CPU chip icon in compact tab bars.
+struct MemoryBarsGlyph: View {
+    var size: CGFloat = 12.5
+
+    var body: some View {
+        Canvas { context, sz in
+            let stroke = StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+            let h = sz.height
+            let w = sz.width
+            // Top bar (wide filled capsule outline)
+            let top = CGRect(x: 1, y: h * 0.14, width: w - 2, height: h * 0.28)
+            context.stroke(Path(roundedRect: top, cornerRadius: 2), with: .foreground, style: stroke)
+            // Bottom bar (split into two memory banks)
+            let left = CGRect(x: 1, y: h * 0.58, width: (w - 4.5) * 0.56, height: h * 0.28)
+            let right = CGRect(x: left.maxX + 2.5, y: h * 0.58, width: w - 1 - (left.maxX + 2.5), height: h * 0.28)
+            context.stroke(Path(roundedRect: left, cornerRadius: 2), with: .foreground, style: stroke)
+            context.stroke(Path(roundedRect: right, cornerRadius: 2), with: .foreground, style: stroke)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact circular progress ring used inside monitor detail headers.
 struct MiniRingGauge: View {
     let fraction: Double
     var tint: Color = Theme.sea
     var size: CGFloat = 30
-    var lineWidth: CGFloat = 3.2
+    var lineWidth: CGFloat = 3.0
 
     var body: some View {
         let clamped = min(max(fraction, 0), 1)
         ZStack {
             Circle()
-                .stroke(Color.primary.opacity(0.10), lineWidth: lineWidth)
+                .stroke(Color.primary.opacity(0.09), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: max(clamped, 0.03))
                 .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -197,4 +233,3 @@ struct MiniRingGauge: View {
         .accessibilityHidden(true)
     }
 }
-

@@ -14,6 +14,8 @@ enum Paths {
     static let index = supportDir + "/index.sqlite"
     /// Folder sizes over time; outside the index, which a full scan replaces.
     static let growth = supportDir + "/growth.sqlite"
+    /// Persistent system telemetry samples and culprit spike events.
+    static let monitorHistory = supportDir + "/monitor-history.sqlite"
     /// Where the background auto-clean run writes its log.
     static let logsDir = NSHomeDirectory() + "/Library/Logs/Ballast"
     /// Other volumes' indexes, one folder per volume UUID. The startup

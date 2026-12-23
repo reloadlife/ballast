@@ -1,6 +1,7 @@
 import CoreServices
 import Darwin
 import Foundation
+import SQLite3
 import Testing
 import os
 @testable import Ballast
@@ -425,5 +426,61 @@ private func replaying(_ events: [(String, Bool)]) -> (ScanEngine.ReplayRequest,
         #expect(hash == (try Duplicates.fullHash(drive.path("a.img"), cancel: CancelFlag())))
         // c.img stopped after its first megabyte.
         #expect(read == Int64(2 * size + Duplicates.chunk))
+    }
+}
+
+@Suite struct IndexRecoveryTests {
+    @Test func indexErrorClassifiesIOAndCorruptionAndFormatsExtendedCode() {
+        let ioRead = SQLITE_IOERR | (1 << 8)  // SQLITE_IOERR_READ (266)
+        let io = IndexError(message: "disk I/O error", code: SQLITE_IOERR, extendedCode: ioRead)
+        #expect(io.isIOError)
+        #expect(!io.isCorruption)
+        #expect(io.errorDescription == "Index: disk I/O error (code \(ioRead))")
+
+        let corrupt = IndexError(message: "database disk image is malformed", code: SQLITE_CORRUPT, extendedCode: SQLITE_CORRUPT)
+        #expect(corrupt.isCorruption)
+        #expect(!corrupt.isIOError)
+        #expect(corrupt.errorDescription == "Index: database disk image is malformed")
+
+        let notADB = IndexError(message: "file is not a database", code: SQLITE_NOTADB, extendedCode: SQLITE_NOTADB)
+        #expect(notADB.isCorruption)
+    }
+
+    @Test func indexDBKeepsTempStoreInMemoryAcrossAllModes() throws {
+        let drive = try Drive()
+        defer { drive.remove() }
+        try FileManager.default.createDirectory(at: drive.index.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        func tempStore(_ db: IndexDB) throws -> Int64? {
+            try db.query("PRAGMA temp_store;") { sqlite3_column_int64($0, 0) }.first
+        }
+
+        let built = try IndexDB(path: drive.index.path, mode: .build)
+        #expect(try tempStore(built) == 2)
+        built.close()
+
+        let writer = try IndexDB(path: drive.index.path, mode: .write)
+        #expect(try tempStore(writer) == 2)
+        writer.close()
+
+        let reader = try IndexDB(path: drive.index.path, mode: .read)
+        #expect(try tempStore(reader) == 2)
+        reader.close()
+
+        let storePath = drive.base.appending(path: "growth.sqlite").path
+        let store = try IndexDB(path: storePath, mode: .store)
+        #expect(try tempStore(store) == 2)
+        store.close()
+    }
+
+    @Test func corruptIndexFallsBackToFullScanDuringUpdate() throws {
+        let drive = try Drive()
+        defer { drive.remove() }
+        try FileManager.default.createDirectory(at: drive.index.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a valid sqlite database".utf8).write(to: drive.index)
+
+        #expect(throws: ScanEngine.Failure.needsFullScan(.corruptIndex)) {
+            try ScanEngine.update(try drive.target, report: { _ in }, cancel: CancelFlag(), changes: replaying([]))
+        }
     }
 }

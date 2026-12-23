@@ -7,6 +7,8 @@ import SwiftUI
     var checkingLocal = false
     var inventory: VulnerabilityInventory?
     var vulnerabilities: VulnerabilityReport?
+    /// Extra project folders added by the user for lockfile scanning.
+    var extraScanFolders: [String] = []
     /// Reading the package list (offline) or checking it online.
     var checkingVulnerabilities = false
     /// The offline package list is being read, not the online check.
@@ -54,8 +56,14 @@ import SwiftUI
         error = nil
         inventory = nil
         vulnerabilities = nil
-        do { inventory = try await Task.detached(priority: .utility) { try VulnerabilityInventory.read() }.value }
-        catch { self.error = error.localizedDescription }
+        let extras = extraScanFolders
+        do {
+            inventory = try await Task.detached(priority: .utility) {
+                try VulnerabilityInventory.read(extraFolders: extras, includeOtherEcosystems: true)
+            }.value
+        } catch {
+            self.error = error.localizedDescription
+        }
         preparing = false
         checkingVulnerabilities = false
     }
@@ -68,7 +76,21 @@ import SwiftUI
         defer { checkingVulnerabilities = false; scanTask = nil }
         let task = Task { try await VulnerabilityCheck.scan(inventory) }
         scanTask = task
-        do { vulnerabilities = try await task.value }
+        do {
+            let report = try await task.value
+            vulnerabilities = report
+            if !report.matches.isEmpty && Preferences.current.vulnerabilityAlert {
+                let ecosystems = Array(Set(report.matches.map(\.package.ecosystem.label))).sorted().joined(separator: ", ")
+                let topNames = Array(Set(report.matches.map(\.package.name))).sorted().prefix(3).joined(separator: ", ")
+                let count = report.matches.count
+                Task.detached(priority: .utility) {
+                    Notify.post(
+                        title: "Ballast: \(count) vulnerable package\(count == 1 ? "" : "s") found",
+                        body: "\(ecosystems): \(topNames) — open Health to review advisories."
+                    )
+                }
+            }
+        }
         // Stopping mid-request surfaces as URLError.cancelled, not a
         // CancellationError, so ask the scan's own task.
         catch { self.error = task.isCancelled ? "The online check was stopped. Nothing more was sent." : error.localizedDescription }
@@ -116,9 +138,9 @@ struct HealthView: View {
 
     private var vulnerabilities: some View {
         ChartSection(title: "Known vulnerabilities",
-                     note: "Homebrew core formulae, checked against OSV advisories. Nothing is sent until you confirm.") {
+                     note: "Homebrew, npm, PyPI, Cargo, Go, and RubyGems checked against OSV advisories. Nothing is sent until you confirm.") {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Checks installed Homebrew core formula versions in /opt/homebrew and /usr/local. Mac apps, casks, third-party taps and other package managers aren't covered. No match means no known match in this source, not that your Mac is secure.")
+                Text("Scans installed Homebrew formulae, global npm/bun/PyPI/Cargo/RubyGems packages, and lockfiles in common project folders (package-lock.json, requirements.txt, Cargo.lock, go.mod, Gemfile.lock). Only package names, versions, and ecosystems go to api.osv.dev.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -131,23 +153,27 @@ struct HealthView: View {
                         ToolActivityLine(activity: "Checking \(inventory.packages.count) versions with OSV…",
                                          canCancel: model.canCancel, cancel: model.cancel)
                     } else {
-                        HStack {
+                        HStack(spacing: 12) {
                             Button("Review Again") { Task { await model.prepare() } }
+                                .buttonStyle(.borderless)
+                            Button("Add Project Folder…") { pickExtraFolder() }
                                 .buttonStyle(.borderless)
                             Spacer()
                             Button("Check These Versions Online…") { confirmOnline = true }
                                 .buttonStyle(.glass)
                                 .disabled(inventory.packages.isEmpty)
-                                .help(inventory.packages.isEmpty ? "No supported formula versions were found." : "Asks before sending anything")
+                                .help(inventory.packages.isEmpty ? "No supported package versions were found." : "Asks before sending anything")
                         }
                     }
                 } else {
-                    HStack {
-                        Text("Review the package names and versions first; nothing leaves this Mac yet.")
+                    HStack(spacing: 12) {
+                        Text("Review the discovered packages first; nothing leaves this Mac yet.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Review Packages…") { Task { await model.prepare() } }
+                        Button("Add Folder…") { pickExtraFolder() }
+                            .buttonStyle(.borderless)
+                        Button("Scan Packages…") { Task { await model.prepare() } }
                             .buttonStyle(.glass)
                             .disabled(model.checkingVulnerabilities)
                     }
@@ -171,6 +197,20 @@ struct HealthView: View {
 
     private func openSettings(_ pane: String) {
         if let url = URL(string: "x-apple.systempreferences:" + pane) { NSWorkspace.shared.open(url) }
+    }
+
+    private func pickExtraFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Scan Folder"
+        if panel.runModal() == .OK, let url = panel.url {
+            if !model.extraScanFolders.contains(url.path) {
+                model.extraScanFolders.append(url.path)
+            }
+            Task { await model.prepare() }
+        }
     }
 }
 
@@ -357,14 +397,46 @@ struct PackagesToSend: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(inventory.packages.count) supported formula versions · \(inventory.excluded) entries excluded")
+            Text("\(inventory.packages.count) package versions discovered"
+                 + (inventory.excluded > 0 ? " · \(inventory.excluded) entries excluded" : ""))
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
+
+            if !inventory.countsByEcosystem.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(inventory.countsByEcosystem, id: \.ecosystem) { entry in
+                        HStack(spacing: 4) {
+                            Text(entry.ecosystem.label)
+                                .fontWeight(.medium)
+                            Text("\(entry.count)")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.055), in: .capsule)
+                    }
+                }
+            }
+
             DisclosureGroup("Packages to send", isExpanded: $isExpanded) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(inventory.packages, id: \.self) { package in
-                        HStack {
+                        HStack(spacing: 8) {
+                            Text(package.ecosystem.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.primary.opacity(0.06), in: .capsule)
                             Text(package.name)
+                            if let src = package.source, src != package.ecosystem.label {
+                                Text(src)
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
                             Spacer()
                             Text(package.version)
                                 .monospacedDigit()
@@ -377,7 +449,7 @@ struct PackagesToSend: View {
                 .padding(.top, 4)
             }
             .font(.callout)
-            Text("Only these names and versions go to api.osv.dev, with your IP address. No paths, files, app list or disk health readings. This permission is for this check only.")
+            Text("Only package names, versions, and ecosystems go to api.osv.dev, with your IP address. Local project names, file paths, and disk health stay on this Mac.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -399,16 +471,32 @@ struct VulnerabilityResults: View {
                 StatusMark(state: .passed, title: "No known advisory matches for the checked versions")
             } else {
                 StatusMark(state: .attention,
-                           title: "\(report.matches.count) advisory \(report.matches.count == 1 ? "match" : "matches"). Check each advisory's affected versions, then update with brew upgrade.")
+                           title: "\(report.matches.count) advisory \(report.matches.count == 1 ? "match" : "matches"). Review each advisory below and update the affected packages.")
                     .foregroundStyle(Theme.hazard)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(report.matches.enumerated()), id: \.element.id) { index, match in
                         if index > 0 { ToolHairline() }
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("\(match.package.name) \(match.package.version)")
-                                .fontWeight(.medium)
-                                .monospacedDigit()
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(match.package.ecosystem.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: .capsule)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(match.package.name) \(match.package.version)")
+                                    .fontWeight(.medium)
+                                    .monospacedDigit()
+                                HStack(spacing: 6) {
+                                    if let src = match.package.source {
+                                        Text(src)
+                                    }
+                                    Text("Fix: \(match.package.ecosystem.upgradeHint)")
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Link(match.advisory, destination: match.url)
                                 .help("Open the advisory on osv.dev")

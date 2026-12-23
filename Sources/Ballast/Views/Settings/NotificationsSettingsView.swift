@@ -29,6 +29,46 @@ struct NotificationsSettingsView: View {
             }
 
             Section {
+                Toggle(isOn: $model.preferences.highCPUAlert) {
+                    Text("High CPU load")
+                    Text("Notifies when CPU stays above the threshold for ~15 seconds and names the top app.")
+                }
+                Picker("CPU threshold", selection: $model.preferences.highCPUThreshold) {
+                    ForEach(Preferences.percentAlertChoices, id: \.self) { Text("\($0)%").tag($0) }
+                }
+                .disabled(!model.preferences.highCPUAlert)
+
+                Toggle(isOn: $model.preferences.highMemoryAlert) {
+                    Text("High memory pressure")
+                    Text("Notifies when RAM stays tight or macOS enters critical memory pressure.")
+                }
+                Picker("Memory threshold", selection: $model.preferences.highMemoryThreshold) {
+                    ForEach(Preferences.percentAlertChoices, id: \.self) { Text("\($0)%").tag($0) }
+                }
+                .disabled(!model.preferences.highMemoryAlert)
+
+                Toggle(isOn: $model.preferences.highTempAlert) {
+                    Text("High CPU temperature")
+                    Text("Notifies when AppleSMC sensors report sustained overheating.")
+                }
+                Picker("Temperature threshold", selection: $model.preferences.highTempThresholdC) {
+                    ForEach(Preferences.tempAlertChoices, id: \.self) { Text("\($0) °C").tag($0) }
+                }
+                .disabled(!model.preferences.highTempAlert)
+            } header: {
+                Text("System monitor alerts")
+            }
+
+            Section {
+                Toggle(isOn: $model.preferences.vulnerabilityAlert) {
+                    Text("Vulnerable packages")
+                    Text("Notifies when an OSV security check finds known advisories in Homebrew, npm, PyPI, Cargo, Go, or RubyGems.")
+                }
+            } header: {
+                Text("Security advisories")
+            }
+
+            Section {
                 LabeledContent {
                     permissionStatus
                 } label: {

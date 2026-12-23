@@ -9,6 +9,11 @@ if arguments.count >= 3, arguments[1] == AdminScan.flag {
     exit(AdminScan.main(output: arguments[2], paths: Array(arguments.dropFirst(3))))
 }
 
+// Privileged AppleSMC fan control: `Ballast --fan-control auto|set|set-all …`.
+if arguments.count >= 3, arguments[1] == FanController.flag {
+    exit(FanController.main(arguments: Array(arguments.dropFirst(2))))
+}
+
 // Headless index maintenance: `Ballast --index full|update`.
 if arguments.count == 3, arguments[1] == "--index" {
     // Run from a terminal, macOS checks the terminal's access, not Ballast's:

@@ -562,6 +562,12 @@ final class AppModel {
                 if preferences.lowSpaceAlert { Notify.requestPermission() }
                 scheduleAgentSync()
             }
+            if (preferences.highCPUAlert && !oldValue.highCPUAlert)
+                || (preferences.highMemoryAlert && !oldValue.highMemoryAlert)
+                || (preferences.highTempAlert && !oldValue.highTempAlert)
+                || (preferences.vulnerabilityAlert && !oldValue.vulnerabilityAlert) {
+                Notify.requestPermission()
+            }
         }
     }
 

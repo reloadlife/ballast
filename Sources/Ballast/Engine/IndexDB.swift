@@ -24,7 +24,31 @@ struct Located {
 
 struct IndexError: LocalizedError {
     let message: String
-    var errorDescription: String? { "Index: \(message)" }
+    let code: Int32
+    let extendedCode: Int32
+
+    init(message: String, code: Int32 = 0, extendedCode: Int32 = 0) {
+        self.message = message
+        self.code = code
+        self.extendedCode = extendedCode
+    }
+
+    init(handle: OpaquePointer?, fallback: String = "database error") {
+        let primary = handle.map { sqlite3_errcode($0) } ?? 0
+        let extended = handle.map { sqlite3_extended_errcode($0) } ?? primary
+        let text = handle.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? fallback
+        self.init(message: text, code: primary, extendedCode: extended)
+    }
+
+    var isIOError: Bool { code == SQLITE_IOERR || (extendedCode & 0xFF) == SQLITE_IOERR }
+    var isCorruption: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
+
+    var errorDescription: String? {
+        if extendedCode != 0 && extendedCode != code {
+            return "Index: \(message) (code \(extendedCode))"
+        }
+        return "Index: \(message)"
+    }
 }
 
 /// The on-disk folder index. One row per directory, with totals that already
@@ -60,10 +84,10 @@ final class IndexDB {
     init(path: String, mode: Mode) throws {
         let flags = mode == .read ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK else {
-            let message = String(cString: sqlite3_errmsg(handle))
+            let error = IndexError(handle: handle, fallback: "couldn't open index")
             sqlite3_close(handle)
             handle = nil
-            throw IndexError(message: message)
+            throw error
         }
         sqlite3_busy_timeout(handle, 10_000)
         switch mode {
@@ -79,7 +103,9 @@ final class IndexDB {
                     newest INTEGER NOT NULL);
                 """ + Self.filesTable)
         case .write:
-            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=\(Self.walSizeLimit);")
+            // Keep temp B-trees (recursive CTEs, sorts) in memory so cleaning
+            // $TMPDIR or transient temp-file errors never trigger SQLITE_IOERR.
+            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=\(Self.walSizeLimit);")
             // Indexes from before large files were recorded get the table,
             // empty; see `ScanEngine.compatibleSchemas`.
             try exec(Self.filesTable.replacingOccurrences(of: "CREATE TABLE", with: "CREATE TABLE IF NOT EXISTS")
@@ -87,10 +113,10 @@ final class IndexDB {
             // Indexes built before name lookups were indexed get it here, once.
             if try tableExists("dirs") { try exec(Self.nameIndex.replacingOccurrences(of: "CREATE INDEX", with: "CREATE INDEX IF NOT EXISTS")) }
         case .store:
-            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=\(Self.walSizeLimit);")
+            try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=\(Self.walSizeLimit);")
         case .read:
-            // Belt and braces on top of the read-only open.
-            try exec("PRAGMA query_only=1;")
+            // Belt and braces on top of the read-only open; keep sorts in memory.
+            try exec("PRAGMA query_only=1; PRAGMA temp_store=MEMORY;")
         }
     }
 
@@ -140,7 +166,9 @@ final class IndexDB {
         var message: UnsafeMutablePointer<CChar>?
         guard sqlite3_exec(handle, sql, nil, nil, &message) == SQLITE_OK else {
             defer { sqlite3_free(message) }
-            throw IndexError(message: message.map { String(cString: $0) } ?? "exec failed")
+            let primary = handle.map { sqlite3_errcode($0) } ?? 0
+            let extended = handle.map { sqlite3_extended_errcode($0) } ?? primary
+            throw IndexError(message: message.map { String(cString: $0) } ?? "exec failed", code: primary, extendedCode: extended)
         }
     }
 
@@ -165,7 +193,7 @@ final class IndexDB {
         } else {
             var prepared: OpaquePointer?
             guard sqlite3_prepare_v2(handle, sql, -1, &prepared, nil) == SQLITE_OK, let prepared else {
-                throw IndexError(message: String(cString: sqlite3_errmsg(handle)))
+                throw IndexError(handle: handle, fallback: "prepare failed")
             }
             statements[sql] = prepared
             statement = prepared
@@ -186,7 +214,7 @@ final class IndexDB {
         defer { sqlite3_reset(s) }
         let rc = sqlite3_step(s)
         guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
-            throw IndexError(message: String(cString: sqlite3_errmsg(handle)))
+            throw IndexError(handle: handle, fallback: "step failed")
         }
     }
 
@@ -198,7 +226,7 @@ final class IndexDB {
             switch sqlite3_step(s) {
             case SQLITE_ROW: rows.append(map(s))
             case SQLITE_DONE: return rows
-            default: throw IndexError(message: String(cString: sqlite3_errmsg(handle)))
+            default: throw IndexError(handle: handle, fallback: "query failed")
             }
         }
     }

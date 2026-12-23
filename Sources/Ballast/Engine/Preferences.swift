@@ -31,11 +31,24 @@ struct Preferences: Codable, Equatable, Sendable {
     var lowSpaceAlert = true
     /// Decimal gigabytes, like every figure Ballast shows.
     var lowSpaceThresholdGB = 20
+    /// Notify on sustained high CPU load with the top culprit app.
+    var highCPUAlert = true
+    var highCPUThreshold = 90
+    /// Notify on sustained high memory usage or critical memory pressure.
+    var highMemoryAlert = true
+    var highMemoryThreshold = 90
+    /// Notify when CPU die temperature stays dangerously hot.
+    var highTempAlert = true
+    var highTempThresholdC = 92
+    /// Notify when an OSV package vulnerability scan finds matching advisories.
+    var vulnerabilityAlert = true
     /// USB drives, SD cards and disk images in the sidebar's Disks section.
     var showRemovableDrives = true
 
     static let staleChoices = [3, 6, 12, 24]
     static let lowSpaceChoices = [5, 10, 20, 50, 100]
+    static let percentAlertChoices = [80, 85, 90, 95]
+    static let tempAlertChoices = [85, 90, 92, 95, 100]
 
     var lowSpaceThreshold: Int64 { Int64(lowSpaceThresholdGB) * 1_000_000_000 }
 
@@ -59,6 +72,13 @@ struct Preferences: Codable, Equatable, Sendable {
         menuBarHoverOpens = try c.decodeIfPresent(Bool.self, forKey: .menuBarHoverOpens) ?? defaults.menuBarHoverOpens
         lowSpaceAlert = try c.decodeIfPresent(Bool.self, forKey: .lowSpaceAlert) ?? defaults.lowSpaceAlert
         lowSpaceThresholdGB = try c.decodeIfPresent(Int.self, forKey: .lowSpaceThresholdGB) ?? defaults.lowSpaceThresholdGB
+        highCPUAlert = try c.decodeIfPresent(Bool.self, forKey: .highCPUAlert) ?? defaults.highCPUAlert
+        highCPUThreshold = try c.decodeIfPresent(Int.self, forKey: .highCPUThreshold) ?? defaults.highCPUThreshold
+        highMemoryAlert = try c.decodeIfPresent(Bool.self, forKey: .highMemoryAlert) ?? defaults.highMemoryAlert
+        highMemoryThreshold = try c.decodeIfPresent(Int.self, forKey: .highMemoryThreshold) ?? defaults.highMemoryThreshold
+        highTempAlert = try c.decodeIfPresent(Bool.self, forKey: .highTempAlert) ?? defaults.highTempAlert
+        highTempThresholdC = try c.decodeIfPresent(Int.self, forKey: .highTempThresholdC) ?? defaults.highTempThresholdC
+        vulnerabilityAlert = try c.decodeIfPresent(Bool.self, forKey: .vulnerabilityAlert) ?? defaults.vulnerabilityAlert
         showRemovableDrives = try c.decodeIfPresent(Bool.self, forKey: .showRemovableDrives) ?? defaults.showRemovableDrives
     }
 

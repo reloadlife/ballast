@@ -726,11 +726,18 @@ private struct SidebarFooter: View {
                 .transition(.opacity)
             } else if let error = model.errorMessage {
                 // Information, not a hazard to act on: no magenta.
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .help(error)
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .help(error)
+                    if !model.isBusyWithUserWork {
+                        Button("Retry Update") { Task { await model.updateSelectedDisk() } }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                }
             }
             Divider().padding(.vertical, 1)
             HStack(alignment: .firstTextBaseline, spacing: 4) {

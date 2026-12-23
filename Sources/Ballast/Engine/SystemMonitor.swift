@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import IOKit
 import IOKit.ps
+import IOKit.pwr_mgt
 import Observation
 
 // MARK: - Snapshots
@@ -17,6 +18,8 @@ struct SystemSnapshot: Sendable, Equatable {
     var diskIO: DiskIOSnapshot = .empty
     var battery: BatterySnapshot?
     var thermalState: ThermalLevel = .nominal
+    /// Live AppleSMC temperature sensors & hardware fans.
+    var thermals: ThermalSnapshot = .empty
     var uptime: TimeInterval = 0
     var topCPU: [ProcessReading] = []
     var topMemory: [ProcessReading] = []
@@ -127,6 +130,16 @@ struct BatterySnapshot: Sendable, Equatable {
     var isPluggedIn: Bool
     /// Minutes remaining (charging or discharging), nil if calculating or full.
     var timeRemainingMinutes: Int?
+    /// Battery charge cycles from `AppleSmartBattery`.
+    var cycleCount: Int? = nil
+    /// Maximum capacity relative to design capacity (0...100).
+    var healthPercent: Int? = nil
+    /// Battery temperature in Celsius.
+    var temperatureC: Double? = nil
+    /// Instantaneous power draw (+W charging, -W discharging).
+    var watts: Double? = nil
+    /// Connected USB-C / MagSafe adapter rating in Watts, if plugged in.
+    var adapterWatts: Int? = nil
 }
 
 enum ThermalLevel: Int, Sendable, Equatable {
@@ -164,8 +177,24 @@ struct ProcessReading: Identifiable, Sendable, Equatable {
     let memoryBytes: UInt64
     let bundlePath: String?
     let canTerminate: Bool
+    var parentPID: pid_t = 0
+    var threads: Int32 = 0
+    var isSuspended: Bool = false
+    var executablePath: String? = nil
 
     var id: pid_t { pid }
+}
+
+/// On-demand deep inspection snapshot for a single process.
+struct ProcessDetails: Identifiable, Sendable, Equatable {
+    let process: ProcessReading
+    let executablePath: String?
+    let arguments: [String]
+    let openFileDescriptors: Int?
+    let userCPUTimeSeconds: Double?
+    let systemCPUTimeSeconds: Double?
+
+    var id: pid_t { process.pid }
 }
 
 /// Processes rolled up under their owning `.app` bundle (so Chrome, Cursor,
@@ -180,8 +209,10 @@ struct AppResourceGroup: Identifiable, Sendable, Equatable {
     let memoryBytes: UInt64
     let canTerminate: Bool
     let isGUIApp: Bool
+    var processes: [ProcessReading] = []
 
     var processCount: Int { pids.count }
+    var hasSuspendedProcess: Bool { processes.contains(where: \.isSuspended) }
 }
 
 /// An app or process actively degrading Mac performance right now.
@@ -248,6 +279,30 @@ enum RateText {
             return mb >= 10 ? "\(Int(mb.rounded()))M" : String(format: "%.1fM", mb)
         }
         return String(format: "%.1fG", clamped / 1_000_000_000)
+    }
+
+    /// Binary RAM formatting matching macOS Activity Monitor (1 GB = 1024^3 bytes),
+    /// so a 16 GB Mac reads "13.4 / 16 GB" instead of decimal "14 / 17 GB".
+    static func memory(_ bytes: UInt64) -> String {
+        let kb: Double = 1024
+        let mb = kb * 1024
+        let gb = mb * 1024
+        let value = Double(bytes)
+        if value >= gb {
+            let g = value / gb
+            if abs(g - g.rounded()) < 0.04 && g >= 8 {
+                return "\(Int(g.rounded())) GB"
+            }
+            return g >= 100 ? "\(Int(g.rounded())) GB" : String(format: "%.1f GB", g)
+        }
+        if value >= mb {
+            let m = value / mb
+            return m >= 10 ? "\(Int(m.rounded())) MB" : String(format: "%.1f MB", m)
+        }
+        if value >= kb {
+            return "\(Int((value / kb).rounded())) KB"
+        }
+        return "0 MB"
     }
 
     /// Compact uptime: "3d 14h", "5h 22m", "41m".
@@ -343,6 +398,7 @@ enum SystemMath {
             var primaryIsGUI: Bool
             var highestCPU: Double
             var pids: [pid_t]
+            var processes: [ProcessReading]
             var cpu: Double
             var memory: UInt64
             var canTerminate: Bool
@@ -363,6 +419,7 @@ enum SystemMath {
 
             if var existing = buckets[key] {
                 existing.pids.append(p.pid)
+                existing.processes.append(p)
                 existing.cpu += p.cpuPercent
                 existing.memory &+= p.memoryBytes
                 existing.canTerminate = existing.canTerminate || p.canTerminate
@@ -382,6 +439,7 @@ enum SystemMath {
                     primaryIsGUI: isGUI,
                     highestCPU: p.cpuPercent,
                     pids: [p.pid],
+                    processes: [p],
                     cpu: p.cpuPercent,
                     memory: p.memoryBytes,
                     canTerminate: p.canTerminate,
@@ -401,7 +459,8 @@ enum SystemMath {
                     cpuPercent: $0.cpu,
                     memoryBytes: $0.memory,
                     canTerminate: $0.canTerminate,
-                    isGUIApp: $0.isGUIApp
+                    isGUIApp: $0.isGUIApp,
+                    processes: $0.processes.sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
                 )
             }
             .sorted { ($0.cpuPercent, $0.memoryBytes) > ($1.cpuPercent, $1.memoryBytes) }
@@ -431,7 +490,7 @@ enum SystemMath {
                     group: g,
                     severity: (isCriticalCPU || isCriticalRAM) ? .critical : .elevated,
                     kind: .cpuAndMemory,
-                    summary: "\(Int(g.cpuPercent.rounded()))% · \(Int64(g.memoryBytes).compactBytes)"
+                    summary: "\(Int(g.cpuPercent.rounded()))% · \(RateText.memory(g.memoryBytes))"
                 ))
             } else if isHeavyCPU {
                 found.append(SystemCulprit(
@@ -446,30 +505,32 @@ enum SystemMath {
                     group: g,
                     severity: isCriticalRAM ? .critical : .elevated,
                     kind: ramPressureHigh ? .pressureDriver : .memoryHog,
-                    summary: "\(Int64(g.memoryBytes).compactBytes) (\(pct)%)"
+                    summary: "\(RateText.memory(g.memoryBytes)) (\(pct)%)"
                 ))
             }
         }
 
-        // If the Mac is under overall pressure/heat/high CPU but no single app
-        // crossed the solo threshold, surface the #1 driver anyway.
+        // If the Mac is under overall pressure/heat/high CPU/saturated load but
+        // no single app crossed the solo threshold, surface the #1 driver anyway.
+        let load1 = cpu.loadAverage.first ?? 0
+        let loadHigh = cpu.coreCount > 0 && load1 >= Double(cpu.coreCount) * 1.35
         if found.isEmpty {
-            if (hot || cpu.total >= 0.80), let top = groups.first, top.cpuPercent >= 25 {
+            if (hot || cpu.total >= 0.80 || loadHigh), let top = groups.first, top.cpuPercent >= 25 {
                 found.append(SystemCulprit(
                     group: top,
-                    severity: hot ? .critical : .elevated,
+                    severity: (hot || cpu.total >= 0.90) ? .critical : .elevated,
                     kind: hot ? .thermalDriver : .cpuHog,
                     summary: "\(Int(top.cpuPercent.rounded()))% CPU"
                 ))
-            } else if ramPressureHigh,
+            } else if (ramPressureHigh || memory.usedFraction >= 0.86),
                       let topMem = groups.max(by: { $0.memoryBytes < $1.memoryBytes }),
-                      topMem.memoryBytes >= 500_000_000 {
+                      topMem.memoryBytes >= (ramPressureHigh ? 500_000_000 : 1_500_000_000) {
                 let pct = Int((Double(topMem.memoryBytes) / Double(totalRAM) * 100).rounded())
                 found.append(SystemCulprit(
                     group: topMem,
                     severity: memory.pressure == .critical ? .critical : .elevated,
                     kind: .pressureDriver,
-                    summary: "\(Int64(topMem.memoryBytes).compactBytes) (\(pct)%)"
+                    summary: "\(RateText.memory(topMem.memoryBytes)) (\(pct)%)"
                 ))
             }
         }
@@ -489,6 +550,7 @@ private actor SystemSampler {
     private var previousDisk: (read: UInt64, write: UInt64, time: TimeInterval)?
     private var previousProcCPU: [pid_t: UInt64] = [:]
     private var previousProcTime: TimeInterval?
+    private let smc: SMCClient? = try? SMCClient()
 
     private let perfCores: Int
     private let effCores: Int
@@ -514,6 +576,7 @@ private actor SystemSampler {
         let diskIO = readDiskIO(now: now)
         let battery = readBattery()
         let thermal = ThermalLevel(ProcessInfo.processInfo.thermalState)
+        let thermals = smc?.readSnapshot() ?? .empty
         let uptime = readUptime()
 
         let (topCPU, topMemory, allProcesses, appGroups): ([ProcessReading], [ProcessReading], [ProcessReading], [AppResourceGroup])
@@ -538,6 +601,7 @@ private actor SystemSampler {
             diskIO: diskIO,
             battery: battery,
             thermalState: thermal,
+            thermals: thermals,
             uptime: uptime,
             topCPU: topCPU,
             topMemory: topMemory,
@@ -794,9 +858,49 @@ private actor SystemSampler {
             } else {
                 minutes = nil
             }
-            return BatterySnapshot(percent: pct, isCharging: isCharging, isPluggedIn: isPluggedIn, timeRemainingMinutes: minutes)
+            let hw = Self.readSmartBatteryDetails()
+            return BatterySnapshot(
+                percent: pct,
+                isCharging: isCharging,
+                isPluggedIn: isPluggedIn,
+                timeRemainingMinutes: minutes,
+                cycleCount: hw.cycles,
+                healthPercent: hw.healthPercent,
+                temperatureC: hw.tempC,
+                watts: hw.watts,
+                adapterWatts: hw.adapterWatts
+            )
         }
         return nil
+    }
+
+    private static func readSmartBatteryDetails() -> (cycles: Int?, healthPercent: Int?, tempC: Double?, watts: Double?, adapterWatts: Int?) {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return (nil, nil, nil, nil, nil) }
+        defer { IOObjectRelease(service) }
+        var props: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let dict = props?.takeRetainedValue() as? [String: Any] else {
+            return (nil, nil, nil, nil, nil)
+        }
+        let cycles = (dict["CycleCount"] as? NSNumber)?.intValue
+        let design = (dict["DesignCapacity"] as? NSNumber)?.doubleValue ?? 0
+        let rawMax = (dict["AppleRawMaxCapacity"] as? NSNumber)?.doubleValue
+            ?? (dict["NominalChargeCapacity"] as? NSNumber)?.doubleValue
+            ?? 0
+        let health: Int? = (design > 0 && rawMax > 0)
+            ? min(max(Int(((rawMax / design) * 100.0).rounded()), 1), 100)
+            : nil
+        let tempC: Double? = (dict["Temperature"] as? NSNumber).map { Double($0.intValue) / 100.0 }
+        let voltageMV = (dict["Voltage"] as? NSNumber)?.doubleValue
+        let amperageMA = (dict["InstantAmperage"] as? NSNumber)?.int64Value ?? (dict["Amperage"] as? NSNumber)?.int64Value
+        let watts: Double? = if let v = voltageMV, let a = amperageMA {
+            (v / 1000.0) * (Double(a) / 1000.0)
+        } else {
+            nil
+        }
+        let adapterWatts = (dict["AdapterDetails"] as? [String: Any])?["Watts"] as? Int
+        return (cycles, health, tempC, watts, adapterWatts)
     }
 
     // MARK: Top Processes
@@ -858,16 +962,19 @@ private actor SystemSampler {
 
             let appInfo = runningApps[pid]
             var bundlePath = appInfo?.bundlePath
-            if bundlePath == nil {
-                let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
-                if len > 0 {
-                    let rawPath = String(decoding: pathBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            var execPath: String?
+            let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+            if len > 0 {
+                let rawPath = String(decoding: pathBuf.prefix(Int(len)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                execPath = rawPath
+                if bundlePath == nil {
                     bundlePath = SystemMath.enclosingAppBundle(for: rawPath)
                 }
             }
             let rawName = appInfo?.name ?? Self.processName(from: taskInfo.pbsd)
             guard !rawName.isEmpty else { continue }
             let canTerminate = pid != ownPID && pid > 1 && taskInfo.pbsd.pbi_uid == ownUID
+            let isSuspended = taskInfo.pbsd.pbi_status == UInt32(SSTOP)
 
             readings.append(ProcessReading(
                 pid: pid,
@@ -875,7 +982,11 @@ private actor SystemSampler {
                 cpuPercent: cpuPercent,
                 memoryBytes: memBytes,
                 bundlePath: bundlePath,
-                canTerminate: canTerminate
+                canTerminate: canTerminate,
+                parentPID: pid_t(taskInfo.pbsd.pbi_ppid),
+                threads: taskInfo.ptinfo.pti_threadnum,
+                isSuspended: isSuspended,
+                executablePath: execPath
             ))
         }
 
@@ -923,6 +1034,24 @@ final class SystemMonitor {
 
     static let historyLimit = 60
 
+    enum SampleCadence: String, CaseIterable, Identifiable {
+        case fast = "1s"
+        case normal = "1.5s"
+        case relaxed = "3s"
+        case slow = "5s"
+
+        var id: Self { self }
+
+        var duration: Duration {
+            switch self {
+            case .fast: .seconds(1)
+            case .normal: .milliseconds(1500)
+            case .relaxed: .seconds(3)
+            case .slow: .seconds(5)
+            }
+        }
+    }
+
     private(set) var snapshot: SystemSnapshot = .empty
     private(set) var cpuHistory: [Double] = []
     private(set) var memoryHistory: [Double] = []
@@ -930,14 +1059,260 @@ final class SystemMonitor {
     private(set) var netOutHistory: [Double] = []
     private(set) var diskReadHistory: [Double] = []
     private(set) var diskWriteHistory: [Double] = []
+    private(set) var cpuTempHistory: [Double] = []
+    private(set) var fanRPMHistory: [Double] = []
+
+    /// True while a privileged SMC fan control write is in flight.
+    private(set) var isUpdatingFans = false
+    /// Last non-cancelled fan control error, cleared on next attempt.
+    private(set) var fanControlError: String?
+
+    /// Persisted timeline points & spike log for the selected history window.
+    private(set) var historyPoints: [MonitorHistoryPoint] = []
+    private(set) var spikeEvents: [MonitorSpikeEvent] = []
+    var historyRange: MonitorHistoryRange = .h1 {
+        didSet {
+            if oldValue != historyRange {
+                Task { await refreshHistory() }
+            }
+        }
+    }
+    @ObservationIgnored let historyStore = MonitorHistoryStore()
+    @ObservationIgnored private var historyRefreshCounter = 0
+    @ObservationIgnored private var alertEngine = SystemAlertEngine()
+
+    /// Pauses live sampling updates in detailed views so spikes can be inspected calmly.
+    var isPaused = false {
+        didSet {
+            if !isPaused && oldValue {
+                sampleNow()
+            }
+        }
+    }
+
+    /// Detailed refresh cadence in the System Monitor view.
+    var sampleCadence: SampleCadence = .normal {
+        didSet {
+            if oldValue != sampleCadence { syncLoop(immediate: false) }
+        }
+    }
+
+    /// Prevents macOS idle display/system sleep via IOKit power assertion.
+    private(set) var keepAwake = false
+    @ObservationIgnored private var sleepAssertionID: IOPMAssertionID = 0
+
+    /// Cached processor brand string (e.g. "Apple M3 Pro").
+    let chipName: String = {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 else {
+            return "Apple Silicon"
+        }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &buf, &size, nil, 0) == 0 else {
+            return "Apple Silicon"
+        }
+        return String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }()
 
     /// Number of active detailed viewers (hover panel, Monitor pane).
-    /// When > 0, samples faster (1.5 s) and includes top processes.
+    /// When > 0, samples faster and includes full process lists.
     @ObservationIgnored private var detailedViewers = 0
     /// Whether the menu bar strip needs lightweight background polling (3 s).
     @ObservationIgnored private var menuBarActive = false
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private let sampler = SystemSampler()
+
+    func setKeepAwake(_ enabled: Bool) {
+        guard enabled != keepAwake else { return }
+        if enabled {
+            var id: IOPMAssertionID = 0
+            let result = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Ballast Keep Awake" as CFString,
+                &id
+            )
+            if result == kIOReturnSuccess {
+                sleepAssertionID = id
+                keepAwake = true
+            }
+        } else {
+            if sleepAssertionID != 0 {
+                IOPMAssertionRelease(sleepAssertionID)
+                sleepAssertionID = 0
+            }
+            keepAwake = false
+        }
+    }
+
+    func setFansAuto() {
+        runFanCommand(.auto)
+    }
+
+    func setFan(_ index: Int, rpm: Int) {
+        runFanCommand(.set(fanIndex: index, rpm: rpm))
+    }
+
+    func setAllFans(rpm: Int) {
+        runFanCommand(.setAll(rpm: rpm))
+    }
+
+    func applyFanPreset(_ preset: FanPreset) {
+        guard let first = snapshot.thermals.fans.first else { return }
+        guard let target = preset.targetRPM(for: first) else {
+            runFanCommand(.auto)
+            return
+        }
+        runFanCommand(.setAll(rpm: target))
+    }
+
+    private func runFanCommand(_ command: FanController.Command) {
+        guard !isUpdatingFans else { return }
+        isUpdatingFans = true
+        fanControlError = nil
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try FanController.apply(command)
+                }.value
+                try? await Task.sleep(for: .milliseconds(350))
+                await performSample(includeProcesses: detailedViewers > 0)
+            } catch is CancellationError {
+                // User cancelled Touch ID / admin prompt — stay quiet.
+            } catch {
+                fanControlError = error.localizedDescription
+            }
+            isUpdatingFans = false
+        }
+    }
+
+    func suspendProcess(_ process: ProcessReading) {
+        guard process.canTerminate else { return }
+        kill(process.pid, SIGSTOP)
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            await performSample(includeProcesses: true)
+        }
+    }
+
+    func resumeProcess(_ process: ProcessReading) {
+        guard process.canTerminate else { return }
+        kill(process.pid, SIGCONT)
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            await performSample(includeProcesses: true)
+        }
+    }
+
+    func inspectProcess(_ process: ProcessReading) -> ProcessDetails {
+        let pid = process.pid
+        var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let pathLen = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+        let execPath: String? = pathLen > 0
+            ? String(decoding: pathBuf.prefix(Int(pathLen)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            : process.executablePath
+
+        let args = Self.readProcessArguments(pid: pid)
+
+        let fdBytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        let openFDs: Int? = fdBytes > 0 ? Int(fdBytes) / MemoryLayout<proc_fdinfo>.stride : nil
+
+        var taskInfo = proc_taskallinfo()
+        let taskSize = Int32(MemoryLayout<proc_taskallinfo>.stride)
+        var userSec: Double?
+        var sysSec: Double?
+        if proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &taskInfo, taskSize) == taskSize {
+            var tb = mach_timebase_info_data_t()
+            mach_timebase_info(&tb)
+            let numer = Double(max(tb.numer, 1))
+            let denom = Double(max(tb.denom, 1))
+            userSec = (Double(taskInfo.ptinfo.pti_total_user) * numer / denom) / 1_000_000_000.0
+            sysSec = (Double(taskInfo.ptinfo.pti_total_system) * numer / denom) / 1_000_000_000.0
+        }
+
+        return ProcessDetails(
+            process: process,
+            executablePath: execPath,
+            arguments: args,
+            openFileDescriptors: openFDs,
+            userCPUTimeSeconds: userSec,
+            systemCPUTimeSeconds: sysSec
+        )
+    }
+
+    private static func readProcessArguments(pid: pid_t) -> [String] {
+        var argmax: Int32 = 0
+        var argmaxSize = MemoryLayout<Int32>.size
+        var mibMax: [Int32] = [CTL_KERN, KERN_ARGMAX]
+        guard sysctl(&mibMax, 2, &argmax, &argmaxSize, nil, 0) == 0, argmax > 0 else { return [] }
+
+        var buffer = [UInt8](repeating: 0, count: min(Int(argmax), 65_536))
+        var size = buffer.count
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return [] }
+
+        let argc = buffer.withUnsafeBytes { $0.load(as: Int32.self) }
+        guard argc > 0 else { return [] }
+
+        var idx = MemoryLayout<Int32>.size
+        // Skip exec_path C-string
+        while idx < size && buffer[idx] != 0 { idx += 1 }
+        // Skip trailing NUL padding after exec_path
+        while idx < size && buffer[idx] == 0 { idx += 1 }
+
+        var args: [String] = []
+        args.reserveCapacity(Int(min(argc, 64)))
+        while idx < size && args.count < Int(min(argc, 64)) {
+            let start = idx
+            while idx < size && buffer[idx] != 0 { idx += 1 }
+            if idx > start {
+                args.append(String(decoding: buffer[start..<idx], as: UTF8.self))
+            }
+            idx += 1
+        }
+        return args
+    }
+
+    func diagnosticsSummary(model: AppModel) -> String {
+        let s = snapshot
+        let load = s.cpu.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: ", ")
+        var lines: [String] = [
+            "Ballast System Snapshot (\(s.timestamp.formatted(date: .abbreviated, time: .standard)))",
+            "Hardware: \(chipName) · \(s.cpu.coreCount) cores · \(RateText.memory(s.memory.total)) RAM",
+            "CPU: \(s.cpu.percent)% (User \(Int((s.cpu.user * 100).rounded()))%, Sys \(Int((s.cpu.system * 100).rounded()))%) · Load: \(load)",
+            "Memory: \(s.memory.percent)% (\(RateText.memory(s.memory.used)) / \(RateText.memory(s.memory.total))) · Pressure: \(s.memory.pressure.title) · Swap: \(RateText.memory(s.memory.swapUsed))",
+            "Disk: \(model.freeBytes.bytes) free of \(model.totalBytes.bytes) · I/O R \(RateText.bytesPerSecond(s.diskIO.readBytesPerSec)) / W \(RateText.bytesPerSecond(s.diskIO.writeBytesPerSec))",
+            "Network: \(s.network.interfaceName ?? "—") (\(s.network.ipAddress ?? "—")) · ↓ \(RateText.bytesPerSecond(s.network.downloadBytesPerSec)) / ↑ \(RateText.bytesPerSecond(s.network.uploadBytesPerSec))",
+            "Thermal: \(s.thermalState.title) · Uptime: \(RateText.uptime(s.uptime))",
+        ]
+        if let cpuC = s.thermals.cpuTempC {
+            var therm = String(format: "Temperatures: CPU %.1f °C", cpuC)
+            if let gpuC = s.thermals.gpuTempC { therm += String(format: " · GPU %.1f °C", gpuC) }
+            if let ssdC = s.thermals.ssdTempC { therm += String(format: " · SSD %.1f °C", ssdC) }
+            lines.append(therm)
+        }
+        if !s.thermals.fans.isEmpty {
+            let fanStr = s.thermals.fans.map {
+                "\($0.name): \($0.actualRPM) RPM (\($0.isManual ? "Manual" : "Auto"))"
+            }.joined(separator: " · ")
+            lines.append("Fans: \(fanStr)")
+        }
+        if let b = s.battery {
+            var bat = "Battery: \(b.percent)% (\(b.isCharging ? "Charging" : (b.isPluggedIn ? "Plugged in" : "On battery")))"
+            if let health = b.healthPercent { bat += " · Health \(health)%" }
+            if let cycles = b.cycleCount { bat += " · \(cycles) cycles" }
+            if let w = b.watts { bat += String(format: " · %+.1f W", w) }
+            lines.append(bat)
+        }
+        if !s.appGroups.isEmpty {
+            lines.append("")
+            lines.append("Top Apps:")
+            for g in s.appGroups.prefix(10) {
+                lines.append(String(format: "  - %@ (×%d): %.1f%% CPU · %@", g.name, g.processCount, g.cpuPercent, RateText.memory(g.memoryBytes)))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
 
     func setMenuBarActive(_ active: Bool) {
         guard menuBarActive != active else { return }
@@ -948,6 +1323,24 @@ final class SystemMonitor {
     func beginDetailedViewing() {
         detailedViewers += 1
         syncLoop(immediate: true)
+        Task { await refreshHistory() }
+    }
+
+    func refreshHistory() async {
+        let range = historyRange
+        let store = historyStore
+        let points = await store.points(in: range)
+        let events = await store.events(in: range)
+        historyPoints = points
+        spikeEvents = events
+    }
+
+    func clearHistory() {
+        Task {
+            await historyStore.clearAll()
+            historyPoints = []
+            spikeEvents = []
+        }
     }
 
     func endDetailedViewing() {
@@ -1009,12 +1402,14 @@ final class SystemMonitor {
                 var tickCount = 0
                 while !Task.isCancelled {
                     let detailed = self.detailedViewers > 0
-                    // Even when the panel is closed, check culprits every ~6s
-                    // so the menu bar icon alerts you immediately when an app spikes.
-                    let sampleProcs = detailed || (tickCount % 2 == 0)
-                    tickCount &+= 1
-                    await self.performSample(includeProcesses: sampleProcs)
-                    let interval: Duration = detailed ? .milliseconds(1500) : .seconds(3)
+                    if !self.isPaused || !detailed {
+                        // Even when the panel is closed, check culprits every ~6s
+                        // so the menu bar icon alerts you immediately when an app spikes.
+                        let sampleProcs = detailed || (tickCount % 2 == 0)
+                        tickCount &+= 1
+                        await self.performSample(includeProcesses: sampleProcs)
+                    }
+                    let interval: Duration = detailed ? self.sampleCadence.duration : .seconds(3)
                     try? await Task.sleep(for: interval)
                 }
             }
@@ -1051,6 +1446,26 @@ final class SystemMonitor {
         }
         snapshot = merged
         appendHistory(next)
+
+        let alerts = alertEngine.evaluate(snapshot: merged, preferences: Preferences.current)
+        if !alerts.isEmpty {
+            Task.detached(priority: .utility) {
+                for alert in alerts {
+                    Notify.post(title: alert.title, body: alert.body)
+                }
+            }
+        }
+
+        let store = historyStore
+        Task.detached(priority: .utility) {
+            await store.record(merged)
+        }
+        if detailedViewers > 0 {
+            historyRefreshCounter &+= 1
+            if historyRefreshCounter % 10 == 1 {
+                Task { await self.refreshHistory() }
+            }
+        }
     }
 
     private func appendHistory(_ s: SystemSnapshot) {
@@ -1060,6 +1475,12 @@ final class SystemMonitor {
         Self.push(s.network.uploadBytesPerSec, into: &netOutHistory)
         Self.push(s.diskIO.readBytesPerSec, into: &diskReadHistory)
         Self.push(s.diskIO.writeBytesPerSec, into: &diskWriteHistory)
+        if let cpuC = s.thermals.cpuTempC {
+            Self.push(cpuC, into: &cpuTempHistory)
+        }
+        if let rpm = s.thermals.maxFanRPM {
+            Self.push(Double(rpm), into: &fanRPMHistory)
+        }
     }
 
     private static func push(_ value: Double, into array: inout [Double]) {
@@ -1067,5 +1488,106 @@ final class SystemMonitor {
         if array.count > historyLimit {
             array.removeFirst(array.count - historyLimit)
         }
+    }
+}
+
+// MARK: - Sustained System Alert Engine (Anti-Spam Notifications)
+
+struct SystemAlert: Equatable, Sendable {
+    enum Category: Hashable, Sendable {
+        case cpu, memory, thermal
+    }
+    let category: Category
+    let title: String
+    let body: String
+}
+
+/// Evaluates live snapshots for sustained high CPU, memory pressure, or overheating
+/// and emits rate-limited notifications naming the top culprit app.
+struct SystemAlertEngine {
+    static let requiredStreak = 3
+    static let defaultCooldown: TimeInterval = 15 * 60
+
+    private var cpuStreak = 0
+    private var memStreak = 0
+    private var tempStreak = 0
+    private var lastFired: [SystemAlert.Category: Date] = [:]
+
+    mutating func evaluate(
+        snapshot: SystemSnapshot,
+        preferences: Preferences,
+        now: Date = .now,
+        cooldown: TimeInterval = SystemAlertEngine.defaultCooldown
+    ) -> [SystemAlert] {
+        var alerts: [SystemAlert] = []
+
+        // 1. Sustained High CPU
+        if preferences.highCPUAlert && snapshot.cpu.percent >= preferences.highCPUThreshold {
+            cpuStreak += 1
+            if cpuStreak >= Self.requiredStreak, canFire(.cpu, now: now, cooldown: cooldown) {
+                lastFired[.cpu] = now
+                let culprit = snapshot.culprits.first?.group ?? snapshot.appGroups.first
+                let detail = culprit.map {
+                    "\($0.name) is using \(Int($0.cpuPercent.rounded()))% CPU."
+                } ?? "Check System Monitor to see which app is spiking."
+                alerts.append(SystemAlert(
+                    category: .cpu,
+                    title: "High CPU usage (\(snapshot.cpu.percent)%)",
+                    body: detail
+                ))
+            }
+        } else {
+            cpuStreak = 0
+        }
+
+        // 2. Sustained High Memory / Critical Pressure
+        let memHigh = snapshot.memory.pressure == .critical
+            || (snapshot.memory.total > 0 && snapshot.memory.percent >= preferences.highMemoryThreshold)
+        if preferences.highMemoryAlert && memHigh {
+            memStreak += 1
+            if memStreak >= Self.requiredStreak, canFire(.memory, now: now, cooldown: cooldown) {
+                lastFired[.memory] = now
+                let topMem = snapshot.appGroups.max(by: { $0.memoryBytes < $1.memoryBytes })
+                let detail = topMem.map {
+                    "\($0.name) is using \(RateText.memory($0.memoryBytes)) · Pressure: \(snapshot.memory.pressure.title)."
+                } ?? "\(RateText.memory(snapshot.memory.used)) used of \(RateText.memory(snapshot.memory.total))."
+                alerts.append(SystemAlert(
+                    category: .memory,
+                    title: "High memory usage (\(snapshot.memory.percent)%)",
+                    body: detail
+                ))
+            }
+        } else {
+            memStreak = 0
+        }
+
+        // 3. Sustained High CPU Temperature / Thermal Throttling
+        let cpuTemp = snapshot.thermals.cpuTempC
+        let tempHigh = snapshot.thermalState == .critical
+            || (cpuTemp.map { $0 >= Double(preferences.highTempThresholdC) } ?? false)
+        if preferences.highTempAlert && tempHigh {
+            tempStreak += 1
+            if tempStreak >= Self.requiredStreak, canFire(.thermal, now: now, cooldown: cooldown) {
+                lastFired[.thermal] = now
+                let tempLabel = cpuTemp.map { String(format: "%.0f°C", $0) } ?? snapshot.thermalState.title
+                let fanNote = snapshot.thermals.maxFanRPM.map { "Fans at \($0.formatted()) RPM" }
+                let topApp = snapshot.appGroups.first.map { "Top app: \($0.name)" }
+                let body = [fanNote, topApp].compactMap { $0 }.joined(separator: " · ")
+                alerts.append(SystemAlert(
+                    category: .thermal,
+                    title: "Mac running hot (\(tempLabel))",
+                    body: body.isEmpty ? "Thermal state is \(snapshot.thermalState.title)." : body
+                ))
+            }
+        } else {
+            tempStreak = 0
+        }
+
+        return alerts
+    }
+
+    private func canFire(_ category: SystemAlert.Category, now: Date, cooldown: TimeInterval) -> Bool {
+        guard let last = lastFired[category] else { return true }
+        return now.timeIntervalSince(last) >= cooldown
     }
 }

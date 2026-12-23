@@ -398,7 +398,7 @@ final class MenuBarController: NSObject {
         let screen = buttonWindow.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-        let width: CGFloat = 344
+        let width: CGFloat = 348
         let fittingHeight = panelHosting?.fittingSize.height ?? 440
         let maxHeight = max(min(visible.height - 24, 680), 320)
         let height = min(max(ceil(fittingHeight), 260), maxHeight)
