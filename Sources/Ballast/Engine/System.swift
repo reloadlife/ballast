@@ -4,6 +4,7 @@ import CoreServices
 import Darwin
 import Foundation
 import os
+import Security
 
 enum Paths {
     /// The writable APFS data volume. /Users, /Applications, /Library and /opt
@@ -92,6 +93,54 @@ enum Access {
     @MainActor
     static func openFullDiskAccessSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+
+    /// How this running copy of Ballast is code-signed. Ad-hoc signatures
+    /// change their CDHash on every build, causing macOS TCC to invalidate
+    /// Full Disk Access and other grants after each update.
+    enum CodeSignature: Equatable, Sendable {
+        case developerID(teamID: String)
+        case development(teamID: String)
+        case adHoc
+        case unsigned
+
+        var preservesPermissionsAcrossUpdates: Bool {
+            switch self {
+            case .developerID, .development: true
+            case .adHoc, .unsigned: false
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .developerID(let team): "Developer ID (\(team))"
+            case .development(let team): "Apple Development (\(team))"
+            case .adHoc: "Ad-hoc (resets permissions on update)"
+            case .unsigned: "Unsigned"
+            }
+        }
+    }
+
+    static var codeSignature: CodeSignature {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let selfCode = code else { return .unsigned }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, [], &staticCode) == errSecSuccess, let sc = staticCode else { return .unsigned }
+        var infoRef: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(sc, flags, &infoRef) == errSecSuccess,
+              let info = infoRef as? [String: Any] else { return .unsigned }
+        let codeFlags = (info[kSecCodeInfoFlags as String] as? UInt32) ?? 0
+        let isAdHoc = (codeFlags & SecCodeSignatureFlags.adhoc.rawValue) != 0
+        let teamID = (info[kSecCodeInfoTeamIdentifier as String] as? String) ?? ""
+        if isAdHoc || teamID.isEmpty { return .adHoc }
+        if let certs = info[kSecCodeInfoCertificates as String] as? [SecCertificate],
+           let leaf = certs.first,
+           let summary = SecCertificateCopySubjectSummary(leaf) as String?,
+           summary.hasPrefix("Developer ID Application") {
+            return .developerID(teamID: teamID)
+        }
+        return .development(teamID: teamID)
     }
 }
 

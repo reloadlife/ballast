@@ -327,10 +327,10 @@ actor IndexReader {
             var bytes = row.total
             if target.action == .contents {
                 bytes -= Catalog.kept(inside: target.path).compactMap { size($0)?.total }.reduce(0, +)
-            } else if target.action == nil || target.category == .developer {
+            } else {
                 // Subtract child items surfaced separately (e.g. Telegram media/DBs,
-                // Claude VM/caches, individual AI models, Android images) so totals
-                // never double-count.
+                // Claude VM/caches, individual AI models, Hugging Face models,
+                // Docker unused images, Android images) so totals never double-count.
                 let nested = dynamic.filter { $0.target.path.hasPrefix(target.path + "/") }
                 let outermost = nested.filter { item in
                     !nested.contains { other in other.target.path != item.target.path && item.target.path.hasPrefix(other.target.path + "/") }

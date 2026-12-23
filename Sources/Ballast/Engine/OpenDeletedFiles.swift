@@ -100,11 +100,13 @@ enum OpenDeletedFiles {
         return parse(result.output, minimumBytes: minimumBytes)
     }
 
-    /// Looks up a regular running app matching `pid` so the UI can offer Quit.
+    /// Looks up a running app (regular or menu-bar/accessory) matching `pid`
+    /// so the UI can offer Quit, excluding Ballast itself.
     @MainActor
     static func runningApp(for pid: pid_t) -> RunningApp? {
-        guard let app = NSRunningApplication(processIdentifier: pid),
-              app.activationPolicy == .regular,
+        guard pid != getpid(),
+              let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy != .prohibited,
               let bundleID = app.bundleIdentifier else { return nil }
         return RunningApp(
             name: app.localizedName ?? bundleID,

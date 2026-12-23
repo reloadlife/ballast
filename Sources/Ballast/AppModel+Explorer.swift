@@ -76,6 +76,6 @@ enum SystemDataPhase: Equatable {
     static func after(report: SystemDataReport?, hasIndex: Bool) -> SystemDataPhase {
         guard hasIndex else { return .notScanned }
         guard let report else { return .timedOut }
-        return report.onDisk.isEmpty && report.hidden.isEmpty && report.snapshots.isEmpty ? .empty : .loaded
+        return report.onDisk.isEmpty && report.hidden.isEmpty && report.snapshots.isEmpty && report.openDeleted.isEmpty ? .empty : .loaded
     }
 }

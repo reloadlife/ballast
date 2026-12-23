@@ -213,25 +213,55 @@ cat > "$WIDGET/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Sign with a real identity when one is configured: it keeps the Full Disk
-# Access grant across rebuilds (ad-hoc signatures change every build, and
-# macOS silently drops the grant). Put `SIGN_ID=<identity hash or name>` in
-# scripts/signing.local (gitignored) or the environment; otherwise ad-hoc.
+# Sign with a real identity when one is available: it keeps Full Disk Access
+# and other macOS privacy grants across rebuilds and Sparkle updates (ad-hoc
+# signatures change their CDHash on every build, and macOS silently drops
+# every TCC grant). Put `SIGN_ID=<identity hash or name>` in
+# scripts/signing.local (gitignored) or the environment; otherwise auto-pick
+# Developer ID Application (preferred, matches GitHub releases) or Apple
+# Development from the keychain before falling back to ad-hoc.
 [ -f scripts/signing.local ] && . scripts/signing.local
-if [ -n "${SIGN_ID:-}" ] && security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
+IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+IDENTITY=""
+if [ -n "${SIGN_ID:-}" ] && printf '%s\n' "$IDENTITIES" | grep -q "$SIGN_ID"; then
     IDENTITY="$SIGN_ID"
 else
-    [ -n "${SIGN_ID:-}" ] && echo "warning: identity $SIGN_ID not found"
-    echo "note: signing ad-hoc; re-grant Full Disk Access after each rebuild"
+    [ -n "${SIGN_ID:-}" ] && echo "warning: configured SIGN_ID ($SIGN_ID) not found in keychain; checking available identities" >&2
+    if [ "${SIGN_ID:-}" != "-" ]; then
+        IDENTITY="$(printf '%s\n' "$IDENTITIES" | grep "Developer ID Application" | head -n 1 | awk '{print $2}')"
+        if [ -z "$IDENTITY" ]; then
+            IDENTITY="$(printf '%s\n' "$IDENTITIES" | grep "Apple Development" | head -n 1 | awk '{print $2}')"
+        fi
+    fi
+fi
+if [ -z "$IDENTITY" ]; then
+    echo "warning: signing ad-hoc; macOS will drop Full Disk Access and other permissions after each rebuild/update" >&2
     IDENTITY=-
+    SIGN_FLAGS=""
+    SPARKLE_FLAGS="--options runtime"
+elif printf '%s\n' "$IDENTITIES" | grep "$IDENTITY" | grep -q "Developer ID Application"; then
+    echo "Signing with Developer ID Application ($IDENTITY)"
+    if [ -n "${GITHUB_ACTIONS:-}" ] || [ -n "${SIGN_TIMESTAMP:-}" ]; then
+        SIGN_FLAGS="--options runtime --timestamp"
+        SPARKLE_FLAGS="--options runtime --timestamp"
+    else
+        SIGN_FLAGS="--options runtime"
+        SPARKLE_FLAGS="--options runtime"
+    fi
+else
+    echo "Signing with development identity ($IDENTITY)"
+    SIGN_FLAGS="--options runtime"
+    SPARKLE_FLAGS="--options runtime"
 fi
 # Inside out, never --deep: Sparkle's helpers and then the framework (in the
 # order Sparkle's docs give), the widget with its sandbox entitlements, then
-# the app (which has none) around them. The release workflow repeats this
-# with a Developer ID, --options runtime and --timestamp.
-codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
-codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
-codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE"
-codesign --force --sign "$IDENTITY" --entitlements Resources/BallastWidget.entitlements "$WIDGET"
-codesign --force --sign "$IDENTITY" "$APP"
+# the app (which has none) around them.
+codesign --force $SPARKLE_FLAGS --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
+codesign --force $SPARKLE_FLAGS --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+codesign --force $SPARKLE_FLAGS --sign "$IDENTITY" "$SPARKLE"
+codesign --force $SIGN_FLAGS --sign "$IDENTITY" --entitlements Resources/BallastWidget.entitlements "$WIDGET"
+codesign --force $SIGN_FLAGS --sign "$IDENTITY" "$APP"
+if [ "$IDENTITY" != "-" ]; then
+    codesign --verify --strict --verbose=2 "$APP"
+fi
 echo "Built $APP"

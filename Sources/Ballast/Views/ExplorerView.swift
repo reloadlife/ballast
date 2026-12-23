@@ -75,7 +75,9 @@ struct ExplorerView: View {
         .searchable(text: $query, placement: .toolbar, prompt: "Search Folders")
         .searchFocused($searchFocused)
         // Debounced, and run on the index reader, off the main thread.
-        .task(id: query) {
+        // Includes `selectedDisk` so switching drives mid-search never shows
+        // stale hits or opens wrong-volume row IDs.
+        .task(id: "\(query)|\(model.selectedDisk)") {
             guard isSearching else {
                 hits = []
                 hitVerdicts = [:]
@@ -486,7 +488,7 @@ struct ExplorerView: View {
                     .animation(Motion.animation(Motion.feedback), value: shown)
             }
             let item = displayItem(row)
-            ListToggle(item: item, isOn: row.path.map(model.isPlanned) ?? false) { toggle(row) }
+            ListToggle(item: item, isOn: row.path.map(model.isPlannedOrCovered) ?? false) { toggle(row) }
         }
     }
 
@@ -546,9 +548,14 @@ struct ExplorerView: View {
     /// adaptive actions that reflow cleanly on narrow panes.
     private func selectionCallout(_ row: ExplorerRow) -> some View {
         let safety = verdict(row)
-        let isPlanned = row.path.map(model.isPlanned) ?? false
+        let isPlanned = row.path.map(model.isPlannedOrCovered) ?? false
         let details = HStack(alignment: .top, spacing: 10) {
-            if let safety {
+            if row.isLocked {
+                Image(systemName: "lock.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 1)
+            } else if let safety {
                 SafetyMark(level: safety.level)
                     .font(.title3)
                     .padding(.top, 1)
@@ -571,7 +578,9 @@ struct ExplorerView: View {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                 }
-                Text(safety?.reason ?? (row.isLocked ? "Ballast couldn't read this folder. Overview › Scan as Admin can measure it." : "Checking…"))
+                Text(row.isLocked
+                     ? "Ballast couldn't read this folder. Overview › Review access can grant Full Disk Access or scan as Admin."
+                     : (safety?.reason ?? "Checking…"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -580,14 +589,14 @@ struct ExplorerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         let buttons = HStack(spacing: 8) {
-            if let folder = row.folder {
+            if let folder = row.folder, !row.isLocked {
                 Button("Open") { open(folder.id) }
                     .buttonStyle(.bordered)
-            } else if let path = row.path {
+            } else if !row.isLocked, let path = row.path {
                 Button("Quick Look") { QuickLook.toggle(path) }
                     .buttonStyle(.bordered)
             }
-            if let safety, safety.level != .blocked {
+            if !row.isLocked, let safety, safety.level != .blocked {
                 if isPlanned {
                     Button("Remove from List") { toggle(row) }
                         .buttonStyle(.bordered)

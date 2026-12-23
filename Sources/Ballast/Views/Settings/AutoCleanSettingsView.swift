@@ -57,10 +57,7 @@ struct AutoCleanSettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        // The one long tab: scrolls, and lets the window grow.
-        .frame(width: 600)
-        .frame(minHeight: 560, maxHeight: .infinity)
+        .settingsPane()
         .onAppear(perform: recount)
         .onChange(of: model.artifacts) { recount() }
         .onChange(of: model.autoCleanDue.map(\.0.id)) { recount() }

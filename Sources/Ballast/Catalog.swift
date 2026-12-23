@@ -252,7 +252,11 @@ enum Catalog {
         let nested = targets.map(\.path).filter(isInsideEmptied)
         let known = Knowledge.literalPaths(where: { $0.verdict == .caution || $0.verdict == .blocked }, home: home)
             .filter { isInsideEmptied($0) && !nested.contains($0) }
-        return nested + known + [Paths.logsDir]
+        let aiModelCaches = [
+            "\(home)/.cache/mlx",
+            "\(home)/.cache/lm-studio/models",
+        ].filter { isInsideEmptied($0) && !nested.contains($0) && !known.contains($0) }
+        return nested + known + aiModelCaches + [Paths.logsDir]
     }()
 
     /// Kept folders directly or further inside `folder`, outermost only, so
@@ -264,9 +268,12 @@ enum Catalog {
 
     /// Whether cleaning `outer` with `action` also cleans `inner`. Emptying
     /// a folder keeps what's listed on its own, so pip's cache stays a
-    /// separate item even with ~/Library/Caches on the list.
+    /// separate item even with ~/Library/Caches on the list. Tool commands
+    /// (such as `xcrun simctl delete unavailable` or `docker system prune`)
+    /// only touch specific subsets and never cover child targets.
     static func covers(_ outer: String, action: CleanAction, _ inner: String, kept: [String] = keptWhenEmptying) -> Bool {
         guard inner.hasPrefix(outer + "/") else { return false }
+        if case .command = action { return false }
         guard action == .contents else { return true }
         return !kept.contains { inner == $0 || inner.hasPrefix($0 + "/") }
     }

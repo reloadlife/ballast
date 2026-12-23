@@ -13,11 +13,19 @@ struct Preferences: Codable, Equatable, Sendable {
     var staleMonths = 6
     /// Where the Cleanup List's picker starts: Move to Trash unless changed.
     var deletePermanentlyByDefault = false
-    /// Menu bar item with free space and quick actions. While it's shown,
-    /// closing the last window keeps Ballast running.
+    /// Menu bar item with live system monitor, free space and quick actions.
+    /// While it's shown, closing the last window keeps Ballast running.
     var showMenuBarItem = true
     /// Free space as text next to the menu bar icon.
     var menuBarShowsFreeSpace = false
+    /// Live CPU percentage in the top menu bar.
+    var menuBarShowsCPU = true
+    /// Live memory usage percentage in the top menu bar.
+    var menuBarShowsMemory = true
+    /// Live network throughput (↓/↑) in the top menu bar.
+    var menuBarShowsNetwork = false
+    /// Hovering the menu bar item opens the live monitor panel automatically.
+    var menuBarHoverOpens = true
     /// Notify when free space drops below `lowSpaceThresholdGB`, checked
     /// hourly by a LaunchAgent and while Ballast is open.
     var lowSpaceAlert = true
@@ -45,6 +53,10 @@ struct Preferences: Codable, Equatable, Sendable {
         showMenuBarItem = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarItem) ?? defaults.showMenuBarItem
         menuBarShowsFreeSpace = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowsFreeSpace)
             ?? defaults.menuBarShowsFreeSpace
+        menuBarShowsCPU = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowsCPU) ?? defaults.menuBarShowsCPU
+        menuBarShowsMemory = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowsMemory) ?? defaults.menuBarShowsMemory
+        menuBarShowsNetwork = try c.decodeIfPresent(Bool.self, forKey: .menuBarShowsNetwork) ?? defaults.menuBarShowsNetwork
+        menuBarHoverOpens = try c.decodeIfPresent(Bool.self, forKey: .menuBarHoverOpens) ?? defaults.menuBarHoverOpens
         lowSpaceAlert = try c.decodeIfPresent(Bool.self, forKey: .lowSpaceAlert) ?? defaults.lowSpaceAlert
         lowSpaceThresholdGB = try c.decodeIfPresent(Int.self, forKey: .lowSpaceThresholdGB) ?? defaults.lowSpaceThresholdGB
         showRemovableDrives = try c.decodeIfPresent(Bool.self, forKey: .showRemovableDrives) ?? defaults.showRemovableDrives

@@ -86,6 +86,7 @@ struct CleanupView: View {
     @State private var filter: SuggestionSection?
     /// Live local search query across all 11 suggestion sections.
     @State private var searchQuery = ""
+    @FocusState private var searchFocused: Bool
     /// Long sections showing every row.
     @State private var expanded: Set<SuggestionSection> = []
     /// Build folders grouped by kind, largest first: worked out when the
@@ -159,7 +160,12 @@ struct CleanupView: View {
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .top, spacing: 0) { categoryStrip }
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Filter Suggestions")
-        .onAppear { applyRequestedSection() }
+        .searchFocused($searchFocused)
+        .onAppear {
+            applyRequestedSection()
+            focusSearchIfRequested()
+        }
+        .onChange(of: model.searchRequested) { focusSearchIfRequested() }
         .onChange(of: model.requestedSuggestionSection) { applyRequestedSection() }
         .onChange(of: key, initial: true) { regroup() }
         .task(id: key) {
@@ -177,6 +183,12 @@ struct CleanupView: View {
         guard let requested = model.requestedSuggestionSection else { return }
         filter = requested
         model.requestedSuggestionSection = nil
+    }
+
+    private func focusSearchIfRequested() {
+        guard model.searchRequested else { return }
+        model.searchRequested = false
+        Task { searchFocused = true }
     }
 
     // MARK: Category navigation strip
@@ -212,6 +224,8 @@ struct CleanupView: View {
         SuggestionSection.allCases.filter { section in
             if filter == section { return true }
             if section == .duplicates { return true }
+            if section == .appCaches { return !(model.appCaches ?? []).isEmpty }
+            if section == .media { return !(model.media ?? []).isEmpty }
             return (sectionBytes(section) ?? 0) > 0
         }
     }
@@ -414,7 +428,7 @@ struct CleanupView: View {
                     switch entry {
                     case .single(let result):
                         SuggestionRow(result: result, largest: largest,
-                                      item: model.listItem(for: result), planned: model.isPlanned(result.target.path),
+                                      item: model.listItem(for: result), planned: model.isPlannedOrCovered(result.target.path),
                                       explanation: explanations[result.target.path], showsAge: category == .stale,
                                       toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
                                       explore: { explore(result.target.path) })
@@ -456,7 +470,7 @@ struct CleanupView: View {
                 VStack(spacing: 0) {
                     Hairline(leading: 34)
                     SuggestionRow(result: result, largest: group.rows.first?.bytes ?? 0,
-                                  item: model.listItem(for: result), planned: model.isPlanned(result.target.path),
+                                  item: model.listItem(for: result), planned: model.isPlannedOrCovered(result.target.path),
                                   explanation: explanations[result.target.path], showsAge: showsAge,
                                   toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
                                   explore: { explore(result.target.path) })
@@ -523,7 +537,7 @@ struct CleanupView: View {
                     Hairline(leading: 34)
                     // Age leads here: "Add Ones Older Than 3 Months" goes by it.
                     SuggestionRow(result: result, largest: group.rows.first?.bytes ?? 0,
-                                  item: model.listItem(for: result), planned: model.isPlanned(result.target.path),
+                                  item: model.listItem(for: result), planned: model.isPlannedOrCovered(result.target.path),
                                   showsAge: true,
                                   toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
                                   explore: { explore(result.target.path) })
@@ -591,8 +605,12 @@ struct CleanupView: View {
                              reveal: { Finder.reveal(location.path) },
                              openApp: { location.appName.map { AppOpener.open($0, fallback: location.path) } })
                 }
-            } else {
+            } else if locations == nil || model.isLoadingMedia {
                 SkeletonRows(count: 3).padding(.horizontal, Theme.Space.inset)
+            } else {
+                SectionAllClear(text: "No large music or media caches found right now.",
+                                action: ("Check Again", { Task { await model.loadMedia() } }))
+                    .padding(.horizontal, Theme.Space.inset)
             }
         }
     }
@@ -617,8 +635,9 @@ struct CleanupView: View {
                             total: rows.reduce(0) { $0 + $1.bytes }, padded: false) {
             Button("Add All") {
                 Motion.with(Motion.feedback) {
-                    for installer in rows where installer.mountedAs == nil && !model.isPlanned(installer.path) {
-                        model.toggle(model.listItem(for: installer))
+                    for installer in rows where installer.mountedAs == nil && !model.isPlannedOrCovered(installer.path) {
+                        let item = model.listItem(for: installer)
+                        if item.safety.level != .blocked { model.toggle(item) }
                     }
                 }
             }
@@ -729,7 +748,9 @@ struct CleanupView: View {
         let cutoff = Int64(Date.now.addingTimeInterval(-days * 86_400).timeIntervalSince1970)
         for result in rows
             where result.newest > 0 && result.newest < cutoff && !model.isPlannedOrCovered(result.target.path) {
-            model.toggle(result)
+            if let item = model.listItem(for: result), item.safety.level != .blocked {
+                model.toggle(item)
+            }
         }
     }
 }

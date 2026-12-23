@@ -36,7 +36,8 @@ struct LargestFoldersSection: View {
             .padding(6)
             .animation(Motion.animation(Motion.state), value: shown.map(\.id))
         }
-        .task(id: shown.map { RowRequest(name: $0.row.name, path: $0.path, bytes: $0.row.total, isDirectory: true) }) {
+        .task(id: VerdictKey(rows: shown.map { RowRequest(name: $0.row.name, path: $0.path, bytes: $0.row.total, isDirectory: true) },
+                             protected: model.preferences.protectedFolders)) {
             let requests = shown.map { RowRequest(name: $0.row.name, path: $0.path, bytes: $0.row.total, isDirectory: true) }
             verdicts = await model.resolve(requests)
         }
@@ -45,7 +46,7 @@ struct LargestFoldersSection: View {
     private func row(_ spot: Hotspot, largest: Int64) -> some View {
         let location = model.location(of: spot.path)
         return ChartRow(name: spot.row.name, path: spot.path, level: verdicts.level(spot.path),
-                        add: verdicts.state(spot.path, isPlanned: model.isPlanned(spot.path)),
+                        add: verdicts.state(spot.path, isPlanned: model.isPlannedOrCovered(spot.path)),
                         action: { open(spot.row.id) },
                         toggle: { toggle(spot.path) }) {
             ChartRowText(name: spot.row.name, detail: location,
@@ -162,7 +163,7 @@ struct LargestFilesSection: View {
             .animation(Motion.animation(Motion.state), value: filtered?.shown.map(\.id))
         }
         .onChange(of: key, initial: true) { refilter() }
-        .task(id: filtered?.shown.map(\.path)) {
+        .task(id: VerdictKey(rows: filtered?.shown.map(\.path) ?? [], protected: model.preferences.protectedFolders)) {
             guard let shown = filtered?.shown, !shown.isEmpty else { return }
             verdicts = await model.resolve(shown.map {
                 RowRequest(name: $0.name, path: $0.path, bytes: $0.bytes, isDirectory: false)
@@ -185,7 +186,7 @@ struct LargestFilesSection: View {
     private func row(_ file: LargeFile, largest: Int64) -> some View {
         let detail = "\(model.location(of: file.path)) · \(Age.relative(file.modified))"
         return ChartRow(name: file.name, path: file.path, level: verdicts.level(file.path),
-                        add: verdicts.state(file.path, isPlanned: model.isPlanned(file.path)),
+                        add: verdicts.state(file.path, isPlanned: model.isPlannedOrCovered(file.path)),
                         showsChevron: false, accessibilityHint: "Shows a preview",
                         action: { QuickLook.toggle(file.path) },
                         toggle: { toggle(file.path) }) {
@@ -270,7 +271,7 @@ struct GrowthSection: View {
             .padding(6)
             .animation(Motion.animation(Motion.state), value: rows.map(\.id))
         }
-        .task(id: rows.map(\.path)) {
+        .task(id: VerdictKey(rows: rows.map(\.path), protected: model.preferences.protectedFolders)) {
             let requests = rows.compactMap { row in
                 row.size.map { RowRequest(name: row.name, path: row.path, bytes: $0, isDirectory: true) }
             }
@@ -281,7 +282,7 @@ struct GrowthSection: View {
     private func row(_ row: GrowthRow, largest: Int64) -> some View {
         let detail = Self.detail(row)
         return ChartRow(name: row.name, path: row.path, level: verdicts.level(row.path),
-                        add: verdicts.state(row.path, isPlanned: model.isPlanned(row.path)),
+                        add: verdicts.state(row.path, isPlanned: model.isPlannedOrCovered(row.path)),
                         action: { open(row.path) },
                         toggle: { toggle(row.path) }) {
             ChartRowText(name: row.name, detail: detail, fraction: Double(row.bytes) / Double(largest),

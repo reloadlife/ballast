@@ -240,6 +240,10 @@ struct CleanupListView: View {
                     .help("Choose files or folders to add")
                 if !model.plan.isEmpty && phase == .list {
                     Menu {
+                        Button("Refresh App Status", systemImage: "arrow.clockwise") {
+                            model.refreshSafety()
+                        }
+                        Divider()
                         Button("Remove Everything from List", role: .destructive) {
                             Motion.with(Motion.exit) { model.clearPlan() }
                         }

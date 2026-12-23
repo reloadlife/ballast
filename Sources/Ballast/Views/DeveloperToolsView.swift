@@ -10,6 +10,7 @@ import SwiftUI
 struct HomebrewView: View {
     @State private var tools = DeveloperToolsModel.shared
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var updatesOnly = false
     @State private var sort: BrewPackage.Sort = .name
     @State private var pending: PackageChange?
@@ -50,6 +51,12 @@ struct HomebrewView: View {
             }
         }
         .searchable(text: $query, prompt: "Search Packages")
+        .searchFocused($searchFocused)
+        .onChange(of: AppModel.shared.searchRequested) {
+            guard AppModel.shared.searchRequested else { return }
+            AppModel.shared.searchRequested = false
+            Task { searchFocused = true }
+        }
         // The inventory reads only if it isn't on screen yet; the extras'
         // dry runs (several seconds of brew) run while the saved figures
         // show.

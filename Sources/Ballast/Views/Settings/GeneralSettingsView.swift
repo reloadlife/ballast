@@ -92,12 +92,23 @@ struct GeneralSettingsView: View {
                 .tint(Theme.control)
             }
 
-            Section {
+            Section("Menu Bar & System Monitor") {
                 Toggle(isOn: $model.preferences.showMenuBarItem) {
                     Text("Show in menu bar")
-                    Text("Free space and quick actions at a glance. Ballast keeps running there when you close its window.")
+                    Text("Live CPU, memory, network, and storage at a glance. Ballast keeps running there when you close its window.")
                 }
-                Toggle("Show free space in menu bar", isOn: $model.preferences.menuBarShowsFreeSpace)
+                Toggle(isOn: $model.preferences.menuBarHoverOpens) {
+                    Text("Open monitor panel on hover")
+                    Text("Hover the menu bar item to peek at live stats and processes; click to pin it open.")
+                }
+                .disabled(!model.preferences.showMenuBarItem)
+                Toggle("Show CPU usage in menu bar", isOn: $model.preferences.menuBarShowsCPU)
+                    .disabled(!model.preferences.showMenuBarItem)
+                Toggle("Show memory usage in menu bar", isOn: $model.preferences.menuBarShowsMemory)
+                    .disabled(!model.preferences.showMenuBarItem)
+                Toggle("Show free disk space in menu bar", isOn: $model.preferences.menuBarShowsFreeSpace)
+                    .disabled(!model.preferences.showMenuBarItem)
+                Toggle("Show network activity in menu bar", isOn: $model.preferences.menuBarShowsNetwork)
                     .disabled(!model.preferences.showMenuBarItem)
             }
 

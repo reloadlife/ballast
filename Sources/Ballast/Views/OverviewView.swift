@@ -132,8 +132,26 @@ private struct OverviewNotices: View {
         let privacy = model.overview?.lockedByPrivacy ?? 0
         let admin = model.overview?.lockedByPermissions ?? 0
         let totalLocked = privacy + admin
-        if totalLocked > 0 || model.asksAboutUsageData {
+        if model.lostFullDiskAccess || totalLocked > 0 || model.asksAboutUsageData {
             VStack(alignment: .leading, spacing: 10) {
+                if model.lostFullDiskAccess {
+                    QuietNotice(
+                        symbol: "exclamationmark.triangle",
+                        title: "Full Disk Access was reset by macOS.",
+                        detail: Access.codeSignature.preservesPermissionsAcrossUpdates
+                            ? "Re-enable Ballast once in Privacy & Security; future signed updates will keep it."
+                            : "This copy is ad-hoc signed, so macOS drops permissions after each update."
+                    ) {
+                        Button("Dismiss") { model.dismissLostFullDiskAccess() }
+                            .buttonStyle(.borderless)
+                        Button("Open Settings") { Access.openFullDiskAccessSettings() }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .chartSurface(radius: Theme.Radius.row)
+                }
+
                 if totalLocked > 0 {
                     VStack(alignment: .leading, spacing: 0) {
                         Button {

@@ -23,13 +23,6 @@ struct BallastApp: App {
         Settings {
             SettingsView(model: model)
         }
-
-        MenuBarExtra(isInserted: $model.preferences.showMenuBarItem) {
-            MenuBarContent(model: model)
-        } label: {
-            MenuBarLabel(model: model)
-        }
-        .menuBarExtraStyle(.window)
     }
 }
 
@@ -61,7 +54,7 @@ struct CleanupCommands: Commands {
                 model.isHistoryShown = true
                 Task { await model.putBackLast() }
             }
-            .disabled(model.lastRestorable == nil || model.isScanning)
+            .disabled(model.lastRestorable == nil || model.isBusyWithUserWork)
             Button("Cleanup History…") {
                 MainWindow.show()
                 model.isHistoryShown = true
@@ -98,6 +91,8 @@ enum MainWindow {
     /// Captured from the first view that has one, so AppKit code can open
     /// a window after the last one was closed.
     static var openWindow: OpenWindowAction?
+    /// Captured so the floating menu bar panel can open SwiftUI Settings.
+    static var openSettingsAction: OpenSettingsAction?
 
     /// Brings the main window forward, or opens one if none is left. The
     /// Dock icon comes back first so the window doesn't land behind others.
@@ -108,6 +103,16 @@ enum MainWindow {
             window.makeKeyAndOrderFront(nil)
         } else {
             openWindow?(id: id)
+        }
+        NSApp.activate()
+    }
+
+    static func openSettings() {
+        NSApp.setActivationPolicy(.regular)
+        if let openSettingsAction {
+            openSettingsAction()
+        } else {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         }
         NSApp.activate()
     }
@@ -135,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSApp.activate()
         if Notify.isAvailable { UNUserNotificationCenter.current().delegate = self }
         watchWindows()
+        MenuBarController.shared.start()
         AppUpdater.shared.start()
         // Usage data, only if the user said yes: sending starts either way,
         // so turning sharing on later needs no relaunch.
@@ -144,6 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         telemetry.startUploading()
         // The menu bar item needs data even if no window ever opens.
         Task { await model.start() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.refreshAccess()
     }
 
     /// Lets a cleanup finish the item it's on (every moved item is in the
@@ -167,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Settings saved a moment after they change: write any still waiting.
     func applicationWillTerminate(_ notification: Notification) {
+        MenuBarController.shared.stop()
         model.flushPendingWrites()
     }
 

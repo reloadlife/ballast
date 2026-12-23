@@ -181,11 +181,19 @@ struct SystemDataSheet: View {
                                 model.quit(app)
                                 Task {
                                     try? await Task.sleep(for: .seconds(1))
+                                    model.refreshFreeSpace()
                                     await model.loadSystemData()
                                 }
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
+                        } else {
+                            Button("Copy PID") {
+                                Finder.copy("\(proc.pid)")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Copy PID \(proc.pid) to inspect or stop in Terminal")
                         }
                         ByteColumn(bytes: proc.bytes, font: Theme.soundingSmall)
                     }

@@ -6,18 +6,20 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
     case overview = "Overview"
     case explorer = "Explorer"
     case cleanup = "Suggestions"
+    case monitor = "System Monitor"
     case health = "Health"
     case homebrew = "Homebrew"
     case worktrees = "Git Worktrees"
 
     var id: Self { self }
 
-    /// `ballast://overview`, `ballast://explorer` or `ballast://cleanup`,
-    /// the links the widget opens.
+    /// `ballast://overview`, `ballast://explorer`, `ballast://monitor` or `ballast://cleanup`,
+    /// the links the widget and Shortcuts open.
     init?(link url: URL) {
         guard url.scheme == "ballast" else { return nil }
         switch url.host() {
         case "cleanup": self = .cleanup
+        case "monitor": self = .monitor
         case "health": self = .health
         case "homebrew": self = .homebrew
         case "worktrees": self = .worktrees
@@ -31,6 +33,7 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .overview: "internaldrive"
         case .explorer: "square.grid.3x3.topleft.filled"
         case .cleanup: "lightbulb"
+        case .monitor: "waveform.path.ecg"
         case .health: "heart.text.clipboard"
         case .homebrew: "shippingbox"
         case .worktrees: "arrow.triangle.branch"
@@ -54,6 +57,7 @@ private enum DetailScreen: Hashable {
     case diskOverview
     case explorer(onOtherDisk: Bool)
     case suggestions
+    case monitor
     case health
     case homebrew
     case worktrees
@@ -70,6 +74,7 @@ struct RootView: View {
     /// so a live resize redraws the window only when this cap changes.
     @State private var listMaxWidth = RootView.listMaxWidth(windowWidth: 0)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated private static let sidebarMaxWidth: CGFloat = 220
@@ -99,6 +104,7 @@ struct RootView: View {
     private var screen: DetailScreen {
         let onOtherDisk = if case .volume = model.selectedDisk { true } else { false }
         switch pane ?? .overview {
+        case .monitor: return .monitor
         case .health: return .health
         case .homebrew: return .homebrew
         case .worktrees: return .worktrees
@@ -181,8 +187,13 @@ struct RootView: View {
                       defaultFilename: exportName) { _ in export = nil }
         .modifier(ExportFocus(model: model, pane: pane, startExport: startExport))
         .focusedSceneValue(\.findAction, FindAction {
-            selection = .pane(.explorer)
-            model.searchRequested = true
+            switch pane {
+            case .cleanup, .homebrew, .monitor:
+                model.searchRequested = true
+            default:
+                selection = .pane(.explorer)
+                model.searchRequested = true
+            }
         })
         .alert(model.refusal.map { "Can't add \($0.name)" } ?? "",
                isPresented: Binding(get: { model.refusal != nil }, set: { if !$0 { model.dismissRefusal() } }),
@@ -195,6 +206,7 @@ struct RootView: View {
         .task { await model.start() }
         .onAppear {
             MainWindow.openWindow = openWindow
+            MainWindow.openSettingsAction = openSettings
             showRequestedPane()
         }
         .onChange(of: model.requestedPane) { showRequestedPane() }
@@ -218,6 +230,7 @@ struct RootView: View {
         case .diskOverview: DiskOverviewView(model: model) { folder in navigate(.explorer, folder) }
         case .explorer: ExplorerView(model: model)
         case .suggestions: CleanupView(model: model) { path in explore(path) }
+        case .monitor: SystemMonitorView(model: model)
         case .health: HealthView()
         case .homebrew: HomebrewView()
         case .worktrees: WorktreesView(model: model)
@@ -249,7 +262,7 @@ struct RootView: View {
             return ExportAction(id: "overview:\(model.activeDiskName)", title: "Export Largest Folders…") {
                 start(model.hotspotExport, "Largest folders")
             }
-        case .cleanup, .health, .homebrew, .worktrees:
+        case .cleanup, .monitor, .health, .homebrew, .worktrees:
             return nil
         }
     }
@@ -299,6 +312,7 @@ private struct StatusSubtitle: ViewModifier {
     }
 
     private var subtitle: String {
+        if pane == .monitor { return "Live CPU, memory, network, disk I/O, and processes" }
         if pane == .health { return "Storage, security, and known package vulnerabilities" }
         if pane == .homebrew { return "Manage installed formulae and casks" }
         if pane == .worktrees { return "Review working copies anywhere on disk" }
@@ -465,7 +479,7 @@ private struct Sidebar: View {
     @Binding var selection: SidebarItem?
 
     private static let storagePanes: [Pane] = [.overview, .explorer, .cleanup]
-    private static let toolPanes: [Pane] = [.health, .homebrew, .worktrees]
+    private static let toolPanes: [Pane] = [.monitor, .health, .homebrew, .worktrees]
 
     var body: some View {
         List(selection: $selection) {

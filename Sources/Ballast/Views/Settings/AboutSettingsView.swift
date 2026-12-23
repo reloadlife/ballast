@@ -43,6 +43,6 @@ struct AboutSettingsView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 32)
-        .frame(width: 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

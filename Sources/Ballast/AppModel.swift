@@ -998,6 +998,7 @@ final class AppModel {
         next.removeAll { Catalog.covers(item.path, action: item.action, $0.path) }
         next.append(item)
         plan = next
+        if lastClean != nil { lastClean = nil }
         // The list stays as it is: closed, the dock shows the new item, and
         // opening it is the dock's or the toolbar's job.
     }
@@ -1243,11 +1244,12 @@ final class AppModel {
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                // Menu bar extras and background helpers come and go all the
-                // time and own nothing a cleanup would touch.
+                // Watch both regular apps and menu-bar/accessory apps (Docker
+                // Desktop, OrbStack, Ollama, Dropbox…) so quitting them unlocks
+                // "Quit first" items immediately; skip background-only daemons.
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                let regular = app.map { $0.activationPolicy == .regular } ?? true
-                guard regular else { return }
+                let interesting = app.map { $0.activationPolicy != .prohibited } ?? true
+                guard interesting else { return }
                 MainActor.assumeIsolated { self?.scheduleSafetyRefresh() }
             }
         }
@@ -1272,8 +1274,9 @@ final class AppModel {
     /// Cleanup List isn't touched, so items added meanwhile stay.
     func emptyTrash() async {
         guard let ticket = await acquire(.user, "Emptying the Trash", purpose: .clean) else { return }
+        let bytes = max(trashBytes, lastClean?.movedToTrash ?? 0)
         let trash = makeItem(name: "Trash", path: NSHomeDirectory() + "/.Trash",
-                             bytes: lastClean?.movedToTrash ?? 0, action: .emptyTrash, isDirectory: true)
+                             bytes: bytes, action: .emptyTrash, isDirectory: true)
         await clean([trash], permanently: true, ticket: ticket)
     }
 
@@ -1708,7 +1711,7 @@ final class AppModel {
         isLoadingMedia = false
         guard let found else { return }
         media = found
-        mediaUncoveredBytes = found.filter { $0.coveredBy == nil }.reduce(0) { $0 + $1.ownBytes }
+        mediaUncoveredBytes = found.filter { $0.coveredBy == nil && $0.canAddToPlan }.reduce(0) { $0 + $1.ownBytes }
     }
 
     /// Puts a location on the Cleanup List with a fresh verdict, like
@@ -2416,16 +2419,18 @@ final class AppModel {
             Task { await loadMedia() }
         }
 
-        if let openPath, let id = await interactiveReader.deepest(openPath) {
-            open(id)
-        } else if openPath != nil {
-            trail = []
-            children = []
-            folderFiles = nil
+        if selectedDisk == .startup {
+            if let openPath, let id = await interactiveReader.deepest(openPath) {
+                open(id)
+            } else if openPath != nil {
+                trail = []
+                children = []
+                folderFiles = nil
+            }
+            // Explorer may have asked for the root while this was loading:
+            // clearing here would leave it empty.
+            openRootIfShown()
         }
-        // Explorer may have asked for the root while this was loading:
-        // clearing here would leave it empty.
-        openRootIfShown()
         if hasIndex {
             let free = freeBytes
             history = await Self.onFileQueue { History.record(free: free) }
@@ -2528,10 +2533,16 @@ final class AppModel {
     /// every few minutes and whenever the menu bar item opens; a call while
     /// one is in flight is covered by it.
     func refreshFreeSpace() {
-        guard freeSpaceRefresh == nil else { return }
-        freeSpaceRefresh = Task {
+        Task { await refreshFreeSpaceNow() }
+    }
+
+    private func refreshFreeSpaceNow() async {
+        if let existing = freeSpaceRefresh {
+            await existing.value
+            return
+        }
+        let task = Task {
             await refreshVolume()
-            freeSpaceRefresh = nil
             guard totalBytes > 0 else { return }
             let snapshot = self.snapshot
             let preferences = self.preferences
@@ -2541,6 +2552,9 @@ final class AppModel {
                 LowSpace.check(snapshot, preferences: preferences)
             }
         }
+        freeSpaceRefresh = task
+        await task.value
+        if freeSpaceRefresh == task { freeSpaceRefresh = nil }
     }
 
     /// Keeps free space current while Ballast runs with no window open, and
@@ -2549,7 +2563,7 @@ final class AppModel {
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
-                self?.refreshFreeSpace()
+                await self?.refreshFreeSpaceNow()
                 await self?.updateIfDue()
             }
         }

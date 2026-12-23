@@ -30,8 +30,8 @@ jobs:
       #   POSTHOG_HOST            https://us.i.posthog.com (default) or https://eu.i.posthog.com
       POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY || vars.POSTHOG_API_KEY }}
       POSTHOG_HOST: ${{ secrets.POSTHOG_HOST || vars.POSTHOG_HOST }}
-      HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
-      HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' }}
+      HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+      HAS_NOTARY: ${{ secrets.NOTARY_KEY_P8 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' }}
       HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v5

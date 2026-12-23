@@ -1,3 +1,4 @@
+import BallastCore
 import Darwin
 import Foundation
 import os
@@ -237,16 +238,14 @@ enum HealthChecks {
     }
 
     private static func capacity() -> HealthFinding {
-        do {
-            let values = try URL(fileURLWithPath: "/System/Volumes/Data").resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey])
-            guard let free = values.volumeAvailableCapacity, let total = values.volumeTotalCapacity, total > 0 else {
-                throw ToolFailure(message: "Available capacity could not be read.")
-            }
-            return .init(id: "capacity", title: "Startup disk space", state: Double(free) / Double(total) < 0.1 ? .attention : .passed,
-                         detail: "\(Int64(free).bytes) available of \(Int64(total).bytes). Ballast flags less than 10% free.", source: "macOS volume capacity")
-        } catch {
-            return unavailable("capacity", title: "Startup disk space", error: error)
+        guard let reading = DiskCapacity.current, reading.total > 0 else {
+            return unavailable("capacity", title: "Startup disk space",
+                               error: ToolFailure(message: "Available capacity could not be read."))
         }
+        let free = reading.free
+        let total = reading.total
+        return .init(id: "capacity", title: "Startup disk space", state: Double(free) / Double(total) < 0.1 ? .attention : .passed,
+                     detail: "\(free.bytes) available of \(total.bytes). Ballast flags less than 10% free.", source: "macOS volume capacity")
     }
 
     private static func unavailable(_ id: String, title: String, error: Error) -> HealthFinding {

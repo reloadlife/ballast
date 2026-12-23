@@ -39,10 +39,15 @@ extension PlanItem {
             safety = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected,
                                         temporaryDirectory: temporaryDirectory)
         case .command:
-            if protected.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
-                safety = .blocked("You protected this folder in Settings.")
+            if let verdict = SafetyCheck.userProtection(path, protected: protected) {
+                safety = verdict
             } else if case .command(let command) = action {
-                safety = SafetyCheck.command(command)
+                if command.hasPrefix("xcrun simctl erase "),
+                   let sim = apps.runningOwner(of: ["com.apple.iphonesimulator", "Simulator"]) {
+                    safety = .quit(sim, "this simulator")
+                } else {
+                    safety = SafetyCheck.command(command)
+                }
             } else {
                 safety = .safe("Empties the folder. Anything belonging to an open app is kept.")
             }
@@ -408,6 +413,13 @@ enum Cleaner {
             return nil
 
         case .command(let command):
+            if let verdict = SafetyCheck.userProtection(item.path, protected: protected) {
+                throw Failure(message: verdict.reason)
+            }
+            if command.hasPrefix("xcrun simctl erase "),
+               let sim = apps.runningOwner(of: ["com.apple.iphonesimulator", "Simulator"]) {
+                throw Failure(message: "\(sim.name) is open. Quit it first before erasing a simulator.")
+            }
             if command.hasPrefix("docker "), !DockerCleaner.isLocalContext() {
                 throw Failure(message: "Active Docker context points to a remote host. Switch to a local context (`docker context use default` or `orbstack`) before pruning.")
             }
@@ -552,9 +564,41 @@ enum Cleaner {
     private static let developerShims: Set<String> = ["xcrun", "pip3", "python3", "git", "swift", "clang", "make"]
     private static let builtins: Set<String> = ["true", "false", ":", "echo", "printf", "test", "["]
 
+    /// Extracts the first shell token, unquoting `'...'` or `"..."` paths so
+    /// quoted executables (such as Android `sdkmanager` under paths with spaces)
+    /// are resolved accurately before launch.
+    static func firstCommandToken(_ command: String) -> String? {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return nil }
+        if first == "'" || first == "\"" {
+            let quote = first
+            var result = ""
+            var i = trimmed.index(after: trimmed.startIndex)
+            while i < trimmed.endIndex {
+                let ch = trimmed[i]
+                if ch == quote {
+                    // Handle shell '\'' escape inside single quotes.
+                    if quote == "'" {
+                        let next = trimmed.index(after: i)
+                        if trimmed[next...].hasPrefix("\\''") {
+                            result.append("'")
+                            i = trimmed.index(next, offsetBy: 3)
+                            continue
+                        }
+                    }
+                    break
+                }
+                result.append(ch)
+                i = trimmed.index(after: i)
+            }
+            return result.isEmpty ? nil : result
+        }
+        return trimmed.split(whereSeparator: \.isWhitespace).first.map(String.init)
+    }
+
     /// Why `command` can't run here, checked before starting it.
     static func missingTool(_ command: String, path: String) -> String? {
-        guard let tool = command.split(separator: " ").first.map(String.init), !builtins.contains(tool) else { return nil }
+        guard let tool = firstCommandToken(command), !builtins.contains(tool) else { return nil }
         guard let located = CommandEnvironment.locate(tool, path: path) else { return failure(command, status: 127, output: "") }
         if located.hasPrefix("/usr/bin/"), developerShims.contains(tool), !hasDeveloperTools() {
             return "`\(tool)` needs Xcode or the Command Line Tools, which aren't installed, so `\(command)` couldn't run."
@@ -572,7 +616,7 @@ enum Cleaner {
 
     /// Plain words for a failed cleanup command.
     static func failure(_ command: String, status: Int32, output: String) -> String {
-        let tool = command.split(separator: " ").first.map(String.init) ?? command
+        let tool = firstCommandToken(command) ?? command
         // The shell's "command not found".
         if status == 127 { return "`\(tool)` isn't installed, or isn't on your PATH, so `\(command)` couldn't run." }
         if tool == "docker", output.contains("Cannot connect to the Docker daemon") || output.contains("docker daemon running") {
