@@ -5,6 +5,7 @@ mod folder;
 mod health;
 mod list;
 mod mcp;
+mod next;
 mod person;
 mod projects;
 mod scan;
@@ -26,6 +27,8 @@ use crate::output::Output;
 pub enum Command {
     /// Free space, what's safe to clean, and how old the figures are
     Status,
+    /// What's worth doing now, most pressing first
+    Next(next::Options),
     /// What can be cleaned, largest first, with a verdict for each
     List(list::Options),
     /// What fills a folder
@@ -53,6 +56,7 @@ pub enum Command {
 pub fn run(command: Command, output: &Output) -> Result<()> {
     match command {
         Command::Status => status::run(output),
+        Command::Next(options) => next::run(&options, output),
         Command::List(options) => list::run(&options, output),
         Command::Folder(options) => folder::run(&options, output),
         Command::Explain(options) => explain::run(&options, output),

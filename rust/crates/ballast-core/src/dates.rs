@@ -26,6 +26,13 @@ pub fn to_iso(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", time / 3600, time / 60 % 60, time % 60)
 }
 
+/// "Dec 31, 2026".
+pub fn day(seconds: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (year, month, day) = civil(seconds.div_euclid(86_400));
+    format!("{} {day}, {year}", MONTHS[month as usize - 1])
+}
+
 /// "2026-12-31T10:00:00Z", with fractions and offsets understood.
 pub fn from_iso(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
