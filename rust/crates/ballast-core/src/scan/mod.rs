@@ -3,6 +3,7 @@
 //! What reaches the disk: a full scan writes one new index, in order, once.
 //! An update writes only the rows that changed.
 
+mod after;
 mod lock;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ mod update;
 
 use std::collections::BTreeSet;
 
+pub use after::{after_cleanup, after_put_back};
 pub use lock::IndexLock;
 pub use update::{MAX_CHANGES, REPLAY_LIMIT, Replay};
 
