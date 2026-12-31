@@ -66,7 +66,7 @@ pub fn word(steps: &[Step]) -> String {
 
 /// Every one that goes, for the question.
 pub fn listed(steps: &[Step]) -> Vec<[String; 2]> {
-    let line = |s: &Snapshot| [title(s), format!("{} · {}", taken(s), plain(&s.id))];
+    let line = |s: &Snapshot| [format!("{} · {}", plain(&s.id), title(s)), taken(s)];
     steps.iter().flat_map(|s| &s.snapshots).map(line).collect()
 }
 

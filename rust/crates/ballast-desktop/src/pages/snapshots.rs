@@ -117,10 +117,11 @@ impl Snapshots {
             .items_end()
             .gap_3()
             .child(
-                div().flex_1().min_w(px(240.)).child(ui::heading(title)).child(quiet(
-                    "Copies of files as they once were. They keep the space of what you deleted since.",
-                    cx,
-                )),
+                div()
+                    .flex_1()
+                    .min_w(px(240.))
+                    .child(ui::heading(title))
+                    .child(quiet("Files as they once were. They keep what you deleted since.", cx)),
             )
             .when(can_go, |this| {
                 this.child(

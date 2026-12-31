@@ -74,8 +74,8 @@ fn source(source: Source) -> &'static str {
 
 pub fn facts(program: &Program) -> String {
     let opened = match &program.last_opened {
-        Some(opened) => format!("last seen open {}", dates::ago(opened.at)),
-        None => "no record of being opened".into(),
+        Some(opened) => format!("Last seen open {}", dates::ago(opened.at)),
+        None => "No record of being opened".into(),
     };
     let mut facts = vec![opened, source(program.source).into()];
     facts.extend(
@@ -93,7 +93,7 @@ pub fn goes(preview: &Preview) -> Vec<[String; 2]> {
         all.push([plain(&program.name), plain(&program.version)]);
     }
     all.extend(preview.also.iter().map(|also| {
-        let app = also.app.as_ref().map_or(String::new(), |app| format!("{}, ", plain(app)));
+        let app = also.app.as_ref().map_or(String::new(), |app| format!("{} · ", plain(app)));
         [plain(&also.package), format!("{app}needs it, so it goes too")]
     }));
     all.extend(program.others.iter().map(|app| [plain(app), "app in the same package".into()]));
@@ -111,6 +111,15 @@ pub fn text(preview: &Preview) -> Vec<String> {
     lines.extend(preview.command.as_ref().map(|command| format!("Runs: {}", plain(&command.join(" ")))));
     lines.push("It's removed for good, not to the Trash, and isn't in Ballast's History.".into());
     lines
+}
+
+/// For where nothing can ask for a password: what stands above the command.
+pub fn by_hand(preview: &Preview) -> String {
+    let also: Vec<String> = preview.also.iter().map(|also| plain(&also.package)).collect();
+    let along =
+        if also.is_empty() { String::new() } else { format!("These need it and go too: {}. ", also.join(", ")) };
+    let name = plain(&preview.program.name);
+    format!("{along}Nothing here can ask for an administrator's password. To uninstall {name}, run:")
 }
 
 #[cfg(test)]
@@ -141,8 +150,9 @@ mod tests {
         let preview = preview(&[("gimp-gmic", None), ("krita", Some("Krita"))]);
         let names: Vec<String> = goes(&preview).into_iter().map(|[name, _]| name).collect();
         assert_eq!(names, ["gimp", "gimp-data", "gimp-gmic", "krita", "GIMP Help"]);
-        assert_eq!(goes(&preview)[3][1], "Krita, needs it, so it goes too");
+        assert_eq!(goes(&preview)[3][1], "Krita · needs it, so it goes too");
         assert_eq!(title(&preview), "Uninstall GIMP (300 MB)?");
+        assert!(by_hand(&preview).starts_with("These need it and go too: gimp-gmic, krita. "));
         assert_eq!(text(&preview)[..2], ["Settings stay.", "Runs: pkexec apt-get"]);
     }
 

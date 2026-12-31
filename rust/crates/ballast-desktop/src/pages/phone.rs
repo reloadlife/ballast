@@ -200,7 +200,10 @@ impl PhonePage {
         let this = cx.weak_entity();
         let question = Question {
             title,
-            text: vec![how.into(), "There's no Trash on the phone, and Ballast's History can't put them back.".into()],
+            text: vec![
+                how.into(),
+                "They don't go to the Trash and aren't in Ballast's History, so nothing can put them back.".into(),
+            ],
             confirm: confirm.into(),
             is_irreversible: true,
             typed: Some(Typed {
@@ -441,10 +444,16 @@ impl PhonePage {
                         .gap_2()
                         .child(tabular(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(text)))
                         .child(div().flex_1())
-                        .child(div().w(px(230.)).child(self.folder.clone()))
-                        .child(browse)
-                        .child(copy)
-                        .when(can_delete, |this| this.child(and_delete).child(delete)),
+                        .child(div().w(px(300.)).child(self.folder.clone()))
+                        .child(browse),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .when(can_delete, |this| this.child(delete).child(and_delete))
+                        .child(copy),
                 )
                 .children(self.problem.clone().map(|p| quiet(p, cx)))
                 .children(why.map(|why| {

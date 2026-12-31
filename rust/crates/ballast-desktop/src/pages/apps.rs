@@ -36,8 +36,8 @@ struct Apps {
     listing: Option<Arc<Listing>>,
     show: Show,
     shown: Vec<usize>,
-    /// Nothing here can ask for a password for this one: its name, and the
-    /// command that does the same.
+    /// Nothing here can ask for a password for this one: what to know, and
+    /// the command that does the same.
     by_hand: Option<(String, String)>,
     rows: ListState,
     reading: Option<Task<()>>,
@@ -100,7 +100,7 @@ impl Apps {
                 };
                 if preview.command.is_none() {
                     let _ = this.update(cx, |this, cx| {
-                        this.by_hand = Some((plain(&preview.program.name), plain(&preview.by_hand)));
+                        this.by_hand = Some((logic::by_hand(&preview), plain(&preview.by_hand)));
                         cx.notify();
                     });
                     return;
@@ -215,9 +215,11 @@ impl Apps {
                     .child(div().flex().flex_1().gap_1().children(choices))
                     .child(div().w(px(230.)).child(self.search.clone())),
             )
-            .children(self.by_hand.as_ref().map(|(name, command)| {
-                let text = format!("Nothing here can ask for an administrator's password. To uninstall {name}, run:");
-                surface(cx).p_4().child(quiet(text, cx)).child(ui::command("uninstall-by-hand", command.clone()))
+            .children(self.by_hand.as_ref().map(|(text, command)| {
+                surface(cx)
+                    .p_4()
+                    .child(quiet(text.clone(), cx))
+                    .child(ui::command("uninstall-by-hand", command.clone()))
             }))
     }
 

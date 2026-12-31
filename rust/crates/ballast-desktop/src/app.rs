@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, AnyView, App, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyBinding, MouseButton, ParentElement, Pixels, Render, Role, SharedString, Styled, UniformListScrollHandle,
-    Window, actions, div, prelude::*, px, uniform_list,
+    KeyBinding, MouseButton, ParentElement, Pixels, Render, Role, SharedString, Styled, StyledText,
+    UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list,
 };
 
 use crate::logic::cleanup::Tick;
@@ -58,6 +58,13 @@ struct Asked {
     rows: UniformListScrollHandle,
     /// Where the keyboard was before.
     before: Option<FocusHandle>,
+}
+
+/// The word stands out, and wraps with the rest: it can name many packages.
+fn to_type(word: &str) -> StyledText {
+    const TEXT: &str = "This can't be undone. To do it, type ";
+    let bold = (TEXT.len()..TEXT.len() + word.len(), FontWeight::BOLD.into());
+    StyledText::new(format!("{TEXT}{word}")).with_highlights([bold])
 }
 
 impl Asked {
@@ -293,8 +300,8 @@ impl Root {
             .flex()
             .items_center()
             .gap_3()
-            .h(px(31.))
-            .mb(px(2.))
+            .h(px(29.))
+            .mb(px(1.))
             .px_3()
             .rounded(px(6.))
             .border_2()
@@ -468,13 +475,7 @@ impl Root {
                         .children(question.text.iter().map(|line| div().text_color(t.quiet).child(line.clone())))
                         .children(asked.field.clone().zip(question.typed.as_ref()).zip(list).map(
                             |((field, typed), list)| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .child(list)
-                                    .child(format!("This can't be undone. Type {} to do it:", typed.word))
-                                    .child(field)
+                                div().flex().flex_col().gap_3().child(list).child(to_type(&typed.word)).child(field)
                             },
                         ))
                         .when(question.is_irreversible && question.typed.is_none(), |this| {
@@ -512,6 +513,7 @@ impl Root {
             .items_center()
             .gap_3()
             .h(ROW)
+            .w_full()
             .px_3()
             .text_sm()
             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
@@ -527,7 +529,7 @@ impl Root {
         window: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let height = (ROW * count as f32).min((ROW * 9.5).min(window * 0.3));
+        let height = (ROW * count as f32 + px(2.)).min((ROW * 9.5).min(window * 0.3));
         let draw = cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.goes_row(at, cx)).collect());
         div()
             .relative()

@@ -6,6 +6,7 @@ The app in `rust/crates/ballast-desktop`, made with [GPUI](https://github.com/ze
 |---|---|
 | ![Home](home-light.png) | ![Clean Up](clean-up-dark.png) |
 | ![Explorer](explorer-light.png) | ![Duplicates](duplicates-dark.png) |
+| ![Phone](phone-light.png) | ![Deleting from a phone](phone-confirm-dark.png) |
 
 Every page, in light and dark, is in this folder.
 
@@ -18,9 +19,12 @@ Every page, in light and dark, is in this folder.
 | Explorer | Folders with their sizes, as a map and a list; search; the largest files; hotspots, where space concentrates; saving a list as CSV or JSON |
 | What Grew | Folders that grew since yesterday, last week or last month |
 | Duplicates | Large files with the same contents; pick the copy that stays |
+| Unused Apps | Installed apps and when the system last saw each open; uninstalling one through apt, Flatpak, Windows or whatever installed it, after showing what goes with it |
 | Media | What media apps keep. On Linux and Windows the engine only knows Spotify so far |
 | System Data | What's outside your home folder and the apps, what couldn't be measured, and deleted files a program still has open |
+| Snapshots | Snapper's, Timeshift's and ZFS's, restore points and shadow copies: what they take, why some stay, and removing the others. Without an administrator it shows the command |
 | Drives | Other drives, each with an index of its own, and the build folders on them |
+| Phone | Photos and videos on a phone or camera connected by cable: copying them here, and deleting them there where the phone lets go of them |
 | History | The last 20 cleanups, with Put Back |
 | Projects | Repositories, what their builds take, and extra Git worktrees |
 | Homebrew | Installed packages, updates, uninstalling one or everything nothing needs, where Homebrew is installed |
@@ -31,6 +35,8 @@ Every page, in light and dark, is in this folder.
 Holding a fan at a speed stays with the command line: it needs an administrator, and has to give the fan back however it ends. The Performance page shows the command where a fan can be held.
 
 Cleaning goes through the engine's `Cleaner`, to the Trash unless you choose otherwise, and is written to the history item by item. Git removes worktrees and Homebrew its packages; neither is in the history or the Trash. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
+
+Photos on a phone, snapshots and apps are gone for good too, and aren't in the history. There the question lists everything that goes, and in place of the tick you type the same words the `ballast` command asks for. A phone is looked for when you open its page or ask, never on a timer, and let go when you leave.
 
 ## Keys
 
