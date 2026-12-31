@@ -1,4 +1,5 @@
 mod admin_scan;
+mod alerts;
 mod apps;
 mod auto_clean;
 mod check_space;
@@ -8,6 +9,7 @@ mod drive;
 mod duplicates;
 mod explain;
 mod export;
+mod fans;
 mod folder;
 mod grew;
 mod history;
@@ -18,15 +20,18 @@ mod list;
 mod mcp;
 mod measure;
 mod media;
+mod monitor;
 mod open_deleted;
 mod overview;
 mod person;
 mod put_back;
 mod scan;
 mod search;
+mod sensors;
 mod settings;
 mod status;
 mod system_data;
+mod top;
 mod undo;
 mod uninstall;
 
@@ -76,6 +81,16 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// Processor, memory, disk, network, battery and heat, right now
+    Monitor(monitor::Options),
+    /// The apps that use most, and quitting them
+    Top(top::Options),
+    /// What slowed the computer down lately
+    Alerts(alerts::Options),
+    /// Every temperature and fan this computer reports
+    Sensors,
+    /// Fans, and holding them at a speed
+    Fans(fans::Options),
     /// Apps nobody has opened in a while (macOS)
     Apps(apps::Options),
     /// Move apps and their data to the Trash, at a terminal (macOS)
@@ -122,6 +137,11 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::Monitor(options) => monitor::run(&options, output),
+        Command::Top(options) => top::run(&options, output),
+        Command::Alerts(options) => alerts::run(&options, output),
+        Command::Sensors => sensors::run(output),
+        Command::Fans(options) => fans::run(&options, output),
         Command::Apps(options) => apps::run(&options, output),
         Command::Uninstall(options) => uninstall::run(&options),
         Command::Installers(options) => installers::run(&options, output),

@@ -30,6 +30,7 @@ pub mod knowledge;
 pub mod locks;
 pub mod low_space;
 pub mod media;
+pub mod monitor;
 pub mod notify;
 pub mod open_deleted;
 pub mod paths;

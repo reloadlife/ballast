@@ -40,6 +40,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
 | `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
+| `monitor` | Load, memory, network, battery, heat and fans, the apps behind it, their history, and quitting them |
 
 Rules for changing it:
 
@@ -67,6 +68,9 @@ Rules for changing it:
 - **Protected folders and auto-clean's rules stay in one place** under the home folder on Linux and Windows. `XDG_DATA_HOME` and `LOCALAPPDATA` move everything else, not these, and the account's own protected folders always count too, even in a trial. `auto-clean run --scheduled` only follows the account's own rules.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
+- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
+- **The system's own processes can't be quit**, even those of this account, such as Finder.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
 - **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
