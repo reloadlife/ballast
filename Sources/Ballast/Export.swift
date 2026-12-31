@@ -101,6 +101,13 @@ struct ExportAction: Equatable {
     }
 }
 
+/// The Go menu's pages. Always the same action (see FindAction).
+struct GoAction: Equatable {
+    let perform: @MainActor (Screen) -> Void
+
+    static func == (lhs: GoAction, rhs: GoAction) -> Bool { true }
+}
+
 /// ⌘F: jump to Explorer's search field. Always the same action, so any
 /// two are equal (see ExportAction for why that matters).
 struct FindAction: Equatable {
@@ -112,4 +119,5 @@ struct FindAction: Equatable {
 extension FocusedValues {
     @Entry var exportAction: ExportAction?
     @Entry var findAction: FindAction?
+    @Entry var goAction: GoAction?
 }

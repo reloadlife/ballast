@@ -273,7 +273,7 @@ struct DuplicateGroupRow: View {
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .disabled(added || addable.isEmpty)
-                    .help(addable.isEmpty ? "The other copies are protected" : "Add every copy but the one you keep to Cleanup")
+                    .help(addable.isEmpty ? "The other copies are protected" : "Add every copy but the one you keep to Clean Up")
                 Sounding(bytes: group.reclaimable(keeping: kept))
                     .frame(width: 84, alignment: .trailing)
             }
@@ -364,8 +364,8 @@ struct CopyRow: View {
                 if isPlanned {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Theme.sea)
-                        .help("Added to Cleanup")
-                        .accessibilityLabel("Added to Cleanup")
+                        .help("Added to Clean Up")
+                        .accessibilityLabel("Added to Clean Up")
                 }
                 Sounding(bytes: freed, style: freed == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                     .frame(width: 86, alignment: .trailing)
@@ -378,7 +378,7 @@ struct CopyRow: View {
         .contextMenu {
             Button("Quick Look") { QuickLook.toggle(copy.path) }
             Button("Show in Finder") { Finder.reveal(copy.path) }
-            Button("Show in Map", action: showInExplorer)
+            Button("Show in Disk", action: showInExplorer)
             Button("What Is This?") { explaining = true }
             if !isKept {
                 Divider()

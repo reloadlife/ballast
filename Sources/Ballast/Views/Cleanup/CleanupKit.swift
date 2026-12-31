@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Small pieces the Cleanup page and Files share. Local variants of the
+// Small pieces the Clean Up page and Files share. Local variants of the
 // shared kit where it didn't fit: a share bar without a GeometryReader per
 // row, an age label without warning colors.
 
@@ -121,8 +121,8 @@ struct AddButton: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
-                .help(added ? "Take it off the Cleanup page" : "Add to Cleanup")
-                .accessibilityLabel(added ? "Take \(name) off the Cleanup page" : "Add \(name) to Cleanup")
+                .help(added ? "Take it off the Clean Up page" : "Add to Clean Up")
+                .accessibilityLabel(added ? "Take \(name) off the Clean Up page" : "Add \(name) to Clean Up")
             } else {
                 Color.clear
             }

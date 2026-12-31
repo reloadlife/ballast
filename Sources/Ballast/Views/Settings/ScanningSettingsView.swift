@@ -25,7 +25,7 @@ struct ScanningSettingsView: View {
                     }
                 }
             } footer: {
-                Text("Big folders where nothing has changed for this long appear on the Cleanup page for you to review. They're never added to the Cleanup List on their own.")
+                Text("Big folders where nothing has changed for this long appear on the Clean Up page for you to review. They're never added to the Cleanup List on their own.")
             }
 
             Section {

@@ -152,13 +152,13 @@ private func app(_ name: String) -> AppResourceGroup {
                              ("health", .health), ("homebrew", .homebrew), ("worktrees", .worktrees), ("whatever", .overview)] {
             #expect(Pane(link: try #require(URL(string: "ballast://\(link)"))) == pane)
         }
-        #expect(Pane.overview.destination == Destination(.home))
-        #expect(Pane.explorer.destination == Destination(.map))
-        #expect(Pane.cleanup.destination == Destination(page: .cleanup))
-        #expect(Pane.monitor.destination == Destination(.activity))
-        #expect(Pane.homebrew.destination == Destination(.tools))
-        #expect(Pane.worktrees.destination == Destination(.projects))
-        #expect(Area.allCases.flatMap(\.screens) == Screen.allCases)
-        #expect(Pane.health.destination == Destination(.home, page: .macChecks))
+        #expect(Pane.overview.screen == .home)
+        #expect(Pane.explorer.screen == .disk)
+        #expect(Pane.cleanup.screen == .cleanup)
+        #expect(Pane.monitor.screen == .performance)
+        #expect(Pane.homebrew.screen == .tools)
+        #expect(Pane.worktrees.screen == .projects)
+        #expect(Pane.health.screen == .health)
+        #expect(Screen.groups.flatMap(\.screens) == Screen.allCases, "every page has a sidebar row")
     }
 }

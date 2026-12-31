@@ -23,7 +23,7 @@ struct CleanupRecord: Codable, Identifiable, Sendable {
     var date = Date.now
     /// Delete Now was chosen. Uninstalls went to the Trash anyway.
     var permanent: Bool
-    /// Done by an auto-clean rule rather than from the Cleanup page.
+    /// Done by an auto-clean rule rather than from the Clean Up page.
     var auto = false
     var items: [Item]
 

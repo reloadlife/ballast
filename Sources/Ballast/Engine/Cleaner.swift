@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Something on the Cleanup page.
+/// Something on the Clean Up page.
 struct PlanItem: Identifiable, Hashable, Sendable {
     let name: String
     /// Display path, e.g. "/Users/me/projects/app/node_modules".

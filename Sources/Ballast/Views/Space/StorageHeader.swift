@@ -130,11 +130,11 @@ struct StorageHeader: View {
         if category == .system && systemData != nil { return "Click to inspect" }
         guard onSelectCategory != nil else { return nil }
         switch category {
-        case .applications: return "Click to open in Map"
-        case .yourFiles: return "Click to open Home in Map"
+        case .applications: return "Click to open in Disk"
+        case .yourFiles: return "Click to open Home in Disk"
         case .caches: return "Click to browse Caches"
         case .build: return "Click to browse Build files"
-        case .trash: return "Click to open Trash in Map"
+        case .trash: return "Click to open Trash in Disk"
         case .system, .other, .free: return nil
         }
     }

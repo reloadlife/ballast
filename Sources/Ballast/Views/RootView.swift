@@ -30,95 +30,72 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
         }
     }
 
-    var destination: Destination {
+    var screen: Screen {
         switch self {
-        case .overview: Destination(.home)
-        case .explorer: Destination(.map)
-        case .cleanup: Destination(page: .cleanup)
-        case .monitor: Destination(.activity)
-        case .health: Destination(.home, page: .macChecks)
-        case .homebrew: Destination(.tools)
-        case .worktrees: Destination(.projects)
+        case .overview: .home
+        case .explorer: .disk
+        case .cleanup: .cleanup
+        case .monitor: .performance
+        case .health: .health
+        case .homebrew: .tools
+        case .worktrees: .projects
         }
     }
 }
 
-/// The sidebar's rows.
-enum Area: String, CaseIterable, Identifiable, Hashable, Sendable {
+/// Every page of the window. Each has its own row in the sidebar, so
+/// nothing is more than one click away.
+enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     case home = "Home"
-    case space = "Space"
+    case cleanup = "Clean Up"
+    case disk = "Disk"
+    case files = "Big Files"
+    case growth = "Growth"
+    case performance = "Performance"
+    case health = "Health"
     case projects = "Projects"
-    case activity = "Activity"
+    case tools = "Tools"
 
     var id: Self { self }
+
+    /// The sidebar's groups; the names only label them.
+    static let groups: [(name: String?, screens: [Screen])] = [
+        (nil, [.home]),
+        ("Storage", [.cleanup, .disk, .files, .growth]),
+        ("This Mac", [.performance, .health]),
+        ("Developer", [.projects, .tools]),
+    ]
 
     var symbol: String {
         switch self {
         case .home: "house"
-        case .space: "internaldrive"
+        case .cleanup: "sparkles"
+        case .disk: "square.grid.3x3.square"
+        case .files: "doc"
+        case .growth: "chart.line.uptrend.xyaxis"
+        case .performance: "gauge.with.dots.needle.50percent"
+        case .health: "heart.text.square"
         case .projects: "folder"
-        case .activity: "waveform.path.ecg"
+        case .tools: "shippingbox"
         }
     }
 
-    /// Its views, in the order the switch shows them.
-    var screens: [Screen] { Screen.allCases.filter { $0.area == self } }
+    /// Shows whichever disk is chosen; every other page is about the
+    /// startup disk or the Mac.
+    var followsDisk: Bool { self == .disk || self == .files || self == .growth }
+    /// Works before the first scan.
+    var needsIndex: Bool { self == .home || self == .cleanup || followsDisk }
 
+    /// The names usage data already used before pages had their own rows.
     var telemetryID: ScreenID {
         switch self {
         case .home: .home
-        case .space: .space
-        case .projects: .projects
-        case .activity: .activity
-        }
-    }
-}
-
-/// Everything the detail column can show, page or not. Areas with more
-/// than one have a switch in the toolbar.
-enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case home = "Home"
-    case map = "Map"
-    case files = "Files"
-    case grew = "Grew"
-    case projects = "Repositories"
-    case tools = "Tools"
-    case activity = "Activity"
-
-    var id: Self { self }
-
-    var area: Area {
-        switch self {
-        case .home: .home
-        case .map, .files, .grew: .space
+        case .disk, .files, .growth: .space
         case .projects, .tools: .projects
-        case .activity: .activity
-        }
-    }
-}
-
-/// Something that opens over the current screen and then gets out of the
-/// way. Not in the sidebar; Back returns to the screen.
-enum Page: String, Hashable, Sendable {
-    case cleanup = "Cleanup"
-    case macChecks = "Mac Checks"
-
-    var telemetryID: ScreenID {
-        switch self {
+        case .performance: .activity
         case .cleanup: .cleanup
-        case .macChecks: .macChecks
+        case .health: .macChecks
         }
-    }
-}
-
-struct Destination: Equatable, Sendable {
-    /// Nil stays on the screen that's open.
-    let screen: Screen?
-    let page: Page?
-
-    init(_ screen: Screen? = nil, page: Page? = nil) {
-        self.screen = screen
-        self.page = page
     }
 }
 
@@ -126,18 +103,13 @@ struct Destination: Equatable, Sendable {
 /// transition, so each distinct screen surfaces with its own blur-crossfade.
 private enum DetailScreen: Hashable {
     case welcome
-    case page(Page)
     case screen(Screen, onOtherDisk: Bool)
 }
 
 struct RootView: View {
     @Bindable var model: AppModel
     @State private var current: Screen = .home
-    /// The view each area was left on.
-    @State private var lastShown: [Area: Screen] = [:]
     @State private var forgetting: Disk?
-    /// What's open over the screen, if anything.
-    @State private var page: Page?
     @State private var export: FolderExport?
     @State private var exportName = ""
     @State private var isExporting = false
@@ -145,20 +117,13 @@ struct RootView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The sidebar's selection. While a page is open no row is selected, so
-    /// clicking any row, the page's own screen too, leaves the page.
-    private var sidebarSelection: Binding<Area?> {
-        Binding(get: { page == nil ? current.area : nil }, set: { area in
-            guard let area else { return }
-            show(lastShown[area] ?? area.screens[0])
-        })
+    private var sidebarSelection: Binding<Screen?> {
+        Binding(get: { current }, set: { if let screen = $0 { show(screen) } })
     }
 
     private var shown: DetailScreen {
-        if let page, model.hasIndex || page != .cleanup { return .page(page) }
-        let onOtherDisk = current.area == .space && model.selectedDisk != .startup
-        // Activity and Projects don't need the disk's index.
-        guard model.hasIndex || onOtherDisk || current.area == .activity || current.area == .projects else { return .welcome }
+        let onOtherDisk = current.followsDisk && model.selectedDisk != .startup
+        guard model.hasIndex || onOtherDisk || !current.needsIndex else { return .welcome }
         return .screen(current, onOtherDisk: onOtherDisk)
     }
 
@@ -180,40 +145,22 @@ struct RootView: View {
             // The dock floats over the bottom of every screen; the inset
             // gives scrolling content a bottom margin so it never covers it,
             // and the margin eases in and out with the dock.
-            .modifier(DockInset(model: model, isCovered: page == .cleanup, open: { page = .cleanup }))
+            .modifier(DockInset(model: model, isCovered: current == .cleanup, open: { show(.cleanup) }))
             // No screen sets a minimum width for the detail column: SwiftUI
             // adds it to the sidebar's in the split view's constraints. This
             // flexible frame also keeps the dock's own width out of them.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Theme.water)
-            .navigationTitle(title)
-            .modifier(StatusSubtitle(model: model, area: current.area, page: page))
+            .navigationTitle(current.rawValue)
+            .modifier(StatusSubtitle(model: model, screen: current))
             // Dropping onto any screen gathers the files; the dock shows them.
             .modifier(ListDropTarget(model: model))
         }
         .toolbar {
-            if page != nil {
-                ToolbarItem(placement: .navigation) {
-                    Button("Back", systemImage: "chevron.backward") { page = nil }
-                        .keyboardShortcut("[")
-                        .help("Back to \(current.area.rawValue)")
-                }
-            }
-            if page == nil, current.area.screens.count > 1 {
-                ToolbarItem(placement: .principal) {
-                    Picker("View", selection: Binding(get: { current }, set: { show($0) })) {
-                        ForEach(current.area.screens) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .tint(Theme.control)
-                }
-            }
-            if page == nil, current.area == .space, !model.sidebarDisks.isEmpty {
+            if current.followsDisk, !model.sidebarDisks.isEmpty {
                 ToolbarItem { DiskPicker(model: model) { forgetting = $0 } }
             }
-            ToolbarItemGroup { ScanControls(model: model, screen: exportScreen, startExport: startExport) }
-            ToolbarSpacer(.fixed)
-            ToolbarItem { CleanupButton(model: model, isOpen: page == .cleanup) { page = page == .cleanup ? nil : .cleanup } }
+            ToolbarItemGroup { ScanControls(model: model, screen: current, startExport: startExport) }
         }
         .sheet(isPresented: $model.isHistoryShown) {
             CleanupHistorySheet(model: model)
@@ -222,14 +169,15 @@ struct RootView: View {
         // The save panel's format menu picks CSV or JSON.
         .fileExporter(isPresented: $isExporting, document: export, contentTypes: FolderExport.readableContentTypes,
                       defaultFilename: exportName) { _ in export = nil }
-        .modifier(ExportFocus(model: model, screen: exportScreen, startExport: startExport))
+        .modifier(ExportFocus(model: model, screen: current, startExport: startExport))
         .focusedSceneValue(\.findAction, FindAction {
-            switch (page, current) {
-            case (.cleanup, _), (nil, .projects), (nil, .tools), (nil, .activity): break
-            default: go(Destination(.map))
+            switch current {
+            case .cleanup, .projects, .tools, .performance: break
+            default: show(.disk)
             }
             model.searchRequested = true
         })
+        .focusedSceneValue(\.goAction, GoAction(perform: show))
         .alert(model.refusal.map { "Can't add \($0.name)" } ?? "",
                isPresented: Binding(get: { model.refusal != nil }, set: { if !$0 { model.dismissRefusal() } }),
                presenting: model.refusal) { _ in
@@ -246,8 +194,7 @@ struct RootView: View {
         }
         .modifier(DropRelay(model: model))
         .task { await model.start() }
-        .onExitCommand { page = nil }
-        .onChange(of: page?.telemetryID ?? current.area.telemetryID, initial: true) { _, screen in
+        .onChange(of: current.telemetryID, initial: true) { _, screen in
             model.telemetry.recordOncePerRun(.screenOpened(screen))
         }
         .onAppear {
@@ -261,7 +208,7 @@ struct RootView: View {
         .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onOpenURL { url in
             guard let linked = Pane(link: url) else { return }
-            go(linked.destination)
+            show(linked.screen)
             // Not MainWindow.show(): at launch this window isn't visible
             // yet, and that would open a second one.
             NSApp.activate()
@@ -272,35 +219,35 @@ struct RootView: View {
     private func detail(_ screen: DetailScreen) -> some View {
         switch screen {
         case .welcome: WelcomeView(model: model)
-        case .page(.cleanup): CleanupView(model: model, explore: explore) { page = nil }
-        case .page(.macChecks): HealthView()
         case .screen(let screen, let onOtherDisk):
             switch screen {
-            case .home: HomeView(model: model, go: go, explore: explore)
+            case .home: HomeView(model: model, go: show, explore: explore)
+            case .cleanup: CleanupView(model: model, explore: explore) { show(.home) }
             // Nothing to map before its first scan, which this offers.
-            case .map where onOtherDisk && model.selectedDiskInfo?.isScanned != true:
+            case .disk where onOtherDisk && model.selectedDiskInfo?.isScanned != true:
                 DriveFilesView(model: model, open: openFolder) { forgetting = $0 }
-            case .map: ExplorerView(model: model, explore: explore)
+            case .disk: ExplorerView(model: model, explore: explore)
             case .files where onOtherDisk: DriveFilesView(model: model, open: openFolder) { forgetting = $0 }
             case .files: FilesView(model: model, open: openFolder)
-            case .grew: GrewView(model: model, explore: explore)
+            case .growth: GrewView(model: model, explore: explore)
+            case .performance: SystemMonitorView(model: model)
+            case .health: HealthView()
             case .projects: ProjectsView(model: model, explore: explore)
             case .tools: ToolsView(model: model, explore: explore)
-            case .activity: SystemMonitorView(model: model)
             }
         }
     }
 
     /// File › Export… for what the window shows: the open folder's
-    /// children in Map, the largest folders in Files. Built where it's used
+    /// children in Disk, the largest folders in Big Files. Built where it's used
     /// (the More menu, the focused scene value), so the window doesn't
-    /// redraw as Map opens folders.
+    /// redraw as Disk opens folders.
     @MainActor
     fileprivate static func exportAction(model: AppModel, screen: Screen?,
                                          start: @escaping ([ExportRow], String) -> Void) -> ExportAction? {
         guard model.activeOverview != nil else { return nil }
         switch screen {
-        case .map:
+        case .disk:
             guard let folder = model.trail.last, !model.children.isEmpty else { return nil }
             let name = model.trail.count == 1 ? model.activeDiskName : folder.name
             return ExportAction(id: "map:\(model.activeDiskName):\(folder.id)", title: "Export Folder List…") {
@@ -326,62 +273,47 @@ struct RootView: View {
     /// E.g. Review Cleanup… in the menu bar item.
     private func showRequestedPane() {
         guard let requested = model.requestedPane else { return }
-        go(requested.destination)
+        show(requested.screen)
         model.requestedPane = nil
     }
 
     private func show(_ screen: Screen) {
         current = screen
-        lastShown[screen.area] = screen
-        page = nil
-        // Only Space shows other drives; Update and the sidebar's figures
-        // elsewhere are about the startup disk.
-        if screen.area != .space { Task { await model.selectDisk(.startup) } }
-    }
-
-    private func go(_ destination: Destination) {
-        if let screen = destination.screen { show(screen) }
-        page = destination.page
+        if !screen.followsDisk { Task { await model.selectDisk(.startup) } }
     }
 
     private func openFolder(_ id: Int64) {
         model.open(id)
-        show(.map)
+        show(.disk)
     }
 
     private func explore(_ path: String) {
         Task { await model.open(path: path) }
-        show(.map)
+        show(.disk)
     }
-
-    private var title: String { page?.rawValue ?? current.area.rawValue }
-
-    /// The screen Export looks at: none while a page covers it.
-    private var exportScreen: Screen? { page == nil ? current : nil }
 }
 
 // MARK: Toolbar subtitle
 
-/// Status, and which disk Space is showing once there's more than one to
+/// Status, and which disk is showing once there's more than one to
 /// choose from. A modifier, so the status changing twice a second during a
 /// scan redraws only this, not the window's screens.
 private struct StatusSubtitle: ViewModifier {
     let model: AppModel
-    let area: Area
-    let page: Page?
+    let screen: Screen
 
     func body(content: Content) -> some View {
         content.navigationSubtitle(subtitle)
     }
 
     private var subtitle: String {
-        switch page {
+        switch screen {
         case .cleanup: return "Tick what can go"
-        case .macChecks: return "Drive, security and package vulnerabilities"
-        case nil: break
+        case .health: return "Drive, security and package vulnerabilities"
+        case .performance, .projects, .tools: return ""
+        case .home: return model.statusLine(for: .startup)
+        case .disk, .files, .growth: break
         }
-        if area == .activity || area == .projects { return "" }
-        guard area == .space else { return model.statusLine(for: .startup) }
         let status = model.statusLine(for: model.selectedDisk)
         guard !model.sidebarDisks.isEmpty, !model.isScanning else { return status }
         return status.isEmpty ? model.activeDiskName : "\(model.activeDiskName) · \(status)"
@@ -446,7 +378,7 @@ private struct DropRelay: ViewModifier {
 /// A modifier, so the plan changing redraws only this, not RootView.
 private struct DockInset: ViewModifier {
     let model: AppModel
-    /// The Cleanup page is open, which shows the same and more.
+    /// The Clean Up page is open, which shows the same and more.
     let isCovered: Bool
     let open: () -> Void
 
@@ -515,52 +447,53 @@ private struct DockHost: View {
     }
 }
 
-/// The toolbar's way to the Cleanup page, a leaf so the plan changing
-/// redraws only it.
-private struct CleanupButton: View {
-    let model: AppModel
-    let isOpen: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            Label("Cleanup", systemImage: model.plan.isEmpty ? "tray" : "tray.full.fill")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .badge(model.plan.count)
-        .keyboardShortcut("l", modifiers: [.command, .option])
-        .disabled(!model.hasIndex)
-        .help(isOpen ? "Close Cleanup" : "Open Cleanup (\(model.plan.count) gathered)")
-    }
-}
-
 // MARK: Sidebar
 
 private struct Sidebar: View {
     let model: AppModel
-    @Binding var selection: Area?
+    @Binding var selection: Screen?
 
     var body: some View {
-        List(Area.allCases, selection: $selection) { area in
-            Label(area.rawValue, systemImage: area.symbol)
-                .modifier(UpdatesBadge(isOn: area == .projects))
-                .tag(area)
+        List(selection: $selection) {
+            ForEach(Screen.groups, id: \.screens) { group in
+                if let name = group.name {
+                    Section(name) { rows(group.screens) }
+                } else {
+                    rows(group.screens)
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) { SidebarFooter(model: model) }
     }
-}
 
-/// Homebrew updates Ballast already knows of, without asking the network.
-private struct UpdatesBadge: ViewModifier {
-    let isOn: Bool
-    private var tools: DeveloperToolsModel { .shared }
-
-    func body(content: Content) -> some View {
-        content.badge(isOn && tools.brewLoaded && tools.updateCount > 0 ? Text(tools.updateCount.formatted()) : nil)
+    private func rows(_ screens: [Screen]) -> some View {
+        ForEach(screens) { screen in
+            Label(screen.rawValue, systemImage: screen.symbol)
+                .modifier(SidebarBadge(model: model, screen: screen))
+                .tag(screen)
+        }
     }
 }
 
-/// Which disk Space shows, once there's more than one.
+/// What's gathered to clean, and Homebrew updates Ballast already knows of
+/// (without asking the network). A leaf, so a change redraws one row.
+private struct SidebarBadge: ViewModifier {
+    let model: AppModel
+    let screen: Screen
+    private var tools: DeveloperToolsModel { .shared }
+
+    private var count: Int {
+        switch screen {
+        case .cleanup: model.plan.count
+        case .tools: tools.brewLoaded ? tools.updateCount : 0
+        default: 0
+        }
+    }
+
+    func body(content: Content) -> some View { content.badge(count) }
+}
+
+/// Which disk the storage pages show, once there's more than one.
 private struct DiskPicker: View {
     let model: AppModel
     let forget: (Disk) -> Void
@@ -582,7 +515,7 @@ private struct DiskPicker: View {
             Label(model.activeDiskName, systemImage: model.selectedDiskInfo?.isRemovable == true ? "externaldrive" : "internaldrive")
                 .labelStyle(.titleAndIcon)
         }
-        .help("Choose which disk Space shows")
+        .help("Choose which disk to look at")
     }
 
     private func detail(_ disk: Disk) -> String {
@@ -640,7 +573,7 @@ private struct ScanControls: View {
     }
 }
 
-/// The More menu's Export item, a leaf so Map opening folders redraws
+/// The More menu's Export item, a leaf so Disk opening folders redraws
 /// only it, not the toolbar's scan controls.
 private struct ExportMenuItem: View {
     let model: AppModel

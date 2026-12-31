@@ -64,7 +64,7 @@ struct DataSettingsView: View {
             } header: {
                 Text("History")
             } footer: {
-                Text("The free space chart and What grew in Space › Grew. Ballast records free space when it updates and after each cleanup, and the size of every folder over 20 MB once a day, kept for 90 days.")
+                Text("The free space chart and What grew in Growth. Ballast records free space when it updates and after each cleanup, and the size of every folder over 20 MB once a day, kept for 90 days.")
             }
 
             Section {

@@ -257,7 +257,7 @@ extension Safety.Level {
     }
 }
 
-/// ⊕ / ✓ / ⛔ button that adds an item to the Cleanup page.
+/// ⊕ / ✓ / ⛔ button that adds an item to the Clean Up page.
 struct ListToggle: View {
     let item: PlanItem?
     let isOn: Bool
@@ -272,8 +272,8 @@ struct ListToggle: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .help(isOn ? "Remove from Cleanup" : "Add to Cleanup")
-            .accessibilityLabel(isOn ? "Remove \(item.name) from Cleanup" : "Add \(item.name) to Cleanup")
+            .help(isOn ? "Remove from Cleanup" : "Add to Clean Up")
+            .accessibilityLabel(isOn ? "Remove \(item.name) from Cleanup" : "Add \(item.name) to Clean Up")
         } else {
             // Protected or not removable: no control. The reason is in the
             // row's context menu.

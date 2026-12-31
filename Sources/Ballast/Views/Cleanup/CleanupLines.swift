@@ -1,6 +1,6 @@
 import Foundation
 
-/// The kinds of things the Cleanup page can be narrowed to.
+/// The kinds of things the Clean Up page can be narrowed to.
 enum CleanupSection: String, CaseIterable, Hashable, Identifiable {
     case caches, artifacts, media, stale, developer, appData, personal
 

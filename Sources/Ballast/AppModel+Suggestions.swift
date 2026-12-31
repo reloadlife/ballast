@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Helpers for the Cleanup page and the dock. Computed only: the model's
+/// Helpers for the Clean Up page and the dock. Computed only: the model's
 /// stored state stays in AppModel.swift.
 extension AppModel {
     /// Whether cleaning something already on the list also cleans `path`
@@ -66,14 +66,14 @@ extension AppModel {
         await cleanPlan(permanently: false, reviewedIDs: Set(folders.map(\.target.path)))
     }
 
-    /// The Cleanup page with everything ready ticked.
+    /// The Clean Up page with everything ready ticked.
     func reviewEverythingReady() {
         dismissCleanReport()
         for result in safeSuggestions where !isPlannedOrCovered(result.target.path) { toggle(result) }
         requestedPane = .cleanup
     }
 
-    /// The Cleanup page, narrowed to one kind of thing.
+    /// The Clean Up page, narrowed to one kind of thing.
     func openCleanup(_ section: CleanupSection? = nil) {
         requestedCleanupSection = section
         requestedPane = .cleanup

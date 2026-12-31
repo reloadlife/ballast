@@ -172,7 +172,7 @@ enum CleanMethod: String, TelemetryToken {
 }
 
 enum CleanSource: String, TelemetryToken {
-    /// The Cleanup page.
+    /// The Clean Up page.
     case manual
     /// Auto-clean rules: the daily background run or Clean Now in Settings.
     case autoClean = "auto_clean"
@@ -420,7 +420,7 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
         case .itemCount: "Items cleaned, as a range"
         case .freed: "Size of what was cleaned, as a range"
         case .method: "Moved to the Trash or deleted"
-        case .source: "The Cleanup page, auto-clean or Shortcuts"
+        case .source: "The Clean Up page, auto-clean or Shortcuts"
         case .section: "Which Cleanup or Files section"
         case .widgetSize: "Which widget size"
         case .setting: "Which setting"

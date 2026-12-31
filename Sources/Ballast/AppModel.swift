@@ -11,7 +11,7 @@ struct Refusal: Identifiable {
     let reason: String
 }
 
-/// What a finished cleanup did, shown in the Cleanup page.
+/// What a finished cleanup did, shown in the Clean Up page.
 struct CleanReport: Sendable {
     let outcomes: [CleanOutcome]
     /// Measured change in free space.
@@ -343,7 +343,7 @@ final class AppModel {
     private(set) var folderFiles: [LargeFile]?
 
 
-    /// The Cleanup page, in the order items were added.
+    /// The Clean Up page, in the order items were added.
     private(set) var plan: [PlanItem] = [] {
         didSet { plannedPaths = Set(plan.map(\.path)) }
     }
@@ -351,7 +351,7 @@ final class AppModel {
     /// A screen the main window should switch to, e.g. from the menu bar
     /// item; RootView clears it once shown.
     var requestedPane: Pane?
-    /// What the Cleanup page should narrow to; it clears this once applied.
+    /// What the Clean Up page should narrow to; it clears this once applied.
     var requestedCleanupSection: CleanupSection?
     /// The part of Files to scroll to; it clears this once shown.
     var requestedFiles: SuggestionSectionID?
@@ -1095,7 +1095,7 @@ final class AppModel {
         makeItem(name: name, path: path, bytes: bytes, action: .remove, isDirectory: true)
     }
 
-    /// List item for a folder found via disk-wide search in Map.
+    /// List item for a folder found via disk-wide search in Disk.
     func listItem(for hit: SearchHit) -> PlanItem {
         makeItem(name: hit.row.name, path: hit.path, bytes: hit.row.total, action: .remove, isDirectory: true)
     }
@@ -1858,7 +1858,7 @@ final class AppModel {
         duplicateKeep[group.id] ?? group.suggestedKeep
     }
 
-    /// Picks the copy to keep. It comes off the Cleanup page if it was on
+    /// Picks the copy to keep. It comes off the Clean Up page if it was on
     /// it, so the list never holds every copy.
     func keep(_ path: String, in group: DuplicateGroup) {
         duplicateKeep[group.id] = path
@@ -2031,7 +2031,7 @@ final class AppModel {
 
     // MARK: Explorer
 
-    /// Opens a folder in Map. The latest request wins, so a slow
+    /// Opens a folder in Disk. The latest request wins, so a slow
     /// load can't overwrite a newer one.
     func open(_ id: Int64) {
         exploreRequest += 1
@@ -2057,7 +2057,7 @@ final class AppModel {
         if let id = await explorerReader?.deepest(volumePath) { open(id) }
     }
 
-    /// Opens a folder in Map from another screen, e.g. the Cleanup page.
+    /// Opens a folder in Map from another screen, e.g. the Clean Up page.
     func showInExplorer(_ path: String) {
         Task { await open(path: path) }
         requestedPane = .explorer

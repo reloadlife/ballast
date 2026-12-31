@@ -5,7 +5,7 @@ import Foundation
 // Shortcuts, Siri and Spotlight actions. They run in the app's process: the
 // system launches Ballast if it isn't running. Each is a thin layer over
 // what the app already does, with the same safety checks; nothing here
-// cleans more than the Cleanup page or your auto-clean rules would.
+// cleans more than the Clean Up page or your auto-clean rules would.
 //
 // scripts/bundle.sh extracts their metadata (Metadata.appintents) from the
 // compiler's const values, the way Xcode does; without it the system never
@@ -232,9 +232,9 @@ extension Pane: AppEnum {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Screen"
     static let caseDisplayRepresentations: [Pane: DisplayRepresentation] = [
         .overview: DisplayRepresentation(title: "Home", image: .init(systemName: "house")),
-        .explorer: DisplayRepresentation(title: "Space", image: .init(systemName: "internaldrive")),
-        .cleanup: DisplayRepresentation(title: "Cleanup", image: .init(systemName: "tray.full")),
-        .monitor: DisplayRepresentation(title: "Activity", image: .init(systemName: "waveform.path.ecg")),
+        .explorer: DisplayRepresentation(title: "Disk", image: .init(systemName: "internaldrive")),
+        .cleanup: DisplayRepresentation(title: "Clean Up", image: .init(systemName: "tray.full")),
+        .monitor: DisplayRepresentation(title: "Performance", image: .init(systemName: "waveform.path.ecg")),
         .health: DisplayRepresentation(title: "Health", image: .init(systemName: "heart.text.clipboard")),
         .homebrew: DisplayRepresentation(title: "Tools", image: .init(systemName: "hammer")),
         .worktrees: DisplayRepresentation(title: "Projects", image: .init(systemName: "folder")),

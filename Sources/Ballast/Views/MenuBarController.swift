@@ -231,7 +231,7 @@ final class MenuBarController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
-        let monitorItem = NSMenuItem(title: "Open Activity", action: #selector(menuOpenMonitor), keyEquivalent: "")
+        let monitorItem = NSMenuItem(title: "Open Performance", action: #selector(menuOpenMonitor), keyEquivalent: "")
         monitorItem.target = self
         menu.addItem(monitorItem)
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Shared pieces for the tool screens (Mac Checks, Tools, Projects), and
+// Shared pieces for the tool screens (Health, Tools, Projects), and
 // the page layout most screens use.
 // They take plain values, so the snapshot tests can render them.
 

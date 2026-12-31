@@ -18,9 +18,9 @@ struct Finding: Identifiable, Equatable, Sendable {
     }
 
     enum Action: Equatable, Sendable {
-        /// The Cleanup page, with everything ready ticked.
+        /// The Clean Up page, with everything ready ticked.
         case reviewReady
-        /// The Cleanup page as it is: something there waits on the user.
+        /// The Clean Up page as it is: something there waits on the user.
         case reviewWaiting
         case emptyTrash
         case startApp(String)

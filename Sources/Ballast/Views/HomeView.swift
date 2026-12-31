@@ -5,7 +5,7 @@ import SwiftUI
 /// of how much they matter, each with the one thing to do about it.
 struct HomeView: View {
     let model: AppModel
-    let go: (Destination) -> Void
+    let go: (Screen) -> Void
     let explore: (String) -> Void
 
     @State private var showingSystemData = false
@@ -37,6 +37,15 @@ struct HomeView: View {
         let open = all.filter { !dismissals.hides($0) }
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
+                // First, so it's on screen when it says sharing starts.
+                if model.showsUsageNotice {
+                    UsageDataNotice(model: model)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .chartSurface(radius: Theme.Radius.row)
+                        .transition(.opacity.animation(Motion.exit))
+                }
+
                 StorageHeader(name: Paths.volumeName, detail: "\(shown.used.bytes) of \(shown.total.bytes) used",
                               free: shown.free, total: shown.total, segments: shown.segments, drain: shown.drain,
                               isLow: model.isLowOnSpace, systemData: { showingSystemData = true },
@@ -50,15 +59,7 @@ struct HomeView: View {
                              bringBack: { Motion.with(Motion.layout) { savedDismissals = Data() } })
 
                 MacChecksLine(report: HealthModel.shared.local, isChecking: HealthModel.shared.checkingLocal) {
-                    go(Destination(.home, page: .macChecks))
-                }
-
-                if model.showsUsageNotice {
-                    UsageDataNotice(model: model)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .chartSurface(radius: Theme.Radius.row)
-                        .transition(.opacity.animation(Motion.exit))
+                    go(.health)
                 }
             }
             .frame(maxWidth: Theme.Space.columnMax, alignment: .leading)
@@ -87,15 +88,15 @@ struct HomeView: View {
         model.telemetry.recordOncePerRun(.findingActedOn(finding.kind, .acted))
         switch finding.action {
         case .reviewReady: Motion.with(Motion.feedback) { model.reviewEverythingReady() }
-        case .reviewWaiting: go(Destination(page: .cleanup))
+        case .reviewWaiting: go(.cleanup)
         case .emptyTrash: confirmingEmptyTrash = true
         case .startApp(let name): AppOpener.open(name, fallback: "/Applications")
         case .installers: files(.installers)
         case .unusedApps: files(.unusedApps)
         case .largestFiles: files(nil)
-        case .growth: go(Destination(.grew))
-        case .macChecks: go(Destination(.home, page: .macChecks))
-        case .activity: go(Destination(.activity))
+        case .growth: go(.growth)
+        case .macChecks: go(.health)
+        case .activity: go(.performance)
         case .fullDiskAccess: Access.openFullDiskAccessSettings()
         case .rescanLocked: Task { await model.rescanLocked() }
         case .adminScan: Task { await model.rescanLockedAsAdmin() }
@@ -104,7 +105,7 @@ struct HomeView: View {
 
     private func files(_ section: SuggestionSectionID?) {
         model.requestedFiles = section
-        go(Destination(.files))
+        go(.files)
     }
 
     private func dismiss(_ finding: Finding) {
@@ -266,7 +267,7 @@ private struct FindingRow: View {
     }
 }
 
-/// Everything that passed, folded into one line that opens Mac checks.
+/// Everything that passed, folded into one line that opens Health.
 struct MacChecksLine: View {
     let report: LocalHealthReport?
     let isChecking: Bool
@@ -307,8 +308,8 @@ struct MacChecksLine: View {
         }
         .buttonStyle(.plain)
         .chartSurface()
-        .help("Open Mac Checks")
-        .accessibilityHint("Opens Mac Checks")
+        .help("Open Health")
+        .accessibilityHint("Opens Health")
     }
 }
 
@@ -351,7 +352,7 @@ extension Finding.Action {
         case .growth: "Show What Grew"
         case .largestFiles: "Show Largest Files"
         case .macChecks: "Show Checks"
-        case .activity: "Show Activity"
+        case .activity: "Show Performance"
         case .fullDiskAccess: "Open Settings"
         case .rescanLocked: "Scan Them"
         case .adminScan: "Scan as Admin…"

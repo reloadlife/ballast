@@ -63,10 +63,11 @@ struct CleanupCommands: Commands {
     }
 }
 
-/// File › Export… and Edit › Find Folder…, acting on the frontmost window.
+/// File › Export…, Edit › Find Folder… and the Go menu, acting on the frontmost window.
 struct FolderCommands: Commands {
     @FocusedValue(\.exportAction) private var export
     @FocusedValue(\.findAction) private var find
+    @FocusedValue(\.goAction) private var go
 
     var body: some Commands {
         CommandGroup(replacing: .importExport) {
@@ -78,6 +79,13 @@ struct FolderCommands: Commands {
             Button("Find Folder…") { find?.perform() }
                 .keyboardShortcut("f")
                 .disabled(find == nil)
+        }
+        CommandMenu("Go") {
+            ForEach(Array(Screen.allCases.enumerated()), id: \.element) { index, screen in
+                Button(screen.rawValue) { go?.perform(screen) }
+                    .keyboardShortcut(KeyEquivalent(Character("\((index + 1) % 10)")))
+            }
+            .disabled(go == nil)
         }
     }
 }

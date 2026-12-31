@@ -46,7 +46,7 @@ struct KnowledgeEntry: Sendable, Hashable, Identifiable {
     /// search index, analysis caches) that may be cleaned when the app is quit.
     var allowInsideLibraryBundle = false
 
-    /// The verdict's reason, in the words shown in the Cleanup page.
+    /// The verdict's reason, in the words shown in the Clean Up page.
     var reason: String {
         [name + ".", regenerates, guidance].compactMap { $0 }.joined(separator: " ")
     }

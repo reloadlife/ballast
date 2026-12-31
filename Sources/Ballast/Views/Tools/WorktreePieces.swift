@@ -9,7 +9,7 @@ struct WorktreeRow: View {
     let state: DeveloperToolsModel.WorktreeState
     /// Build folders are being looked for in some worktree.
     var isFindingBuildFiles = false
-    /// Work the user started (a scan or cleanup) holds the Cleanup page.
+    /// Work the user started (a scan or cleanup) holds the Clean Up page.
     var isBusy = false
     var clean: () -> Void = {}
     var remove: () -> Void = {}
@@ -49,7 +49,7 @@ struct WorktreeRow: View {
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .disabled(cleanDisabledReason != nil)
-                    .help(cleanDisabledReason ?? "Find this worktree's ignored build folders and add them to Cleanup")
+                    .help(cleanDisabledReason ?? "Find this worktree's ignored build folders and add them to Clean Up")
                 Button("Remove Worktree…", role: .destructive, action: remove)
                     .buttonStyle(.borderless)
                     .controlSize(.small)

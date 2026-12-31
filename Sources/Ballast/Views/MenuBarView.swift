@@ -283,7 +283,7 @@ struct MenuBarContent: View {
                 GhostIconButton(
                     symbol: "arrow.up.left.and.arrow.down.right",
                     active: false,
-                    help: "Open Activity",
+                    help: "Open Performance",
                     action: { openPane(.monitor) }
                 )
             }
@@ -999,7 +999,7 @@ struct MenuBarContent: View {
             footerIconButton(symbol: "macwindow", label: "Ballast", help: "Open Ballast") {
                 openPane(.overview)
             }
-            footerIconButton(symbol: "waveform.path.ecg", label: "Activity", help: "Open Activity") {
+            footerIconButton(symbol: "waveform.path.ecg", label: "Performance", help: "Open Performance") {
                 openPane(.monitor)
             }
             Spacer()

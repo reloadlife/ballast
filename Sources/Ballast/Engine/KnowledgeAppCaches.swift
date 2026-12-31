@@ -103,7 +103,7 @@ actor InstalledBundles {
     }
 }
 
-/// Something for the Cleanup page, before its safety verdict is worked
+/// Something for the Clean Up page, before its safety verdict is worked
 /// out (off the main thread, with `PlanItem.assess`).
 struct PlanCandidate: Sendable, Hashable {
     let name: String
@@ -121,7 +121,7 @@ struct AppCacheFolder: Identifiable, Sendable, Hashable {
     let bytes: Int64
     /// The knowledge entry describing it, when there is one.
     let knowledgeID: String?
-    /// How the Cleanup page frees it: emptied in place where the knowledge
+    /// How the Clean Up page frees it: emptied in place where the knowledge
     /// base says so, otherwise removed.
     var action: CleanAction = .remove
     /// The Suggestions entry that already cleans it, by path (every app's
@@ -130,7 +130,7 @@ struct AppCacheFolder: Identifiable, Sendable, Hashable {
     var coveredBy: String? = nil
     var id: String { path }
 
-    /// The Cleanup page row's name: "Slack: Cache", or the label itself
+    /// The Clean Up page row's name: "Slack: Cache", or the label itself
     /// when it already says whose it is ("Spotify's cache").
     func title(appName: String) -> String {
         label.localizedCaseInsensitiveContains(appName) ? label : "\(appName): \(label)"

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Rows of the Cleanup page and Files, as views that take plain values (and closures for
+// Rows of the Clean Up page and Files, as views that take plain values (and closures for
 // what they do), so they render in previews and snapshot tests. Every
 // row ends on the byte column; every row that shows a location has
 // "What is this?" with the row's own verdict.
@@ -307,7 +307,7 @@ struct CleanupFold<Rows: View>: View {
 
 /// Groups related multi-item cleaner suggestions (Telegram, Claude, T3 Code,
 /// Photos, Codex, Cursor, AgentHarness, Xcode, Android, AI Models, Docker)
-/// so the Cleanup page stays short.
+/// so the Clean Up page stays short.
 enum CleanerGroup {
     static func family(for result: ScanResult) -> (id: String, title: String, symbol: String)? {
         let name = result.target.name

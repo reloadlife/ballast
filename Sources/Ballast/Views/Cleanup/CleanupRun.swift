@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// What the Cleanup page shows once Clean is pressed: the run, then what
+// What the Clean Up page shows once Clean is pressed: the run, then what
 // came of it. Views that take plain values, so they render in snapshots.
 
 // MARK: Working

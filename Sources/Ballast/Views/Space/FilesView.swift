@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Folders, files and apps worth a look: the largest ones, copies of the
 /// same file, leftover installers and apps nobody opens. What's added here
-/// gathers in the dock and is cleaned on the Cleanup page.
+/// gathers in the dock and is cleaned on the Clean Up page.
 struct FilesView: View {
     let model: AppModel
     let open: (Int64) -> Void
