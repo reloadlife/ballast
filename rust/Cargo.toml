@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ballast-core", "crates/ballast-cli"]
+members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-ffi"]
 
 [workspace.package]
 version = "0.11.0"

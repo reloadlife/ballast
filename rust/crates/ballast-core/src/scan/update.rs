@@ -146,8 +146,7 @@ fn locked(target: &IndexTarget, job: &Job, replay: &mut Replay) -> Result<usize>
 pub(super) fn rescan(target: &IndexTarget, folders: &[String], title: &str, job: &Job) -> Result<()> {
     // A cleanup shouldn't sit behind a whole scan: the change log catches
     // the next update up on whatever this leaves out.
-    let limit = if job.wait { Duration::from_secs(60) } else { Duration::ZERO };
-    let _lock = IndexLock::acquire_within(&target.index, job, limit)?;
+    let _lock = IndexLock::acquire_within(&target.index, job, Duration::from_secs(60))?;
     let throttle = Throttle::default();
     let send = |status: ScanStatus| {
         if throttle.ready() {

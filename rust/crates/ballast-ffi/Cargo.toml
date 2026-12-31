@@ -1,0 +1,24 @@
+[package]
+name = "ballast-ffi"
+description = "Ballast's engine behind a C interface, for the Mac app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# The app links the static library; the tests here use the Rust one.
+crate-type = ["staticlib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ballast-core = { path = "../ballast-core" }
+rusqlite = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
