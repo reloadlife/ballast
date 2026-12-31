@@ -105,6 +105,9 @@ pub struct WalkOptions<'a> {
     pub progress: &'a (dyn Fn(WalkProgress) + Sync),
     /// Carries counted hard links across walks.
     pub links: Option<&'a HardLinks>,
+    /// Set when something is dated more than a day ahead, so that `newest`
+    /// can't be trusted.
+    pub odd_dates: Option<&'a AtomicBool>,
     /// Other devices the walk may enter: on Linux, a home folder that is its
     /// own partition is still part of "this computer".
     pub also: &'a [u64],
@@ -121,6 +124,7 @@ impl Default for WalkOptions<'_> {
             cancelled: &|| false,
             progress: &|_| {},
             links: None,
+            odd_dates: None,
             also: &[],
         }
     }
@@ -283,7 +287,7 @@ impl<'a> Walk<'a> {
             EntryKind::File { bytes: allocated, size, modified, link, inode, regular } => {
                 files += 1;
                 bytes += allocated;
-                let modified = plausible(modified);
+                let modified = self.plausible(modified);
                 if let Some((device, inode)) = link {
                     if cfg!(windows) {
                         // NTFS doesn't say which files have several names, so
@@ -317,7 +321,7 @@ impl<'a> Walk<'a> {
         });
         let (own, modified) = outcome.meta;
         record.own += own;
-        record.newest = record.newest.max(plausible(modified));
+        record.newest = record.newest.max(self.plausible(modified));
         record.err = outcome.err;
         shard.records.push(record);
         drop(shard);
@@ -328,6 +332,16 @@ impl<'a> Walk<'a> {
         if self.throttle.ready() {
             (options.progress)(WalkProgress { dirs, files, bytes, path: folder.path.to_string_lossy().into_owned() });
         }
+    }
+
+    fn plausible(&self, time: i64) -> i64 {
+        let kept = plausible(time);
+        if kept != time
+            && let Some(odd) = self.options.odd_dates
+        {
+            odd.store(true, Ordering::Relaxed);
+        }
+        kept
     }
 
     fn spawn<'s>(&'s self, scope: &rayon::Scope<'s>, folder: Pending) {

@@ -93,7 +93,9 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
 - **Growth writes only sizes that changed**, not the whole day's list again.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
-- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
+- **Auto-clean looks at each project on the disk** once, right before its first folder goes: the index only proposes. It leaves a project alone when nobody can tell when it last changed: something in it is dated more than a day ahead, can't be read or is on another disk. Changes in excluded folders count too. The Swift app goes by the index alone, where a date in the future counts as none and excluded folders are missing, so it can take a project in use for an old one.
+- **A yes to auto-clean covers what was shown**, and how: a folder whose rule changed in the meantime stays.
+- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old. Without Full Disk Access on macOS it does the same and leaves the index alone.
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
 - **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.

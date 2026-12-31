@@ -139,6 +139,7 @@ impl IndexTarget {
             cancelled: &|| job.cancel.is_set(),
             progress,
             links,
+            odd_dates: None,
             also: &self.also(),
         };
         walk(path, &options, emit)
