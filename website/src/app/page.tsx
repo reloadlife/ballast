@@ -142,11 +142,11 @@ export default function Home() {
             <dl className="figures">
               <div>
                 <dt>as fast as Ballast’s earlier engine, for a whole disk</dt>
-                <dd>1.7 to 2.3×</dd>
+                <dd>1.4 to 2.3×</dd>
               </div>
               <div>
-                <dt>of memory at its highest, for 410,000 folders</dt>
-                <dd>103 MB</dd>
+                <dt>your processor’s cores at most, so you can keep working</dt>
+                <dd>Half</dd>
               </div>
               <div>
                 <dt>written to your disk by a full scan, once</dt>
@@ -154,10 +154,9 @@ export default function Home() {
               </div>
             </dl>
             <p className="fine">
-              From three scans of a virtual M1 Mac’s disk with 1.8 million
-              files. Yours will differ. The earlier engine used less memory, 33
-              to 37 MB. A hard drive is read by one thread, and at most half
-              the processor’s cores are used.
+              From six scans of a virtual M1 Mac’s disk with 1.8 million
+              files. Yours will differ. A hard drive is read by one thread, so
+              its head doesn’t jump around.
             </p>
           </div>
         </div>
@@ -168,8 +167,8 @@ export default function Home() {
           <h2>Now on Linux and Windows, too.</h2>
           <p>
             An app of its own and the <code>ballast</code> command, for 64-bit
-            Linux and Windows. It’s a preview: it passes its tests on both, but
-            hardly anyone has used it on their own computer yet.
+            Linux and Windows. This is the first preview, and we’d love to
+            hear how it runs on yours.
           </p>
         </div>
         <AppGallery />

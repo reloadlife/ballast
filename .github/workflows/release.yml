@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 75
     env:
       VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
-      BUILD_NUMBER: ${{ github.run_number }}
       # Signing and notarization switch on when these secrets exist:
       #   MACOS_CERTIFICATE_P12   base64 of a "Developer ID Application" .p12
       #   MACOS_CERTIFICATE_PASSWORD
@@ -107,6 +106,12 @@ jobs:
             echo "::notice::No Resources/telemetry.json or POSTHOG_API_KEY, so this build can't share usage data (it never asks). See README › Releasing."
           fi
 
+      # Sparkle offers an update only when its build number is higher than the
+      # installed app's. The date comes first, so that a copy built by hand
+      # with a number of its own doesn't count as newer than every release.
+      - name: Number the build
+        run: echo "BUILD_NUMBER=$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_ENV"
+
       - name: Build app bundle
         run: |
           VERSION="${VERSION#v}" ./scripts/bundle.sh
@@ -188,7 +193,7 @@ jobs:
       # In-app updates read https://github.com/reloadlife/ballast/releases/latest/download/appcast.xml,
       # which GitHub always serves from the newest release. So each release's
       # appcast only lists itself: older ones are never read again. Sparkle
-      # compares CFBundleVersion (the run number, always rising), and checks
+      # compares CFBundleVersion (the date and run number, always rising), and checks
       # Ballast.zip against the EdDSA signature generate_appcast adds.
       - name: Generate appcast
         if: github.ref_type == 'tag' && env.HAS_SPARKLE_KEY == 'true'

@@ -39,6 +39,19 @@ pub fn home_from_user_database() -> Option<String> {
     }
 }
 
+/// Hands memory that was freed back to the system. Allocators keep it for
+/// later, and SQLite has a heap of its own on a Mac: what a big scan needed
+/// would stay taken while the index is saved, and after it.
+pub(crate) fn release_freed_memory() {
+    #[cfg(target_os = "macos")]
+    macos::release_freed_memory();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: only looks at the allocator's own free lists, under its locks.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// This account's number; 0 on Windows, which has none.
 pub fn user_id() -> u32 {
     #[cfg(unix)]

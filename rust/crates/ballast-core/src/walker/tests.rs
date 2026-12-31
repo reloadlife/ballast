@@ -106,6 +106,48 @@ fn lists_large_files_and_still_counts_them() {
     assert!(nodes[1].large[0].modified > 1_600_000_000);
 }
 
+/// Big ones are listed by name, so which name it is has to be settled too.
+#[cfg(unix)]
+#[test]
+fn a_large_linked_file_is_listed_where_it_counts() {
+    let tree = Tree::new(&[("b/z", 300_000), ("a/x/keep", 10), ("c/small", 3000)]);
+    let at = |path: &str| tree.0.path().join(path);
+    for name in ["a/x/two", "a/x/one", "c/last"] {
+        fs::hard_link(at("b/z"), at(name)).unwrap();
+    }
+    fs::hard_link(at("c/small"), at("b/small")).unwrap();
+    for threads in [1, 4] {
+        let nodes =
+            tree.walk(&WalkOptions { large_files: 100_000, threads: Threads::Exactly(threads), ..Default::default() });
+        let tell =
+            |n: &WalkNode| (n.name.clone(), n.own_files, n.large.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+        let found: Vec<_> = nodes[1..].iter().map(tell).collect();
+        let none = Vec::new();
+        assert_eq!(
+            found,
+            [
+                ("a".into(), 0, none.clone()),
+                ("x".into(), 2, vec!["one".to_owned()]),
+                ("b".into(), 1, none.clone()),
+                ("c".into(), 0, none),
+            ]
+        );
+        assert_eq!((nodes[0].files, nodes[0].total), (3, nodes.iter().map(|n| n.own).sum()));
+    }
+}
+
+/// Dates before 1970 and errors survive the small records.
+#[cfg(unix)]
+#[test]
+fn old_dates_count_as_none() {
+    let tree = Tree::new(&[("a/f", 10)]);
+    let old = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86_400);
+    for path in ["a/f", "a"] {
+        fs::File::open(tree.0.path().join(path)).unwrap().set_modified(old).unwrap();
+    }
+    assert_eq!(tree.walk(&WalkOptions::default())[1].newest, 0);
+}
+
 #[test]
 fn links_are_shared_between_walks() {
     let tree = Tree::new(&[("a/f", 50_000)]);

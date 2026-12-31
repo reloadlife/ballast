@@ -5,8 +5,9 @@
 //!   make its head seek. Reading a folder doesn't update its access time
 //!   where the system lets us say so, so a scan writes nothing.
 //! - **CPU:** threads are capped (see [`Threads`]), small walks start none.
-//! - **Memory:** one 40-byte record and the name per folder. Files are
-//!   counted and dropped; only large ones and hard links are kept.
+//! - **Memory:** one 24-byte record and the name per folder, and 16 bytes for
+//!   each name of a hard-linked file. Other files are counted and dropped;
+//!   only large ones are kept.
 //!
 //! The result doesn't depend on which thread got where first: folders are
 //! numbered in path order, and a hard-linked file counts in the first folder
@@ -36,6 +37,7 @@ pub use links::HardLinks;
 
 use crate::exclusions::Exclusions;
 use crate::files::{LARGE_FILE_THRESHOLD, WalkFile};
+use crate::pages::{Pages, Table};
 use crate::sharing::Identity;
 use crate::sync::{Throttle, unix_now};
 use crate::{Error, Result, paths, platform};
@@ -167,30 +169,53 @@ pub(crate) enum EntryKind<'a> {
 
 // MARK: Records
 
-/// A folder while walking. 40 bytes; the name is in its block's `names`, and
+/// A folder while walking. 24 bytes; its name is in its block's `names`, and
 /// its id says which block and where in it.
 struct Record {
+    own: i64,
     parent: u32,
     files: u32,
-    own: i64,
-    newest: i64,
+    /// Unix seconds. [`plausible`] keeps the future out, so they fit.
+    newest: u32,
+    /// Where the name starts. It ends where the next folder's does.
     name_at: u32,
-    name_len: u32,
-    err: i32,
+}
+
+impl Record {
+    fn saw(&mut self, modified: i64) {
+        self.newest = self.newest.max(seconds(modified));
+    }
+}
+
+/// As far as 2106. Earlier than 1970 is as good as never.
+fn seconds(time: i64) -> u32 {
+    time.clamp(0, u32::MAX as i64) as u32
 }
 
 /// Folders one thread found one after another. Blocks stay where they were
 /// filled: a table that grows, or is put together from several, is in memory
 /// twice while it's copied.
-#[derive(Default)]
 struct Block {
-    names: String,
-    records: Vec<Record>,
+    names: Table<u8>,
+    records: Table<Record>,
+    /// The few that couldn't be read, by place, and why.
+    errors: Vec<(u32, i32)>,
+}
+
+impl Default for Block {
+    fn default() -> Self {
+        Self { names: Table::new_in(Pages), records: Table::new_in(Pages), errors: Vec::new() }
+    }
 }
 
 impl Block {
-    fn name(&self, at: u32, len: u32) -> &str {
-        &self.names[at as usize..(at + len) as usize]
+    /// As bytes, which sort like the text they are.
+    fn name(&self, place: usize) -> &[u8] {
+        let end = self.records.get(place + 1).map_or(self.names.len(), |next| next.name_at as usize);
+        &self.names[self.records[place].name_at as usize..end]
+    }
+    fn error(&self, place: usize) -> i32 {
+        self.errors.binary_search_by_key(&(place as u32), |e| e.0).map_or(0, |at| self.errors[at].1)
     }
 }
 
@@ -208,29 +233,85 @@ impl Folders {
     fn get_mut(&mut self, id: u32) -> &mut Record {
         &mut self.0[id as usize / BLOCK].records[id as usize % BLOCK]
     }
-    fn name(&self, id: u32) -> &str {
-        let record = self.get(id);
-        self.0[id as usize / BLOCK].name(record.name_at, record.name_len)
+    fn name(&self, id: u32) -> &[u8] {
+        self.0[id as usize / BLOCK].name(id as usize % BLOCK)
     }
-    /// The name of a linked file; it's kept beside its folder's.
-    fn link_name(&self, link: &LinkRecord) -> &str {
-        self.0[link.dir as usize / BLOCK].name(link.name_at, link.name_len)
+    fn error(&self, id: u32) -> i32 {
+        self.0[id as usize / BLOCK].error(id as usize % BLOCK)
     }
     fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.0.iter().enumerate().flat_map(|(at, block)| (0..block.records.len()).map(move |i| (at * BLOCK + i) as u32))
     }
 }
 
-/// A file with more than one name, as one folder saw it.
-struct LinkRecord {
-    device: u64,
+/// One name of a file that has several. A disk can hold more of these than
+/// folders, so this is all that's kept: the first folder in path order that
+/// names a file is the one it counts in, and [`LinkRun`] says the folder.
+struct Link {
     inode: u64,
+    /// Allocated, in units of [`UNIT`].
+    units: u32,
+    modified: u32,
+}
+
+/// What file systems count allocated space in.
+const UNIT: i64 = 512;
+
+/// The linked names one folder has, one after another in `Links`.
+struct LinkRun {
     dir: u32,
-    bytes: i64,
-    size: i64,
-    modified: i64,
-    name_at: u32,
-    name_len: u32,
+    start: u32,
+    len: u16,
+    /// Which of the thread's `devices`.
+    device: u16,
+}
+
+/// Linked names one thread found. In pieces, for the same reason as [`Block`].
+struct Links {
+    pieces: Vec<Table<Link>>,
+    runs: Table<LinkRun>,
+    devices: Vec<u64>,
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        Self { pieces: Vec::new(), runs: Table::new_in(Pages), devices: Vec::new() }
+    }
+}
+
+impl Links {
+    fn push(&mut self, dir: u32, device: u64, link: Link) {
+        if self.pieces.last().is_none_or(|piece| piece.len() == BLOCK) {
+            self.pieces.push(Table::new_in(Pages));
+        }
+        let start = ((self.pieces.len() - 1) * BLOCK + self.pieces[self.pieces.len() - 1].len()) as u32;
+        self.pieces.last_mut().expect("just made").push(link);
+        match self.runs.last_mut() {
+            Some(run) if run.dir == dir && self.devices[run.device as usize] == device && run.len < u16::MAX => {
+                run.len += 1;
+            }
+            _ => {
+                let known = self.devices.iter().position(|d| *d == device);
+                let at = known.unwrap_or_else(|| {
+                    self.devices.push(device);
+                    self.devices.len() - 1
+                });
+                self.runs.push(LinkRun { dir, start, len: 1, device: at as u16 });
+            }
+        }
+    }
+
+    fn of(&self, run: &LinkRun) -> impl Iterator<Item = &Link> {
+        (run.start as usize..run.start as usize + run.len as usize).map(|at| &self.pieces[at / BLOCK][at % BLOCK])
+    }
+}
+
+/// A name of a linked file that is listed by name, or whose size [`Link`] has
+/// no room for.
+struct LargeLink {
+    device: u64,
+    dir: u32,
+    file: WalkFile,
 }
 
 /// What one thread found.
@@ -239,7 +320,8 @@ struct Shard {
     /// The number of the block being filled, and the block.
     filling: Option<(u32, Block)>,
     full: Vec<(u32, Block)>,
-    links: Vec<LinkRecord>,
+    links: Links,
+    large_links: Vec<LargeLink>,
     large: Vec<(u32, WalkFile)>,
 }
 
@@ -252,14 +334,6 @@ impl Shard {
             self.full.push((number, block));
         }
         self.filling.get_or_insert_with(|| (next.fetch_add(1, Ordering::Relaxed), Block::default()))
-    }
-
-    /// Keeps a name in the block being filled.
-    fn keep_name(&mut self, name: &str) -> (u32, u32) {
-        let (_, block) = self.filling.as_mut().expect("a folder is being listed");
-        let at = block.names.len() as u32;
-        block.names.push_str(name);
-        (at, name.len() as u32)
     }
 }
 
@@ -328,8 +402,9 @@ impl<'a> Walk<'a> {
         let (number, block) = shard.block(&self.next);
         let id = *number * BLOCK as u32 + block.records.len() as u32;
         let name = folder.path.file_name().unwrap_or(folder.path.as_os_str()).to_string_lossy();
-        let (name_at, name_len) = shard.keep_name(&name);
-        let mut record = Record { parent: folder.parent, files: 0, own: 0, newest: 0, name_at, name_len, err: 0 };
+        let name_at = block.names.len() as u32;
+        block.names.extend_from_slice(name.as_bytes());
+        let mut record = Record { own: 0, parent: folder.parent, files: 0, newest: 0, name_at };
         let (mut files, mut bytes) = (0u64, 0i64);
         let options = self.options;
 
@@ -353,23 +428,23 @@ impl<'a> Walk<'a> {
                             return;
                         }
                     } else {
-                        let (name_at, name_len) = shard.keep_name(entry.name);
-                        shard.links.push(LinkRecord {
-                            device,
-                            inode,
-                            dir: id,
-                            bytes: allocated,
-                            size,
-                            modified,
-                            name_at,
-                            name_len,
-                        });
+                        let units = u32::try_from(allocated / UNIT).ok().filter(|_| allocated % UNIT == 0);
+                        match units {
+                            Some(units) if allocated < options.large_files => {
+                                shard.links.push(id, device, Link { inode, units, modified: seconds(modified) });
+                            }
+                            _ => {
+                                let name = entry.name.to_owned();
+                                let file = WalkFile { name, bytes: allocated, size, modified, inode };
+                                shard.large_links.push(LargeLink { device, dir: id, file });
+                            }
+                        }
                         return;
                     }
                 }
                 record.own += allocated;
                 record.files += 1;
-                record.newest = record.newest.max(modified);
+                record.saw(modified);
                 if regular && allocated >= options.large_files {
                     let file = WalkFile { name: entry.name.to_owned(), bytes: allocated, size, modified, inode };
                     shard.large.push((id, file));
@@ -378,9 +453,12 @@ impl<'a> Walk<'a> {
         });
         let (own, modified) = outcome.meta;
         record.own += own;
-        record.newest = record.newest.max(self.plausible(modified));
-        record.err = outcome.err;
-        shard.block(&self.next).1.records.push(record);
+        record.saw(self.plausible(modified));
+        let (_, block) = shard.filling.as_mut().expect("this folder is in it");
+        if outcome.err != 0 {
+            block.errors.push((block.records.len() as u32, outcome.err));
+        }
+        block.records.push(record);
         drop(shard);
 
         let dirs = self.dirs.fetch_add(1, Ordering::Relaxed) + 1;
@@ -516,12 +594,14 @@ fn assemble(
     emit: &mut dyn FnMut(WalkNode) -> Result<()>,
 ) -> Result<()> {
     let mut blocks: Vec<(u32, Block)> = Vec::new();
-    let mut linked: Vec<LinkRecord> = Vec::new();
+    let mut links_found: Vec<Links> = Vec::new();
+    let mut large_links: Vec<LargeLink> = Vec::new();
     let mut large: Vec<(u32, WalkFile)> = Vec::new();
     for mut shard in shards {
         blocks.append(&mut shard.full);
         blocks.extend(shard.filling);
-        linked.append(&mut shard.links);
+        links_found.push(shard.links);
+        large_links.append(&mut shard.large_links);
         large.append(&mut shard.large);
     }
     // Every number was handed out once, and its block kept.
@@ -531,7 +611,8 @@ fn assemble(
     let ids = folders.0.len() * BLOCK;
 
     // Folders by parent, then by name.
-    let mut order: Vec<u32> = folders.ids().collect();
+    let mut order: Table<u32> = Table::new_in(Pages);
+    order.extend(folders.ids());
     if order.is_empty() {
         return Err(Error::Cancelled);
     }
@@ -545,23 +626,23 @@ fn assemble(
     } else {
         order.sort_unstable_by(by_name);
     }
-    // Where each folder's subfolders start in `order`.
-    let mut first = vec![u32::MAX; ids];
+    // Where each folder's subfolders start in `order`; once a folder has its
+    // place in `sequence`, that instead.
+    let mut local: Table<u32> = Table::new_in(Pages);
+    local.resize(ids, u32::MAX);
     for (at, &id) in order.iter().enumerate() {
         let parent = folders.get(id).parent;
-        if parent != NO_PARENT && first[parent as usize] == u32::MAX {
-            first[parent as usize] = at as u32;
+        if parent != NO_PARENT && local[parent as usize] == u32::MAX {
+            local[parent as usize] = at as u32;
         }
     }
 
     // Path order: `sequence[local] = id`, `local[id]` the other way.
-    let mut sequence: Vec<u32> = Vec::with_capacity(order.len());
-    let mut local = vec![0u32; ids];
+    let mut sequence: Table<u32> = Table::with_capacity_in(order.len(), Pages);
     let mut stack = vec![order[0]];
     while let Some(id) = stack.pop() {
-        local[id as usize] = sequence.len() as u32;
+        let start = std::mem::replace(&mut local[id as usize], sequence.len() as u32);
         sequence.push(id);
-        let start = first[id as usize];
         if start != u32::MAX {
             let mark = stack.len();
             stack.extend(order[start as usize..].iter().take_while(|c| folders.get(**c).parent == id));
@@ -569,61 +650,77 @@ fn assemble(
         }
     }
     drop(order);
-    drop(first);
 
-    // Each hard-linked file counts once, in the first folder that names it.
-    linked.sort_unstable_by(|a, b| {
-        (a.device, a.inode, local[a.dir as usize], folders.link_name(a)).cmp(&(
-            b.device,
-            b.inode,
-            local[b.dir as usize],
-            folders.link_name(b),
-        ))
-    });
-    let mut previous = None;
-    for link in &linked {
-        let key = (link.device, link.inode);
-        if previous.replace(key) == Some(key) || !links.insert(link.device, link.inode) {
-            continue;
-        }
-        let record = folders.get_mut(link.dir);
-        record.own += link.bytes;
-        record.files += 1;
-        record.newest = record.newest.max(link.modified);
-        if link.bytes >= large_files {
-            large.push((
-                link.dir,
-                WalkFile {
-                    name: folders.link_name(link).to_owned(),
-                    bytes: link.bytes,
-                    size: link.size,
-                    modified: link.modified,
-                    inode: link.inode,
-                },
-            ));
+    // Each hard-linked file counts once, in the first folder that names it:
+    // the folders with such names in path order, whichever thread had them.
+    for found in &mut links_found {
+        found.runs.sort_unstable_by_key(|run| local[run.dir as usize]);
+    }
+    let mut heads = vec![0; links_found.len()];
+    let next = |heads: &[usize]| {
+        let runs = links_found.iter().zip(heads).enumerate();
+        let runs = runs.filter_map(|(at, (found, head))| Some((local[found.runs.get(*head)?.dir as usize], at)));
+        runs.min().map(|(_, at)| at)
+    };
+    while let Some(at) = next(&heads) {
+        let run = &links_found[at].runs[heads[at]];
+        heads[at] += 1;
+        let device = links_found[at].devices[run.device as usize];
+        for link in links_found[at].of(run) {
+            if links.insert(device, link.inode) {
+                let record = folders.get_mut(run.dir);
+                record.own += link.units as i64 * UNIT;
+                record.files += 1;
+                record.newest = record.newest.max(link.modified);
+            }
         }
     }
-    drop(linked);
+    drop(links_found);
+    large_links.sort_by(|a, b| {
+        let key = |l: &LargeLink| (l.device, l.file.inode, local[l.dir as usize]);
+        key(a).cmp(&key(b)).then_with(|| a.file.name.cmp(&b.file.name))
+    });
+    for LargeLink { device, dir, file } in large_links {
+        if links.insert(device, file.inode) {
+            let record = folders.get_mut(dir);
+            record.own += file.bytes;
+            record.files += 1;
+            record.saw(file.modified);
+            if file.bytes >= large_files {
+                large.push((dir, file));
+            }
+        }
+    }
+    large.sort_by(|a, b| (local[a.0 as usize], &a.1.name).cmp(&(local[b.0 as usize], &b.1.name)));
 
-    // Backwards, every folder comes after all those inside it. From here on
-    // by place in `sequence`.
-    let mut totals: Vec<(i64, i64)> = vec![(0, 0); sequence.len()];
+    // From here on parents are places in `sequence` too.
+    for &id in &sequence {
+        let record = folders.get_mut(id);
+        if record.parent != NO_PARENT {
+            record.parent = local[record.parent as usize];
+        }
+    }
+    drop(local);
+
+    // Backwards, every folder comes after all those inside it.
+    let mut totals: Table<i64> = Table::new_in(Pages);
+    totals.resize(sequence.len(), 0);
+    let mut counts: Table<u32> = Table::new_in(Pages);
+    counts.resize(sequence.len(), 0);
     for (at, &id) in sequence.iter().enumerate().rev() {
         let record = folders.get(id);
         let (parent, newest) = (record.parent, record.newest);
-        totals[at].0 += record.own;
-        totals[at].1 += record.files as i64;
+        totals[at] += record.own;
+        counts[at] += record.files;
         if parent != NO_PARENT {
-            let (total, files) = totals[at];
-            let above = &mut totals[local[parent as usize] as usize];
-            above.0 += total;
-            above.1 += files;
-            let above = folders.get_mut(parent);
+            let above = parent as usize;
+            totals[above] += totals[at];
+            counts[above] += counts[at];
+            let above = folders.get_mut(sequence[above]);
             above.newest = above.newest.max(newest);
         }
     }
 
-    large.sort_by(|a, b| (local[a.0 as usize], &a.1.name).cmp(&(local[b.0 as usize], &b.1.name)));
     let mut large = large.into_iter().peekable();
     for (at, &id) in sequence.iter().enumerate() {
         let record = folders.get(id);
@@ -633,14 +730,14 @@ fn assemble(
         }
         emit(WalkNode {
             local: at as i64,
-            parent: if record.parent == NO_PARENT { -1 } else { local[record.parent as usize] as i64 },
-            name: if at == 0 { path.to_owned() } else { folders.name(id).to_owned() },
+            parent: if record.parent == NO_PARENT { -1 } else { record.parent as i64 },
+            name: if at == 0 { path.to_owned() } else { String::from_utf8_lossy(folders.name(id)).into_owned() },
             own: record.own,
             own_files: record.files as i64,
-            total: totals[at].0,
-            files: totals[at].1,
-            err: record.err,
-            newest: record.newest,
+            total: totals[at],
+            files: counts[at] as i64,
+            err: folders.error(id),
+            newest: record.newest as i64,
             large: files,
         })?;
     }
@@ -690,10 +787,10 @@ pub(crate) fn relist(path: &str, device: u64, options: &WalkOptions, links: &Har
         });
     });
     let shard = walk.own.into_inner().unwrap();
-    if let Some(record) = shard.filling.as_ref().and_then(|(_, block)| block.records.first())
-        && record.err != 0
+    if let Some((_, block)) = &shard.filling
+        && block.error(0) != 0
     {
-        return Err(record.err);
+        return Err(block.error(0));
     }
     let mut listing = Listing { own: 0, files: 0, newest: 0, folders, large: Vec::new() };
     assemble(path, vec![shard], links, options.large_files, &mut |node| {
