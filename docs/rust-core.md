@@ -13,7 +13,7 @@ The Swift engine in `Sources/Ballast/Engine` is the reference. On macOS both use
 
 ## It must not wear out the machine
 
-This is a requirement, checked like any other.
+This is a requirement, checked like any other: `tests/limits.rs` fails when a scan uses more memory or writes more than it should. Scanning 40,000 folders takes 6 MB of memory and writes the 3.6 MB index once; asking questions writes nothing.
 
 | Resource | Rule |
 |---|---|
@@ -45,6 +45,10 @@ Rules for changing it:
 - **Files shared with the Mac app keep their format.** Unknown keys survive. Every read-modify-write holds a `FileLock` on that file.
 - **Programs are run through `command::Run`**, with a time limit, never through a shell unless the command is one of Ballast's own strings. Never run what a repository's Git configuration names.
 - **A command's JSON** has snake_case keys, sizes in bytes beside readable ones, and dates as ISO 8601.
+- Clean through `Cleaner::clean_logged`, never `clean` alone: it writes each move down as it happens, so a cleanup that's cut off can still be undone. Note what came back with `TrashLog::mark_restored`.
+- A folder is emptied without what needs a look, even when the folder itself is safe. A disk mounted at a folder counts as inside it.
+- An IDE's `LocalHistory` is never a cache. On macOS this is stricter than the app's own rules.
+- What's in the Trash under a name may not be what was put there: check with `trash::is_from` before moving it back.
 
 ## Stages
 

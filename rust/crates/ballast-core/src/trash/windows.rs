@@ -105,6 +105,11 @@ fn information(path: &str, bytes: i64, now: i64) -> Vec<u8> {
     out
 }
 
+/// Names in here are random, so one is never used again.
+pub(super) fn is_from(_: &str, _: &str) -> bool {
+    true
+}
+
 pub(super) fn forget(trashed: &str) {
     let (Some(bin), Some(rest)) = (paths::parent(trashed), paths::name(trashed).strip_prefix("$R")) else { return };
     let _ = std::fs::remove_file(paths::native(&format!("{bin}/$I{rest}")));

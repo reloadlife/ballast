@@ -30,6 +30,8 @@ impl Sandbox {
         let protected: Vec<String> = protected.iter().map(|p| self.at(p)).collect();
         let mut cleaner = Cleaner::new(Rules::new(System::CURRENT, &self.root, Inventory::default(), &protected));
         cleaner.permanently = true;
+        // Not the temporary folder these are in, whose newest files stay.
+        cleaner.rules.temporary = self.at("temporary");
         cleaner.staging = self.at("staging");
         cleaner
     }
@@ -92,6 +94,79 @@ fn an_open_apps_cache_stays() {
             && sandbox.has("work/cache/com.example.editor/a")
             && !sandbox.has("work/cache/other")
     );
+}
+
+#[test]
+fn windows_keeps_todays_temporary_files() {
+    let sandbox = Sandbox::new();
+    sandbox.write("work/cache/new.tmp", "x");
+    let mut cleaner = sandbox.cleaner(&[]);
+    cleaner.rules.temporary = sandbox.at("work/cache");
+    // An old folder with something new deep inside.
+    sandbox.write("work/cache/job/deep/fresh", "x");
+    let old = std::time::SystemTime::now() - Duration::from_secs(3 * 86_400);
+    let aged = |path: &str| {
+        #[cfg(unix)]
+        std::fs::File::open(sandbox.at(path)).unwrap().set_modified(old).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).custom_flags(BACKUP_SEMANTICS);
+            options.open(paths::native(&sandbox.at(path))).unwrap().set_modified(old).unwrap();
+        }
+    };
+    for path in ["work/cache/job/deep", "work/cache/job"] {
+        aged(path);
+    }
+    sandbox.write("work/cache/old", "x");
+    aged("work/cache/old");
+    let outcome = first(&mut cleaner, &sandbox.contents());
+    assert_eq!(sandbox.has("work/cache/new.tmp"), cfg!(windows), "{outcome:?}");
+    assert_eq!(sandbox.has("work/cache/job/deep/fresh"), cfg!(windows), "{outcome:?}");
+    assert!(!sandbox.has("work/cache/old"), "{outcome:?}");
+}
+
+#[test]
+fn emptying_leaves_what_needs_a_look() {
+    let sandbox = Sandbox::new();
+    for file in
+        ["JetBrains/PyCharm2025.1/LocalHistory/changes", "JetBrains/PyCharm2025.1/caches/a", "repo/.git/HEAD", "junk"]
+    {
+        sandbox.write(&format!("work/cache/{file}"), "x");
+    }
+    let outcome = first(&mut sandbox.cleaner(&[]), &sandbox.contents());
+    assert!(outcome.note.as_deref().is_some_and(|n| n.contains("Kept 2 items to look at first")), "{outcome:?}");
+    assert!(sandbox.has("work/cache/JetBrains/PyCharm2025.1/LocalHistory/changes") && !sandbox.has("work/cache/junk"));
+    assert!(sandbox.has("work/cache/repo/.git/HEAD"));
+    // Not even inside something reviewed by hand by its own path.
+    let history =
+        sandbox.item("work/cache/JetBrains/PyCharm2025.1/LocalHistory", CleanAction::Remove, Safety::caution("x"));
+    assert!(!first(&mut sandbox.cleaner(&[]), &[history]).succeeded());
+}
+
+#[test]
+fn moves_are_told_as_they_happen_and_a_log_that_fails_stops_it() {
+    let sandbox = Sandbox::new();
+    for file in ["a", "b", "c"] {
+        sandbox.write(&format!("work/cache/ballast log test {file}"), "x");
+    }
+    let mut cleaner = sandbox.cleaner(&[]);
+    cleaner.permanently = false;
+    let counts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = counts.clone();
+    cleaner.moved = Some(Box::new(move |_, moves| {
+        seen.borrow_mut().push(moves.len());
+        if moves.len() == 2 { Err(crate::Error::other("disk full")) } else { Ok(()) }
+    }));
+    let outcome = first(&mut cleaner, &sandbox.contents());
+    assert_eq!((counts.borrow().as_slice(), outcome.moves.len()), (&[1, 2][..], 2), "{outcome:?}");
+    assert!(outcome.error.as_deref().is_some_and(|e| e.contains("disk full")) && cleaner.cancel.is_set());
+    assert_eq!(paths::names_in(&sandbox.at("work/cache")).len(), 1);
+    let mut record = crate::history::CleanupRecord::new(false, crate::history::Origin::Agent);
+    record.add(&outcome);
+    assert_eq!(record.put_back().0.len(), 2);
 }
 
 #[test]
@@ -231,4 +306,32 @@ mod permissions {
         assert!(failed.error.as_deref().is_some_and(|e| e.contains("protects everything")), "{failed:?}");
         assert!(sandbox.has("work/cache/locked/file") && !sandbox.has("work/cache/junk"));
     }
+}
+
+#[test]
+fn the_log_knows_what_moved_before_the_folder_is_done() {
+    let sandbox = Sandbox::new();
+    for file in ["a", "b"] {
+        sandbox.write(&format!("work/cache/ballast log test {file}"), "x");
+    }
+    let log = TrashLog::at(&sandbox.at("trash-log.json"));
+    let mut cleaner = sandbox.cleaner(&[]);
+    cleaner.permanently = false;
+    let mut recorder = Recorder::new(log.clone(), false, Origin::Agent);
+    let half = log.clone();
+    cleaner.moved = Some(Box::new(move |item, moves| {
+        recorder.moved(item, moves)?;
+        assert!(half.load()[0].can_put_back(), "the first is written down at once");
+        Ok(())
+    }));
+    let outcome = first(&mut cleaner, &sandbox.contents());
+    // The whole way: one record with everything.
+    sandbox.write("work/cache/ballast log test c", "x");
+    let (_, problem) = cleaner.clean_logged(&sandbox.contents(), Origin::Agent, &log, |_, _| {});
+    let mut records = log.load();
+    assert_eq!((problem, records.len(), records[1].items.len()), (None, 2, 1));
+    assert_eq!(records[1].put_back().0.len(), 1);
+    // Leaves nothing in the real Trash.
+    records[0].items[0].moves = outcome.moves;
+    assert_eq!(records[0].put_back().0.len(), 2);
 }

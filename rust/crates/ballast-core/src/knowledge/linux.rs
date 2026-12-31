@@ -3,6 +3,21 @@
 use super::*;
 use Kind::{AppSupport, Download, Log, UserData};
 
+const INDEXES: &str = "The IDE builds them again when you open a project.";
+const JETBRAINS: [&str; 11] = [
+    "JetBrains",
+    "idea",
+    "pycharm",
+    "webstorm",
+    "goland",
+    "clion",
+    "rider",
+    "rustrover",
+    "phpstorm",
+    "rubymine",
+    "datagrip",
+];
+
 pub(super) fn entries() -> Vec<Entry> {
     let mut all = shared_developer_tools();
     all.extend(chromium(
@@ -190,25 +205,33 @@ pub(super) fn entries() -> Vec<Entry> {
         )
         .owners(&["code"])
         .quit_first(),
-        cache(
-            "jetbrains.cache",
-            "JetBrains caches",
+        review(
+            "jetbrains.system",
+            "JetBrains caches and Local History",
             ".cache/JetBrains",
-            "Indexes and caches. The IDE builds them again when you open a project.",
+            Kind::Cache,
+            "Indexes and caches come back, but Local History doesn't, and it can hold code you never committed.",
         )
-        .quit_first()
-        .owners(&[
-            "idea",
-            "pycharm",
-            "webstorm",
-            "goland",
-            "clion",
-            "rider",
-            "rustrover",
-            "phpstorm",
-            "rubymine",
-            "datagrip",
-        ]),
+        .owners(&JETBRAINS),
+        cache("jetbrains.cache", "JetBrains caches", ".cache/JetBrains/*/caches", INDEXES)
+            .quit_first()
+            .owners(&JETBRAINS),
+        cache("jetbrains.index", "JetBrains indexes", ".cache/JetBrains/*/index", INDEXES)
+            .quit_first()
+            .owners(&JETBRAINS),
+        cache("android-studio.cache", "Android Studio caches", ".cache/Google/AndroidStudio*/caches", INDEXES)
+            .quit_first()
+            .owners(&["Android Studio", "studio"]),
+        cache("android-studio.index", "Android Studio indexes", ".cache/Google/AndroidStudio*/index", INDEXES)
+            .quit_first()
+            .owners(&["Android Studio", "studio"]),
+        synced("rclone.cache", "rclone's cache", ".cache/rclone", "It can hold files rclone hasn't uploaded yet."),
+        synced(
+            "onedriver.cache",
+            "onedriver's files",
+            ".cache/onedriver",
+            "It can hold changes onedriver hasn't uploaded yet.",
+        ),
         Entry {
             older_versions_safe: true,
             ..protected(
