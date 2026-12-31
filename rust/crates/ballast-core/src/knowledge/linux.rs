@@ -66,6 +66,15 @@ pub(super) fn entries() -> Vec<Entry> {
         all.extend(electron(id, app, root, owners));
     }
     all.extend([
+        // MARK: AI tools
+        claude_machine("claude.vm-bundles", ".config/Claude/vm_bundles", &["claude-desktop", "Claude"]),
+        older_versions(
+            "cursor.agent-versions",
+            "Cursor Agent CLI version",
+            ".local/share/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["cursor"]),
         // MARK: Any app
         cache("app.cache", "App cache", ".cache/*", "The app rebuilds it when it needs it.").quit_first(),
         cache("flatpak.app-cache", "Flatpak app cache", ".var/app/*/cache", "The app rebuilds it when it needs it.")

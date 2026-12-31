@@ -207,3 +207,25 @@ fn package_names_stay_here_until_someone_says_yes() {
         );
     }
 }
+
+/// Only Linux can scan without being given access first.
+#[cfg(target_os = "linux")]
+#[test]
+fn undo_puts_back_the_last_cleanup_whoever_made_it() {
+    let home = Home::new();
+    home.write("projects/app/package.json", b"{}");
+    let build = home.write("projects/app/node_modules/a", &vec![7; 2 << 20]);
+    let download = home.write("Downloads/ballast-made-up.deb", &vec![7; 11 << 20]);
+    let is_there = |path: &str| Path::new(path).exists();
+    common::scan_only(Path::new(&home.path));
+    let run = |line: &[&str]| home.command(line).stdin(Stdio::null()).output().unwrap().status.success();
+    assert!(run(&["scan"]) && run(&["clean", "--yes", Path::new(&build).parent().unwrap().to_str().unwrap()]));
+    home.answer(&["installers", "--review"], "y");
+    assert!(!is_there(&build) && !is_there(&download));
+    // A person means the last there was, and an agent its own.
+    let shown = home.answer(&["undo"], "");
+    assert!(!is_there(&build) && is_there(&download), "{shown}");
+    home.answer(&["installers", "--review"], "y");
+    assert!(run(&["undo"]) && is_there(&build) && !is_there(&download));
+    assert!(!run(&["undo"]), "nothing of an agent's is left");
+}
