@@ -49,7 +49,9 @@ pub fn run(options: &Options) -> Result<()> {
     let Some(_lock) = autoclean::run_lock()? else {
         return Err(Error::other("Ballast is cleaning in the background. Try again in a moment."));
     };
-    let (restored, problems) = restore(&log, record.clone())?;
+    // Read again: an auto-clean may have added to it meanwhile.
+    let record = find(&log.load(), Some(&record.id))?.clone();
+    let (restored, problems) = restore(&log, record)?;
     for item in restored {
         println!("put back  {}", item.from);
     }

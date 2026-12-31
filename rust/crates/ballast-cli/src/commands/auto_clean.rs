@@ -192,6 +192,10 @@ fn folders(count: usize) -> String {
     format!("{count} folder{}", if count == 1 { "" } else { "s" })
 }
 
+fn days(count: i64) -> String {
+    format!("{count} day{}", if count == 1 { "" } else { "s" })
+}
+
 fn show_run(run: &Run, dated: bool, output: &Output) -> Result<()> {
     output.show(&Answer::new(run), |a| {
         let stamp = if dated { format!("{} auto-clean", dates::to_iso(run.date)) } else { "Auto-clean".into() };
@@ -305,8 +309,8 @@ fn show(output: &Output) -> Result<()> {
         for r in &a.rules {
             let state = match (r.on, r.permanently) {
                 (false, _) => "off".into(),
-                (true, false) => format!("to the Trash after {} days", r.days),
-                (true, true) => format!("deleted after {} days", r.days),
+                (true, false) => format!("to the Trash after {}", days(r.days)),
+                (true, true) => format!("deleted after {}", days(r.days)),
             };
             let found = if r.found == 0 { "none here".into() } else { folders(r.found) };
             println!("{}  {:<16} {} ({found}): {state}", size(r.found_bytes), r.kind, r.title);
@@ -347,7 +351,7 @@ fn change_rules(change: &Change) -> Result<()> {
         let rule = settings.rule(kind);
         let how = if rule.permanent { "deleted" } else { "moved to the Trash" };
         if rule.enabled {
-            println!("{}: {how} once the project hasn't changed for {} days.", kind.title(), rule.days);
+            println!("{}: {how} once the project hasn't changed for {}.", kind.title(), days(rule.days));
         } else {
             println!("{}: off.", kind.title());
         }
