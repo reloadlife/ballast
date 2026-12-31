@@ -203,12 +203,12 @@ impl Home {
         let answers: String = kinds.iter().map(|k| format!("{k}\n")).collect();
         let (text, ok) = self.person(&line, &answers);
         assert!(ok, "{text}");
-        assert!(self.person(&["auto-clean", "on"], "").1);
     }
 
     /// The first run scans the whole disk; the second picks from that index.
     fn auto_clean_twice(&self) -> String {
-        [self.run(&["--auto-clean"]).0, self.run(&["--auto-clean"]).0].concat()
+        let run = || self.person(&["auto-clean", "run"], "y\n").0;
+        [run(), run()].concat()
     }
 }
 
@@ -274,7 +274,7 @@ fn every_due_folder_of_an_unused_project_goes() {
     home.rule(&["vite"], &["--permanently"]);
     // From an index that's there already, so each project is looked at.
     assert!(home.run(&["scan"]).1);
-    let (text, ok) = home.run(&["--auto-clean"]);
+    let (text, ok) = home.person(&["auto-clean", "run"], "delete\n");
     assert!(ok, "{text}");
     for project in [outer, inner] {
         for name in ["node_modules", ".next", ".turbo", ".vite"] {
