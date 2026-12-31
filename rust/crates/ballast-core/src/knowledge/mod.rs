@@ -635,7 +635,50 @@ fn shared_developer_tools() -> Vec<Entry> {
             AppSupport,
             "Your settings, sessions, memories and skills for Claude Code.",
         ),
+        review(
+            "claude.project-history",
+            "Claude Code project transcripts",
+            ".claude/projects/*",
+            Kind::Log,
+            "Saved conversation transcripts and tool logs for one project. Removing it clears Claude Code's session history for that project.",
+        ),
         protected("codex.home", "Codex's data", ".codex", AppSupport, "Your settings and sessions for Codex."),
+        review(
+            "codex.archived-sessions",
+            "Codex archived sessions",
+            ".codex/archived_sessions",
+            Kind::Log,
+            "Archived Codex session rollouts and transcripts. Removing them clears old history permanently.",
+        )
+        .owners(&["codex"]),
+        review(
+            "codex.sessions",
+            "Codex session transcripts",
+            ".codex/sessions",
+            Kind::Log,
+            "Saved Codex session rollouts. Removing them clears session history.",
+        )
+        .owners(&["codex"]),
+        Entry {
+            older_versions_safe: true,
+            ..protected(
+                "claude.cli-versions",
+                "Claude Code CLI version",
+                ".local/share/claude/versions/*",
+                Download,
+                "A downloaded Claude Code binary. Older versions beside the newest one are left over after upgrades.",
+            )
+        },
+        Entry {
+            older_versions_safe: true,
+            ..protected(
+                "cursor.agent-versions",
+                "Cursor Agent CLI version",
+                ".local/share/cursor-agent/versions/*",
+                Download,
+                "A downloaded Cursor Agent binary. Older versions beside the newest one are left over after upgrades.",
+            )
+        },
         review(
             "vscode.extensions",
             "VS Code extensions",

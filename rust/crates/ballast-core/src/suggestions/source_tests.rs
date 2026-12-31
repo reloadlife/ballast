@@ -309,22 +309,28 @@ fn agents_leftovers_but_not_what_they_use() {
 }
 
 #[test]
-fn agents_on_linux_and_windows_keep_their_verdicts() {
+fn agents_on_linux_and_windows_are_judged_like_on_the_mac() {
     for (system, support) in [(System::Linux, ".config"), (System::Windows, "AppData/Roaming")] {
         let web = format!("{support}/t3code-v2/Cache/a");
+        let machine = format!("{support}/Claude/vm_bundles/rootfs.img");
         let disk = Disk::new(&[
             (&web, 100 * KB),
+            (&machine, 100 * KB),
             (".t3/userdata/logs/a", 100 * KB),
             (".codex/sessions/a", 100 * KB),
             (".claude/projects/-home-me-app/a", 100 * KB),
         ]);
         let found = agent_items(&disk, system);
-        assert_eq!(found.len(), 4, "{system:?}");
+        assert_eq!(found.len(), 5, "{system:?}");
         for item in &found {
             let is_cache = item.target.category == Category::Caches;
             let open = verdict(&disk, system, item, &[("T3 Code", "t3code")]).level;
-            assert_eq!(open, if is_cache { Level::QuitFirst } else { Level::Blocked }, "{}", item.target.name);
+            assert_eq!(open, if is_cache { Level::QuitFirst } else { Level::Caution }, "{}", item.target.name);
         }
+        let get = |name: &str| found.iter().find(|f| f.target.name == name).unwrap();
+        let codex = verdict(&disk, system, get("Codex session transcripts"), &[("codex", "codex")]);
+        let claude = verdict(&disk, system, get("Claude Linux VM image"), &[("Claude", "claude")]);
+        assert_eq!((codex.level, claude.level), (Level::QuitFirst, Level::QuitFirst));
     }
 }
 

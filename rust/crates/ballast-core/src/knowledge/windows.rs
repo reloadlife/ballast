@@ -178,6 +178,23 @@ pub(super) fn entries() -> Vec<Entry> {
             "Saved passwords. They can't be recreated.",
         ),
         // MARK: Developer tools
+        review(
+            "claude.vm-bundles",
+            "Claude's Linux VM image",
+            "AppData/Roaming/Claude/vm_bundles",
+            Download,
+            "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.",
+        )
+        .inside(Level::Blocked)
+        .owners(&["claude"]),
+        cache(
+            "android-studio.index",
+            "Android Studio indexes",
+            "AppData/Local/Google/AndroidStudio*/index",
+            "The IDE builds them again when you open a project.",
+        )
+        .quit_first()
+        .owners(&["Android Studio", "studio64", "studio"]),
         cache(
             "npm.cache",
             "npm cache",

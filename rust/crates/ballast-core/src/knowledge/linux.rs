@@ -129,6 +129,15 @@ pub(super) fn entries() -> Vec<Entry> {
         ),
         cache("ibus", "Input method cache", ".cache/ibus", "Rebuilt at the next login.").quit_first(),
         // MARK: Developer tools
+        review(
+            "claude.vm-bundles",
+            "Claude's Linux VM image",
+            ".config/Claude/vm_bundles",
+            Download,
+            "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.",
+        )
+        .inside(Level::Blocked)
+        .owners(&["claude-desktop", "Claude"]),
         cache("npm.cache", "npm cache", ".npm", "Packages npm downloaded. The next install downloads what it needs.")
             .command("npm cache clean --force"),
         cache(
