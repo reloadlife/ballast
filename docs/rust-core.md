@@ -33,6 +33,10 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
+| `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
+| `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
+| `findings` | What's worth doing now, from what the others return |
+| `phone` | Photos and videos on a phone connected by cable (macOS) |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
 
 Rules for changing it:
@@ -57,3 +61,6 @@ Rules for changing it:
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
+- **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
+- **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
+- **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.

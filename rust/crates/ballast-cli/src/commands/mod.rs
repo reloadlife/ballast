@@ -7,6 +7,7 @@ mod list;
 mod mcp;
 mod next;
 mod person;
+mod phone;
 mod projects;
 mod scan;
 mod status;
@@ -49,6 +50,8 @@ pub enum Command {
     Brew(brew::Options),
     /// Drives, encryption, firewall and updates; known vulnerabilities too, if asked
     Health(health::Options),
+    /// Photos and videos on a phone connected by cable
+    Phone(phone::Options),
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -67,6 +70,7 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Worktrees(options) => worktrees::run(&options, output),
         Command::Brew(options) => brew::run(&options, output),
         Command::Health(options) => health::run(&options, output),
+        Command::Phone(options) => phone::run(&options, output),
         Command::Mcp => mcp::serve(),
     }
 }
