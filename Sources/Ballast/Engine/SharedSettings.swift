@@ -36,6 +36,29 @@ final class SharedSettings<Value: Codable & Equatable & Sendable>: @unchecked Se
         }
     }
 
+    /// The file's text when there is one that can't be read. A missing file
+    /// is fine: that means the defaults.
+    var unreadable: String? {
+        lock.withLock {
+            refresh()
+            guard isUnreadable else { return nil }
+            return String(decoding: (try? Data(contentsOf: url)) ?? Data(), as: UTF8.self)
+        }
+    }
+
+    /// What to say about that, or nil when all is well.
+    var problem: String? {
+        unreadable.map { _ in
+            "Ballast's settings can't be read, so it doesn't know which folders you protected. Nothing was cleaned. Repair or remove \(url.path), then try again."
+        }
+    }
+
+    /// Someone else's file that `refresh()` couldn't take in.
+    private var isUnreadable: Bool {
+        let there = Self.identity(of: url)
+        return there != nil && there != identity
+    }
+
     /// Changes what's different between the two, and nothing else: `old` may
     /// be older than what someone else has written since. Not in the file
     /// until `save()`.
@@ -46,19 +69,21 @@ final class SharedSettings<Value: Codable & Equatable & Sendable>: @unchecked Se
         }
     }
 
-    /// Writes what was changed here. The lock is the one the Rust engine and
+    /// Writes what was changed here. Never over a file that was there from
+    /// the start and couldn't be read: only it knows what it protects. The lock is the one the Rust engine and
     /// the command line hold.
     func save() {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         lock.withLock {
             FileLock.withLock(url) {
                 refresh()
+                guard identity != nil || !isUnreadable else { return }
                 let merged = Self.merge(Self.object(value), over: saved, was: decoded(saved).map(Self.object) ?? [:])
                 guard !Self.same(merged, saved),
                       let data = try? JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys]) else { return }
-                // Still not taken in: it can't be read. Kept beside the new
-                // one, since it may name folders someone protected.
-                if let there = Self.identity(of: url), there != identity {
+                // It broke since it was read. What's known goes back, and the
+                // broken one is kept beside it.
+                if isUnreadable {
                     let aside = url.deletingPathExtension().appendingPathExtension("unreadable.json")
                     try? FileManager.default.removeItem(at: aside)
                     try? FileManager.default.copyItem(at: url, to: aside)

@@ -31,7 +31,16 @@ enum RustEngine {
     }
 
     static func does(_ part: Part) -> Bool {
-        override?.contains(part) ?? Preferences.current.rustEngine.contains(part.rawValue)
+        override?.contains(part) ?? isOn(part, in: Preferences.shared)
+    }
+
+    /// The switch is in the settings file. One that can't be read still
+    /// counts when it names the part: what cleans then has to be the engine
+    /// that refuses to without settings.
+    static func isOn(_ part: Part, in settings: SharedSettings<Preferences>) -> Bool {
+        if settings.current.rustEngine.contains(part.rawValue) { return true }
+        guard let text = settings.unreadable else { return false }
+        return text.range(of: #""rustEngine"\s*:\s*\[[^\]]*"\#(part.rawValue)""#, options: .regularExpression) != nil
     }
 
     /// Something went wrong in a way the app has no case for.

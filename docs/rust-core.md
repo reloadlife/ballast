@@ -92,7 +92,7 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 
 - **Noticing:** every writer replaces the file, so a changed one has another inode, size or date. That's one `stat` when the settings are used, with no watcher and no timer.
 - **Saving:** only what was changed in the app is written, over what the file holds now, under the file's lock (`settings.json.lock`, `autoclean.json.lock`). Auto-clean's rules count one by one. Keys and rules it doesn't know stay.
-- **A file that can't be read** changes nothing: the folders protected so far stay protected. Saving over it keeps a copy as `….unreadable.json`.
+- **A file that can't be read** changes nothing: the folders protected so far stay protected. Saving then writes what's known and keeps the broken one as `….unreadable.json`. When it couldn't be read from the start, nothing is saved over it, and the Rust engine cleans nothing until it's repaired or removed.
 
 ## Stages
 

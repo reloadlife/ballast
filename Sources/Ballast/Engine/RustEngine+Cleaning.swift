@@ -230,8 +230,13 @@ extension RustEngine {
     static func clean(
         _ items: [PlanItem], permanently: Bool, apps: AppInventory, protected: [String], kept: [String],
         locations: AppLocations, stagingThreshold: Int64, stagingRoot: String, temporaryDirectory: String,
-        log: (TrashLog, Cleaner.Origin)?, cancel: CancelFlag, progress: (Int, PlanItem) -> Void
+        log: (TrashLog, Cleaner.Origin)?, settings: SharedSettings<Preferences> = Preferences.shared, cancel: CancelFlag,
+        progress: (Int, PlanItem) -> Void
     ) -> Cleaner.Logged {
+        // Every way to clean comes through here.
+        if let problem = settings.problem {
+            return Cleaner.Logged(outcomes: items.filter(\.isReady).map { CleanOutcome(item: $0, error: problem) }, problem: problem)
+        }
         func judge(_ index: Int?, _ path: String, _ isDirectory: Bool, _ mindsProtection: Bool) -> Safety {
             guard let index else {
                 return SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: mindsProtection ? protected : [],

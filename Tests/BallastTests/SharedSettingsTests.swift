@@ -84,6 +84,65 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: box.url.deletingPathExtension().path + ".unreadable.json"))
     }
 
+    // MARK: A file that can't be read when the app starts
+
+    /// A cleanup of one folder by the Rust engine with these settings.
+    private func clean(with settings: SharedSettings<Preferences>) throws -> (Cleaner.Logged, gone: Bool) {
+        let folder = URL(fileURLWithPath: NSHomeDirectory()).appending(path: "ballast-test-\(UUID().uuidString)/junk")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        let item = PlanItem(name: "junk", path: folder.path, bytes: 1, action: .remove, isDirectory: true, safety: .safe("ok"), included: true)
+        let done = RustEngine.clean(
+            [item], permanently: true, apps: AppInventory(running: [], installed: []), protected: settings.current.protectedFolders,
+            kept: [], locations: .standard, stagingThreshold: .max, stagingRoot: folder.path + "-staging",
+            temporaryDirectory: TemporarySuggestions.userTemporaryDirectory, log: nil, settings: settings, cancel: CancelFlag()) { _, _ in }
+        return (done, !FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func brokenAtStartNothingIsCleaned() throws {
+        let box = Box()
+        defer { box.remove() }
+        try box.write(#"{"protectedFolders": ["/keep"], "rustEngine": ["cleaning"],"#)
+        let app = box.store
+        let (done, gone) = try clean(with: app)
+        #expect(!gone && done.outcomes.first?.succeeded == false)
+        #expect(done.outcomes.first?.error?.contains(box.url.path) == true && done.problem == done.outcomes.first?.error)
+        // Rust is still what cleans, as the file says; reading isn't named.
+        #expect(RustEngine.isOn(.cleaning, in: app) && !RustEngine.isOn(.reading, in: app))
+        // A setting changed in the app doesn't wipe it.
+        var mine = app.current
+        mine.staleMonths = 24
+        app.change(from: app.current, to: mine)
+        app.save()
+        #expect(try String(contentsOf: box.url, encoding: .utf8).contains("/keep"))
+        #expect(app.problem != nil)
+    }
+
+    @Test func repairedLaterItCleansAgain() throws {
+        let box = Box()
+        defer { box.remove() }
+        try box.write("{ half")
+        let app = box.store
+        #expect(try !clean(with: app).gone)
+        try box.write(#"{"protectedFolders": ["/keep"]}"#)
+        #expect(app.problem == nil && app.current.protectedFolders == ["/keep"])
+        #expect(try clean(with: app).gone)
+    }
+
+    @Test func aMissingFileIsFine() throws {
+        let box = Box()
+        defer { box.remove() }
+        #expect(box.store.problem == nil)
+        #expect(try clean(with: box.store).gone)
+        // Removing a broken one is a way out too.
+        try box.write("{ half")
+        let app = box.store
+        #expect(app.problem != nil)
+        try FileManager.default.removeItem(at: box.url)
+        #expect(app.problem == nil)
+        #expect(try clean(with: app).gone)
+    }
+
     @Test func nothingIsWrittenWhenNothingChanged() throws {
         let box = Box()
         defer { box.remove() }
