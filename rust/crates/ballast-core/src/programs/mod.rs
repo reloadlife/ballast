@@ -160,6 +160,12 @@ impl Program {
         }
     }
 
+    /// A made-up one, for the tests of a page. Nothing would find it to
+    /// uninstall.
+    pub fn example(name: &str, package: &str) -> Self {
+        Self { name: name.to_owned(), ..Self::new(Source::Dpkg, package) }
+    }
+
     /// Not opened in `months`, as far as a record goes that would know.
     pub fn is_unused(&self, months: i64, now: i64) -> bool {
         let cutoff = now - (months as f64 * 30.44 * 86_400.0) as i64;

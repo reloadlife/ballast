@@ -119,6 +119,12 @@ impl Snapshot {
         Self { id, tool, place, name, taken, note, bytes: None, kept: None, pair: None, key }
     }
 
+    /// A made-up one, for the tests of a page. `remove` looks for the real
+    /// ones first, so it never gets anywhere with this.
+    pub fn example(id: &str, place: &str) -> Self {
+        Self::new(id.to_owned(), Tool::Unknown, place, id, None, Key::Unknown)
+    }
+
     fn keep(&mut self, why: impl Into<String>) {
         self.kept.get_or_insert_with(|| why.into());
     }

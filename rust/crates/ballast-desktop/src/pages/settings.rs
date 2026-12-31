@@ -154,11 +154,7 @@ impl Settings {
         if typed.is_empty() {
             return;
         }
-        let path = match typed.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => format!("{}{rest}", paths::home()),
-            _ => typed,
-        };
-        if self.add(list, vec![paths::normalize_separators(&path).into_owned()], cx) {
+        if self.add(list, vec![text::typed_folder(&typed)], cx) {
             self.field(list).clone().update(cx, |field, cx| field.set_text("", cx));
         }
     }
@@ -377,6 +373,7 @@ impl Settings {
                 text: asked.lines,
                 confirm: asked.confirm,
                 is_irreversible: asked.is_irreversible,
+                typed: None,
                 action: Box::new(clean),
             };
             model.show(question, cx);

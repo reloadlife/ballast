@@ -1,5 +1,6 @@
 //! The app's pages. A new one is a file with a `PAGE`, and its line here.
 
+pub mod apps;
 pub mod cleanup;
 pub mod drives;
 pub mod duplicates;
@@ -11,8 +12,10 @@ pub mod home;
 pub mod homebrew;
 pub mod media;
 pub mod performance;
+pub mod phone;
 pub mod projects;
 pub mod settings;
+pub mod snapshots;
 pub mod system_data;
 
 use std::sync::LazyLock;
@@ -44,9 +47,12 @@ const ALL: &[Page] = &[
     explorer::PAGE,
     growth::PAGE,
     duplicates::PAGE,
+    apps::PAGE,
     media::PAGE,
     system_data::PAGE,
+    snapshots::PAGE,
     drives::PAGE,
+    phone::PAGE,
     history::PAGE,
     projects::PAGE,
     homebrew::PAGE,

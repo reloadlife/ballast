@@ -111,6 +111,12 @@ impl CablePhone {
         None
     }
 
+    /// Stops the next copy or deletion in place of the flag `read` got. That
+    /// one stays set once it was used, and what was read is still good.
+    pub fn stop_with(&mut self, cancel: &CancelFlag) {
+        self.cancel = cancel.clone();
+    }
+
     /// Every photo and video on it. `_patience` is for macOS, which says
     /// when a phone is unlocked. Here only asking over and over would, so a
     /// locked phone is an error that says what to tap. Setting `cancel`

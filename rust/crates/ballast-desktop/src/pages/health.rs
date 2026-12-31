@@ -70,6 +70,7 @@ impl Health {
             ],
             confirm: "Send and Check".into(),
             is_irreversible: false,
+            typed: None,
             action: Box::new(move |model, cx| {
                 let cancel = CancelFlag::new();
                 model.begin(

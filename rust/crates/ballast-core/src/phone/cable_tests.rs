@@ -216,3 +216,16 @@ fn stopping_deletes_no_more() {
     assert_eq!(super::super::delete(&items, &mut phone).kept, 1);
     assert!(fake.0.borrow().removed.is_empty());
 }
+
+/// Stopped once, a phone that was read doesn't have to be read again.
+#[test]
+fn a_new_flag_goes_on_after_a_stop() {
+    let (mut phone, fake) = android(vec![file("1", "A.JPG")]);
+    let stop = CancelFlag::new();
+    let items = phone.read(Duration::ZERO, &stop, |_| {}).unwrap();
+    stop.set();
+    assert_eq!(super::super::delete(&items, &mut phone).deleted, 0);
+    phone.stop_with(&CancelFlag::new());
+    assert_eq!(super::super::delete(&items, &mut phone).deleted, 1);
+    assert_eq!(fake.0.borrow().removed, ["1"]);
+}

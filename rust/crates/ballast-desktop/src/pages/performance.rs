@@ -14,8 +14,8 @@ use ballast_core::monitor::{Monitor, missing_sensors, text as words};
 use ballast_core::sync::unix_now;
 use ballast_core::{dates, format};
 use gpui::{
-    AnyElement, AnyView, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement, PathBuilder,
-    Render, ScrollHandle, Styled, Task, Window, canvas, div, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, Context, Entity, FontWeight, IntoElement, ParentElement, PathBuilder, Render,
+    ScrollHandle, Styled, Task, Window, canvas, div, point, prelude::*, px, relative,
 };
 
 use super::Page;
@@ -154,6 +154,7 @@ impl Performance {
             ],
             confirm: if is_forced { "Force Quit".into() } else { "Quit".into() },
             is_irreversible: is_forced,
+            typed: None,
             action: Box::new(move |model, cx| {
                 let results = stop::targets(&group).into_iter().map(|process| stop::act(process, action));
                 if let Some(error) = results.filter_map(Result::err).next() {
@@ -437,7 +438,6 @@ fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
     }
     let note = missing_sensors().unwrap_or_default();
     let hold = performance::hold_command(&now.fans).map(|command| {
-        let copied = command.clone();
         div()
             .flex()
             .flex_wrap()
@@ -445,16 +445,7 @@ fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
             .gap_2()
             .px_1()
             .child(quiet("Fans follow the temperature. The ballast command can hold one for as long as it runs:", cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(command))
-                    .child(Button::new("copy-hold", "Copy the Command").icon_only("copy").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                    })),
-            )
+            .child(ui::command("copy-hold", command))
     });
     div().flex().flex_col().gap_2().child(section("Temperatures and fans", note, list, cx)).children(hold)
 }

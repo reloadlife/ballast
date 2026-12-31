@@ -142,7 +142,10 @@ impl Render for SystemData {
             );
         let content = div().flex().flex_col().gap_6().child(head);
         let content = match report {
-            None => content.child(surface(cx).p_4().child(quiet("Adding it up…", cx))),
+            None => content.child(surface(cx).p_4().child(quiet(
+                if cfg!(windows) { "Adding it up. Windows can take a quarter of a minute." } else { "Adding it up…" },
+                cx,
+            ))),
             Some(Err(error)) => content.child(surface(cx).p_4().child(quiet(error, cx))),
             Some(Ok(report)) => {
                 let mut list = surface(cx).px_4();
