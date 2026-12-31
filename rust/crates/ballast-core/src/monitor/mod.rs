@@ -378,6 +378,12 @@ mod tests {
     }
 
     #[test]
+    fn an_app_can_sample_off_its_ui_thread() {
+        let mut monitor = Monitor::new();
+        std::thread::spawn(move || drop(monitor.sample())).join().unwrap();
+    }
+
+    #[test]
     fn slow_things_are_asked_less_often() {
         let mut paced = Paced::every(10);
         let start = Instant::now();

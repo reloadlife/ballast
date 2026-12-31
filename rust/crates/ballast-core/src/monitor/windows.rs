@@ -58,6 +58,9 @@ fn text(wide: &[u16]) -> String {
 /// A handle that's closed when dropped.
 struct Owned(HANDLE);
 
+// SAFETY: a handle works from any thread, and only its owner uses it.
+unsafe impl Send for Owned {}
+
 impl Drop for Owned {
     fn drop(&mut self) {
         // SAFETY: ours, and not used again.
@@ -493,6 +496,10 @@ struct Counter {
     buffer: Vec<u64>,
     collected: u32,
 }
+
+// SAFETY: a query isn't tied to the thread that opened it, and it's only
+// used through `&mut self`.
+unsafe impl Send for Counter {}
 
 impl Counter {
     fn open(path: &str) -> Option<Self> {
