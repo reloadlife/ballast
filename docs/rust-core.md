@@ -97,7 +97,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
 - **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings could, `ollama rm` with a remote `OLLAMA_HOST`.
-- **`git lfs prune` checks every object with the server**, those no commit uses any more too: otherwise it deletes the only copy of a file that was committed, amended away and never uploaded. It's offered only when Git LFS can do that and every setting of the repository is on a short list of harmless ones.
+- **`git lfs prune` checks every object with the server**, those no commit uses any more too: otherwise it deletes the only copy of a file that was committed, amended away and never uploaded. It's offered only when Git LFS can do that and every setting of the repository is on a short list of harmless ones, without a `.lfsconfig`, which could name another server to ask.
 - **Anything inside an app stays**, wherever the app is, not just in /Applications.
 - **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
 - **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs).
@@ -111,7 +111,9 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
 - **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
 - **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
-- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
+- **Auto-clean looks at each project on the disk** once, right before its first folder goes: the index only proposes. It leaves a project alone when nobody can tell when it last changed: something in it is dated more than a day ahead, can't be read or is on another disk. Changes in excluded folders count too. The Swift app goes by the index alone, where a date in the future counts as none and excluded folders are missing, so it can take a project in use for an old one.
+- **A yes to auto-clean covers what was shown**, and how: a folder whose rule changed in the meantime stays.
+- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old. Without Full Disk Access on macOS it does the same and leaves the index alone.
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
 - **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.

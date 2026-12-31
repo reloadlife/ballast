@@ -1,7 +1,7 @@
 //! What the system's scheduler and the administrator scan start this program
 //! for: work without a window.
 
-use ballast_core::autoclean::{self, Settings};
+use ballast_core::autoclean::{self, Allowed, Settings};
 use ballast_core::preferences::Preferences;
 use ballast_core::scan::Job;
 use ballast_core::schedule::Task;
@@ -43,7 +43,7 @@ fn auto_clean() -> Result<()> {
     if !Settings::load()?.background || !paths::uses_account_settings() {
         return Err(Error::other("Auto-clean isn't turned on in this account's settings."));
     }
-    let run = autoclean::run(false, &Preferences::load()?, &Job::default())?;
+    let run = autoclean::run(Allowed::Rules, &Preferences::load()?, &Job::default())?;
     engine::reload()?;
     let count = run.cleaned().count();
     if count == 0 {

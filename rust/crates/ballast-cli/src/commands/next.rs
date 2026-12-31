@@ -1,5 +1,6 @@
 use ballast_core::catalog::Catalog;
 use ballast_core::findings::{self, Action, Dismissals, Finding, Inputs, Rank};
+use ballast_core::monitor::history::History;
 use ballast_core::reader::Reader;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::system::System;
@@ -72,7 +73,8 @@ fn command(action: &Action) -> Option<String> {
         Action::UnusedApps => "ballast apps".into(),
         Action::Growth => "ballast grew".into(),
         Action::AdminScan => "ballast admin-scan".into(),
-        Action::StartApp(_) | Action::Activity | Action::FullDiskAccess => return None,
+        Action::Activity => "ballast top".into(),
+        Action::StartApp(_) | Action::FullDiskAccess => return None,
     })
 }
 
@@ -96,6 +98,8 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             apps,
         );
     }
+    // Only what a monitor saved; a history that can't be read says nothing.
+    inputs.load = History::default().lasting(unix_now()).unwrap_or_default();
     let found = findings::all(&inputs);
     let now = unix_now();
     if let Some(id) = &options.not_now {

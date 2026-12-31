@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Ballast measures what fills this computer's disk and cleans what is safe to remove. \
-Start with disk_status, then list_cleanable. Clean only what the person agreed to: call clean without confirm first, \
+Start with disk_status, then list_cleanable; what_grew, largest_files and folder_sizes say where space went. Clean only what the person agreed to: call clean without confirm first, \
 show them the preview, then call it again with confirm. Cleaned items go to the Trash and put_back returns them; \
 their space comes back only when the person empties the Trash. Items with can_clean false need the person: \
 say why, and don't remove them another way.";
@@ -36,8 +36,24 @@ struct Tool {
     command: fn(&Arguments) -> Line,
 }
 
+const KINDS: [&str; 4] = ["video", "archive", "vm", "other"];
+const PERIODS: [&str; 4] = ["last-open", "day", "week", "month"];
+
+/// A tool that changes nothing. Its only required argument is `text`.
+fn reading(
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    properties: Value,
+    command: fn(&Arguments) -> Line,
+) -> Tool {
+    let required: &[&str] = if properties.get("text").is_some() { &["text"] } else { &[] };
+    Tool { name, title, description, properties, required, destructive: None, command }
+}
+
 fn tools() -> Vec<Tool> {
     let limit = json!({"type": "integer", "minimum": 1, "description": "How many to return."});
+    let min_mb = json!({"type": "integer", "minimum": 0, "description": "Leave out anything smaller, in megabytes."});
     vec![
         Tool {
             name: "disk_status",
@@ -54,7 +70,7 @@ fn tools() -> Vec<Tool> {
             description: "Caches, build output, developer tools' data and big untouched folders, largest first, each with a size, a \
                 verdict (safe, quit_app_first, check_first, blocked), the reason, and can_clean: whether the clean tool accepts it.",
             properties: json!({
-                "min_mb": {"type": "integer", "minimum": 0, "description": "Leave out anything smaller, in megabytes."}, "limit": limit,
+                "min_mb": min_mb, "limit": limit,
             }),
             required: &[],
             destructive: None,
@@ -105,6 +121,125 @@ fn tools() -> Vec<Tool> {
                 })
             },
         },
+        reading(
+            "find_folders",
+            "Find folders by name",
+            "Folders anywhere on the disk with this text in their name, largest first.",
+            json!({"text": {"type": "string", "description": "Part of a folder's name."}, "limit": limit}),
+            |a| {
+                let text = a.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty());
+                let text = text.ok_or("text must be part of a folder's name.")?;
+                Ok([vec!["search".into()], number(a, "limit", "--limit")?, vec!["--".into(), text.into()]].concat())
+            },
+        ),
+        reading(
+            "largest_files",
+            "The largest files",
+            "The largest single files on the disk. Files under 50 MB aren't listed one by one.",
+            json!({
+                "kind": {"type": "string", "enum": KINDS, "description": "Only this kind; archive includes disk images and installers."},
+                "min_mb": min_mb, "limit": limit,
+            }),
+            |a| {
+                let options =
+                    [number(a, "min_mb", "--min")?, number(a, "limit", "--limit")?, choice(a, "kind", &KINDS)?];
+                Ok([vec!["large".into()], options.concat()].concat())
+            },
+        ),
+        reading(
+            "space_hotspots",
+            "Where space concentrates",
+            "The folders that hold a lot themselves, not just through one folder further down. Good for finding what's unusual.",
+            json!({"min_mb": min_mb, "limit": limit}),
+            |a| Ok([vec!["hotspots".into()], number(a, "min_mb", "--min")?, number(a, "limit", "--limit")?].concat()),
+        ),
+        reading(
+            "what_grew",
+            "Which folders grew",
+            "The folders that grew most since an earlier scan. Answers \"where did my space go?\".",
+            json!({"since": {"type": "string", "enum": PERIODS, "description": "How far back to compare."}, "limit": limit}),
+            |a| Ok([vec!["grew".into()], choice(a, "since", &PERIODS)?, number(a, "limit", "--limit")?].concat()),
+        ),
+        reading(
+            "find_duplicates",
+            "Find duplicate files",
+            "Large files with the same contents. It has to read files of equal size, so the first time can take minutes. A person \
+                removes copies with `ballast duplicates --review`; no tool here does.",
+            json!({"min_mb": min_mb, "limit": limit}),
+            |a| {
+                let options = [number(a, "min_mb", "--min")?, number(a, "limit", "--limit")?];
+                Ok([vec!["duplicates".into(), "--background".into()], options.concat()].concat())
+            },
+        ),
+        reading(
+            "list_disks",
+            "Disks",
+            "The disks, connected or not, and how old what Ballast knows about each is.",
+            json!({}),
+            |_| Ok(vec!["disks".into()]),
+        ),
+        reading(
+            "system_data",
+            "What System Data is",
+            "What the space called \"System Data\" consists of, and what can be done about each part.",
+            json!({}),
+            |_| Ok(vec!["system-data".into()]),
+        ),
+        reading(
+            "open_deleted_files",
+            "Deleted files still open",
+            "Deleted files that programs still have open. Their space comes back when the program is quit.",
+            json!({}),
+            |_| Ok(vec!["open-deleted".into()]),
+        ),
+        reading(
+            "list_projects",
+            "Projects",
+            "Code projects with their build folders' size and when somebody last worked on them.",
+            json!({"idle_days": {"type": "integer", "minimum": 0, "description": "Only projects untouched for this many days."}, "limit": limit}),
+            |a| {
+                Ok([vec!["projects".into()], number(a, "idle_days", "--idle")?, number(a, "limit", "--limit")?]
+                    .concat())
+            },
+        ),
+        reading(
+            "list_worktrees",
+            "Git worktrees",
+            "Extra Git worktrees, and for each whether removing it would lose anything. A person removes them; no tool here does.",
+            json!({"repository": {"type": "string", "description": "Absolute path of one repository. All of them if left out."}}),
+            |a| {
+                let path = a.get("repository").map(|p| paths(std::slice::from_ref(p))).transpose()?.unwrap_or_default();
+                Ok([vec!["worktrees".into(), "--".into()], path].concat())
+            },
+        ),
+        reading(
+            "system_load",
+            "What slows the computer",
+            "Processor, memory, disk, network, battery and heat right now, and the apps that use most.",
+            json!({}),
+            |_| Ok(vec!["monitor".into()]),
+        ),
+        reading(
+            "check_health",
+            "Security and drive health",
+            "Drive health, encryption, firewall and update settings. Sends nothing over the network.",
+            json!({}),
+            |_| Ok(vec!["health".into()]),
+        ),
+        reading(
+            "what_next",
+            "What's worth doing",
+            "The few things most worth a person's attention now, most important first, each with the command to run.",
+            json!({}),
+            |_| Ok(vec!["next".into()]),
+        ),
+        reading(
+            "cleanup_history",
+            "Past cleanups",
+            "The last cleanups, who made them, and which can be put back.",
+            json!({}),
+            |_| Ok(vec!["history".into()]),
+        ),
         Tool {
             name: "clean",
             title: "Move to the Trash",
@@ -145,6 +280,17 @@ fn number(arguments: &Arguments, name: &str, flag: &str) -> Line {
             let number = value.as_u64().ok_or_else(|| format!("{name} must be a whole number."))?;
             Ok(vec![flag.into(), number.to_string()])
         }
+    }
+}
+
+/// One of `known`, as the option with the same name.
+fn choice(arguments: &Arguments, name: &str, known: &[&str]) -> Line {
+    match arguments.get(name) {
+        None => Ok(Vec::new()),
+        Some(value) => match value.as_str().filter(|v| known.contains(v)) {
+            Some(value) => Ok(vec![format!("--{name}"), value.into()]),
+            None => Err(format!("{name} must be one of: {}.", known.join(", "))),
+        },
     }
 }
 
@@ -317,6 +463,29 @@ mod tests {
             |name: &str, hint: &str| tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].as_bool();
         assert_eq!(hint("list_cleanable", "readOnlyHint"), Some(true));
         assert_eq!((hint("clean", "readOnlyHint"), hint("clean", "destructiveHint")), (Some(false), Some(true)));
+    }
+
+    /// Every reading tool works with nothing or only text, and none reaches a
+    /// command or an option that changes or sends anything.
+    #[test]
+    fn reading_tools_only_read() {
+        let words =
+            ["clean", "undo", "put-back", "uninstall", "auto-clean", "settings", "--review", "--quit", "--forget"];
+        for tool in tools().into_iter().filter(|t| t.destructive.is_none()) {
+            let arguments = json!({"text": "--review", "path": if cfg!(windows) { "C:/a" } else { "/a" }});
+            let line = (tool.command)(arguments.as_object().unwrap()).unwrap();
+            let options = line.iter().take_while(|word| *word != "--");
+            assert!(options.clone().all(|w| !words.contains(&w.as_str()) && !w.starts_with("--send")), "{line:?}");
+        }
+        assert_eq!(
+            call("largest_files", r#"{"kind":"vm","min_mb":5}"#).1.unwrap(),
+            ["large", "--min", "5", "--kind", "vm"]
+        );
+        for (tool, bad) in
+            [("largest_files", r#"{"kind":"--drive"}"#), ("what_grew", r#"{"since":1}"#), ("find_folders", "{}")]
+        {
+            assert!(call(tool, bad).1.is_none(), "{tool}");
+        }
     }
 
     #[test]

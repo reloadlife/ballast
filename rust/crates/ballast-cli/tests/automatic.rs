@@ -3,16 +3,23 @@
 //! `clean.rs`. Nothing is scheduled: `BALLAST_DATA_DIR` makes it a trial.
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-struct Home(tempfile::TempDir);
+/// One at a time: the folders of a test running beside it would be on the disk
+/// each one scans.
+struct Home(tempfile::TempDir, #[allow(dead_code)] MutexGuard<'static, ()>);
+
+static ALONE: Mutex<()> = Mutex::new(());
 
 fn terminal() -> (File, OwnedFd) {
     let (mut ours, mut theirs) = (0, 0);
@@ -26,15 +33,11 @@ fn terminal() -> (File, OwnedFd) {
 
 impl Home {
     fn new() -> Self {
-        let home = Self(tempfile::tempdir().unwrap());
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let home = Self(tempfile::tempdir().unwrap(), alone);
         // These rules are real: nothing on this computer but the home folder
         // made here is even looked at.
-        let real = home.0.path().canonicalize().unwrap();
-        let mut others = Vec::new();
-        for folder in real.ancestors().skip(1) {
-            let entries = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path());
-            others.extend(entries.filter(|p| p.is_dir() && !real.starts_with(p)));
-        }
+        let others = common::everything_but(home.0.path());
         let settings = serde_json::json!({"excludedFolders": others, "menuBarShowsCPU": false});
         std::fs::create_dir(home.0.path().join("data")).unwrap();
         std::fs::write(home.0.path().join("data/settings.json"), settings.to_string()).unwrap();
@@ -229,4 +232,133 @@ fn a_drive_is_cleaned_into_its_own_trash_and_put_back() {
     assert!(home.run(&review).0.contains("person") && two.exists());
     assert!(home.person(&review, "y\n").1 && !two.exists());
     assert!(home.person(&["put-back"], "y\n").1 && two.join("a.js").exists());
+}
+
+fn touch(path: &Path, days_ago: i64) {
+    let day = Duration::from_secs(86_400);
+    let ago = day * u32::try_from(days_ago.abs()).unwrap();
+    let then = if days_ago < 0 { SystemTime::now() + ago } else { SystemTime::now() - ago };
+    File::open(path).unwrap().set_modified(then).unwrap();
+}
+
+impl Home {
+    fn rule(&self, kinds: &[&str], more: &[&str]) {
+        let line = [&["auto-clean", "rules"], kinds, &["--on", "--days", "30"], more].concat();
+        let answers: String = kinds.iter().map(|k| format!("{k}\n")).collect();
+        let (text, ok) = self.person(&line, &answers);
+        assert!(ok, "{text}");
+    }
+
+    /// The first run scans the whole disk; the second picks from that index.
+    fn auto_clean_twice(&self) -> String {
+        let run = || self.person(&["auto-clean", "run"], "y\n").0;
+        [run(), run()].concat()
+    }
+}
+
+#[test]
+fn a_project_with_any_sign_of_life_or_doubt_is_left_alone() {
+    let home = Home::new();
+    // A clock that was wrong: when it changed isn't known.
+    let odd = home.project("odd", 60);
+    touch(&odd.parent().unwrap().join("package.json"), -3);
+    // Today's work, where the scanner was told not to look.
+    let hidden = home.project("hidden", 60);
+    let notes = hidden.parent().unwrap().join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    std::fs::write(notes.join("today"), "x").unwrap();
+    touch(hidden.parent().unwrap(), 60);
+    let mut settings: Value = serde_json::from_str(&home.settings()).unwrap();
+    settings["excludedFolders"].as_array_mut().unwrap().push(notes.to_str().unwrap().into());
+    std::fs::write(home.0.path().join("data/settings.json"), settings.to_string()).unwrap();
+    // A folder that can't be read may hold today's work too.
+    let locked = home.project("locked", 60);
+    let database = locked.parent().unwrap().join("database");
+    std::fs::create_dir(&database).unwrap();
+    std::fs::write(database.join("today"), "x").unwrap();
+    touch(&database, 60);
+    touch(locked.parent().unwrap(), 60);
+    let access = |mode| {
+        std::fs::set_permissions(&database, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    };
+    access(0);
+    let old = home.project("old", 60);
+
+    home.rule(&["nodeModules"], &[]);
+    let text = home.auto_clean_twice();
+    access(0o700);
+    assert!(!old.exists(), "{text}");
+    for (name, kept) in [("odd", odd), ("hidden", hidden), ("locked", locked)] {
+        assert!(kept.exists(), "{name}: {text}");
+    }
+}
+
+#[test]
+fn every_due_folder_of_an_unused_project_goes() {
+    let home = Home::new();
+    let project = |path: &str| {
+        let modules = home.project(path, 60);
+        let project = modules.parent().unwrap().to_owned();
+        for name in [".next", ".turbo", ".vite"] {
+            std::fs::create_dir(project.join(name)).unwrap();
+            std::fs::write(project.join(name).join("a"), vec![7; 2_000_000]).unwrap();
+            touch(&project.join(name).join("a"), 60);
+            touch(&project.join(name), 60);
+        }
+        touch(&project, 60);
+        project
+    };
+    // One inside the other: cleaning the inner one changes the outer one.
+    let outer = project("app");
+    let inner = project("app/packages/inner");
+    for folder in [outer.join("packages"), outer.clone()] {
+        touch(&folder, 60);
+    }
+    home.rule(&["nodeModules", "next", "turbo"], &[]);
+    home.rule(&["vite"], &["--permanently"]);
+    // From an index that's there already, so each project is looked at.
+    assert!(home.run(&["scan"]).1);
+    let (text, ok) = home.person(&["auto-clean", "run"], "delete\n");
+    assert!(ok, "{text}");
+    for project in [outer, inner] {
+        for name in ["node_modules", ".next", ".turbo", ".vite"] {
+            assert!(!project.join(name).exists(), "{name}: {text}");
+        }
+        assert!(project.join("package.json").exists());
+    }
+    assert_eq!(home.json(&["history"])["cleanups"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_yes_covers_what_was_shown_and_nothing_else() {
+    use std::io::Read;
+    let home = Home::new();
+    let (shown, other) = (home.project("shown", 60), home.project("other", 20));
+    home.rule(&["nodeModules"], &[]);
+    let (mut keyboard, screen) = terminal();
+    let mut command = home.command(&["auto-clean", "run"]);
+    command.stdin(screen.try_clone().unwrap()).stderr(screen).stdout(Stdio::piped());
+    let child = command.spawn().unwrap();
+    drop(command);
+    let (mut seen, mut buffer) = (String::new(), [0; 256]);
+    while !seen.contains("[y/N]") {
+        let count = keyboard.read(&mut buffer).unwrap();
+        seen += &String::from_utf8_lossy(&buffer[..count]);
+    }
+    assert!(seen.contains("Move 1 folder to the Trash?"), "{seen}");
+    // Meanwhile the rules change under it.
+    let file = home.0.path().join("data/autoclean.json");
+    let mut rules: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let rule = rules["rules"].as_array_mut().unwrap().iter_mut().find(|r| r["kind"] == "nodeModules").unwrap();
+    (rule["days"], rule["permanent"]) = (7.into(), true.into());
+    std::fs::write(&file, rules.to_string()).unwrap();
+    keyboard.write_all(b"y\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(other.exists() && shown.exists(), "{text}");
+    // Put back as it was, the same yes does what it said.
+    assert!(home.person(&["auto-clean", "rules", "nodeModules", "--days", "30", "--to-trash"], "").1);
+    assert!(home.person(&["auto-clean", "run"], "y\n").1);
+    assert!(!shown.exists() && other.exists());
+    assert_eq!(home.json(&["history"])["cleanups"][0]["can_put_back"], true);
 }

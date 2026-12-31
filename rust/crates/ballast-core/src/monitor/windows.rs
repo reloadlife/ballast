@@ -144,8 +144,10 @@ impl Buffer {
         }
         for _ in 0..8 {
             let mut length = 0;
-            let size = size_of_val(self.0.as_slice()) as u32;
-            // SAFETY: the size is the buffer's.
+            // Windows refuses room for a part of a processor's struct.
+            let room = size_of_val(self.0.as_slice());
+            let size = (room - room % size_of::<ProcessorInfo>()) as u32;
+            // SAFETY: no more than the buffer's size.
             match unsafe { NtQuerySystemInformation(class, self.0.as_mut_ptr().cast(), size, &mut length) } {
                 0 => return Some((length as usize).min(size as usize)),
                 // New processes may start before the next try.

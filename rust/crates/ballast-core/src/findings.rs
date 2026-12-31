@@ -10,6 +10,7 @@ use crate::catalog::{Catalog, CleanAction, DOCKER_PRUNE, Found};
 use crate::format::{bytes, count};
 use crate::growth::{self, GrowthStore};
 use crate::health::{Report, State};
+use crate::monitor::alerts::{Heavy, SustainedLoad};
 use crate::platform::{self, Capacity};
 use crate::reader::Reader;
 use crate::reclaim::Reclaim;
@@ -335,7 +336,7 @@ fn hurting(input: &Inputs) -> Vec<Finding> {
     }
     for app in &input.load.apps {
         let title = format!("{} is slowing {computer} down", app.name);
-        let why = format!("It has {} for more than {MINUTES} minutes.", app.strain.what());
+        let why = format!("It has {} for more than {MINUTES} minutes.", app.what);
         found.push(Finding::new(Kind::HeavyApp, Hurting, title, why, Action::Activity, 1.0).about(&app.id));
     }
     found
@@ -534,90 +535,8 @@ impl Dismissals {
     }
 }
 
-const MINUTES: i64 = 2;
-
-/// How an app wears a computer down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Strain {
-    Processor,
-    Heat,
-    /// Much of the memory while there's little left.
-    MemoryPressure,
-    /// Much of the memory with none short: that hurts nobody.
-    Memory,
-    ProcessorAndMemory,
-}
-
-impl Strain {
-    fn what(self) -> &'static str {
-        match self {
-            Self::Processor => "used a lot of processor time",
-            Self::Heat => "been heating it up",
-            Self::MemoryPressure | Self::Memory => "used most of the memory",
-            Self::ProcessorAndMemory => "used a lot of processor time and memory",
-        }
-    }
-}
-
-/// An app over the line in one sample.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeavyApp {
-    pub id: String,
-    pub name: String,
-    pub strain: Strain,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Heavy {
-    pub apps: Vec<HeavyApp>,
-    pub memory_is_critical: bool,
-}
-
-/// Tells load that lasts from a spike: an app counts once it has been over
-/// the line in every sample for a while.
-#[derive(Default)]
-pub struct SustainedLoad {
-    apps: BTreeMap<String, (Stretch, HeavyApp)>,
-    memory: Option<Stretch>,
-}
-
-#[derive(Clone, Copy)]
-struct Stretch {
-    since: i64,
-    last: i64,
-}
-
-impl Stretch {
-    /// A sample or two under the line doesn't start the clock again.
-    const GRACE: i64 = 20;
-
-    fn is_going(&self, now: i64) -> bool {
-        now - self.last <= Self::GRACE
-    }
-    fn lasts(&self, now: i64) -> bool {
-        now - self.since >= MINUTES * 60
-    }
-}
-
-impl SustainedLoad {
-    /// `heavy` is what's critical in this sample, at `now` in seconds.
-    pub fn update(&mut self, heavy: &[HeavyApp], memory_is_critical: bool, now: i64) -> Heavy {
-        self.apps.retain(|_, (stretch, _)| stretch.is_going(now));
-        self.memory = self.memory.filter(|m| m.is_going(now));
-        for app in heavy.iter().filter(|a| a.strain != Strain::Memory) {
-            let since = self.apps.get(&app.id).map_or(now, |(stretch, _)| stretch.since);
-            self.apps.insert(app.id.clone(), (Stretch { since, last: now }, app.clone()));
-        }
-        if memory_is_critical {
-            self.memory = Some(Stretch { since: self.memory.map_or(now, |m| m.since), last: now });
-        }
-        let lasting = self.apps.values().filter(|(stretch, _)| stretch.lasts(now));
-        Heavy {
-            apps: lasting.map(|(_, app)| app.clone()).collect(),
-            memory_is_critical: self.memory.is_some_and(|m| m.lasts(now)),
-        }
-    }
-}
+/// How long load has lasted before it's worth a word.
+const MINUTES: i64 = SustainedLoad::SECONDS as i64 / 60;
 
 #[cfg(test)]
 mod tests {
@@ -625,6 +544,7 @@ mod tests {
     use crate::apps::{InstalledApp, RunningApp};
     use crate::catalog::{Category, Target};
     use crate::health::Check;
+    use crate::monitor::alerts::HeavyApp;
 
     const GB: i64 = 1_000_000_000;
 
@@ -648,10 +568,6 @@ mod tests {
 
     fn first(input: &Inputs) -> Finding {
         all(input).remove(0)
-    }
-
-    fn hog(strain: Strain) -> [HeavyApp; 1] {
-        [HeavyApp { id: "hog".into(), name: "Hog".into(), strain }]
     }
 
     #[test]
@@ -743,7 +659,7 @@ mod tests {
     #[test]
     fn growth_says_since_when_and_ids_are_unique() {
         let mut input = quiet();
-        let [a] = hog(Strain::Processor);
+        let a = HeavyApp { id: "a".into(), name: "A".into(), what: "used a lot of processor time" };
         input.load.apps = vec![HeavyApp { id: "b".into(), ..a.clone() }, a];
         input.health = storage(&[("one", State::Attention), ("two", State::Attention)]);
         input.growth = Some(Grown { path: "/x".into(), name: "x".into(), bytes: 6 * GB, since: Some(1_798_711_200) });
@@ -769,34 +685,6 @@ mod tests {
         assert!(!dismissals.hides(&first(&input), start));
         let saved = serde_json::to_string(&dismissals).unwrap();
         assert_eq!(serde_json::from_str::<Dismissals>(&saved).unwrap(), dismissals);
-    }
-
-    #[test]
-    fn load_counts_only_once_it_lasts() {
-        let hog = hog(Strain::Processor);
-        let mut load = SustainedLoad::default();
-        for second in (0..120).step_by(6) {
-            assert!(load.update(&hog, false, second).apps.is_empty());
-        }
-        assert_eq!(load.update(&hog, false, 120).apps, hog);
-        // One quiet sample, then back: still the same stretch.
-        assert_eq!(load.update(&[], false, 126).apps.len(), 1);
-        assert_eq!(load.update(&hog, false, 132).apps.len(), 1);
-        // A real break starts over.
-        assert!(load.update(&hog, false, 200).apps.is_empty());
-    }
-
-    #[test]
-    fn plenty_of_memory_in_use_is_not_a_problem_until_there_is_none() {
-        let big = hog(Strain::Memory);
-        let mut load = SustainedLoad::default();
-        for second in (0..=300).step_by(10) {
-            assert_eq!(load.update(&big, false, second), Heavy::default());
-        }
-        load.update(&big, true, 300);
-        for second in (310..=420).step_by(10) {
-            assert_eq!(load.update(&big, true, second).memory_is_critical, second == 420);
-        }
     }
 
     #[test]

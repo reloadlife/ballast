@@ -109,7 +109,7 @@ pub fn without(report: &Report, gone: &HashSet<&str>) -> Report {
 
 /// How far a comparison is, and in words.
 pub fn progress(at: Progress) -> (String, Option<f32>) {
-    let share = |part: i64, whole: i64| (whole > 0).then(|| part as f32 / whole as f32);
+    let share = |part: i64, whole: i64| (whole > 0).then_some(part as f32 / whole.max(1) as f32);
     match at.stage {
         Stage::Comparing => (
             format!("{} of {}", format::count(at.files as i64), plural(at.total_files, "file")),
