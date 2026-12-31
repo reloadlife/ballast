@@ -72,7 +72,7 @@ impl Reader {
         if self.is_startup { paths::on_volume(display) } else { display.to_owned() }
     }
 
-    fn display(&self, path: &str) -> String {
+    pub(crate) fn display(&self, path: &str) -> String {
         if self.is_startup { paths::display(path) } else { path.to_owned() }
     }
 
@@ -85,6 +85,29 @@ impl Reader {
     /// includes folders it couldn't read all of.
     pub fn size(&self, path: &str) -> Option<i64> {
         self.folder(path).ok().flatten().filter(|r| r.err == 0).map(|r| r.total)
+    }
+
+    /// The folder at `path`, when the index holds all of it.
+    pub fn readable(&self, path: &str) -> Option<DirRow> {
+        self.folder(path).ok().flatten().filter(|r| r.err == 0)
+    }
+
+    /// Its subfolders that could be read, biggest first.
+    pub fn subfolders(&self, path: &str) -> Vec<DirRow> {
+        let mut rows = self.readable(path).and_then(|r| self.db.children(r.id).ok()).unwrap_or_default();
+        rows.retain(|r| r.err == 0);
+        rows
+    }
+
+    /// Big files directly in a folder; empty until a full scan listed them.
+    pub fn large_files_in(&self, path: &str) -> Vec<FileRow> {
+        let row = if self.has_large_files() { self.readable(path) } else { None };
+        row.and_then(|r| self.db.large_files_in(r.id).ok()).unwrap_or_default()
+    }
+
+    /// The display path of a row.
+    pub fn path_of(&self, row: &DirRow) -> Result<String> {
+        Ok(self.display(&self.db.path(row.id)?))
     }
 
     /// Subfolders by name; None when the folder isn't indexed or readable.

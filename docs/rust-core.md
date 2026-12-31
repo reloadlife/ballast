@@ -30,9 +30,15 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 |---|---|
 | `walker`, `scan`, `index`, `changelog` | Measuring a disk and keeping its index current |
 | `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
+| `duplicates`, `growth`, `export` | Files with the same contents, what grew since an earlier day, and lists as files |
+| `sharing`, `unshared` | Clones and hard links, and what cleaning something really gives back |
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
+| `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
+| `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
+| `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
+| `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
 | `monitor` | Load, memory, network, battery, heat and fans, the apps behind it, their history, and quitting them |
 
@@ -64,4 +70,17 @@ Rules for changing it:
 - **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
 - **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
 - **The system's own processes can't be quit**, even those of this account, such as Finder.
+- **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
+- **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
+- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
+- **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
+- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
+- **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
+- **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Growth writes only sizes that changed**, not the whole day's list again.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
+- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
+- **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
+- **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
+- **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.
+- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned.

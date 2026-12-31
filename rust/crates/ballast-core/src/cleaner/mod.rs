@@ -67,12 +67,16 @@ pub struct Cleaner<'a> {
     pub cancel: CancelFlag,
     /// Told as things reach the Trash. Stops the run when it fails.
     moved: Option<Moved<'a>>,
+    /// Asked about each item right before it goes, on top of the rules.
+    pub check: Option<Check<'a>>,
     /// Look for open apps again before each item. Off in tests, which bring
     /// their own.
     pub look_again: bool,
 }
 
 type Attempt<T> = Result<T, String>;
+/// Says why an item can't go after all.
+type Check<'a> = Box<dyn FnMut(&PlanItem) -> Result<(), String> + 'a>;
 type Moved<'a> = Box<dyn FnMut(&PlanItem, &[TrashMove]) -> crate::Result<()> + 'a>;
 
 /// What one item has moved to the Trash so far.
@@ -123,6 +127,7 @@ impl<'a> Cleaner<'a> {
             wait: None,
             cancel: CancelFlag::new(),
             moved: None,
+            check: None,
             look_again: false,
         }
     }
@@ -177,7 +182,8 @@ impl<'a> Cleaner<'a> {
                 self.rules.apps = self.rules.apps.refreshed();
             }
             let mut moves = Moves { item, list: Vec::new(), moved: moved.as_mut(), problem: None };
-            let result = self.clean_one(item, &purge, &mut moves);
+            let allowed = self.check.as_mut().map_or(Ok(()), |check| check(item));
+            let result = allowed.and_then(|()| self.clean_one(item, &purge, &mut moves));
             let Moves { list: moves, problem, .. } = moves;
             // Whatever did reach the Trash can be put back even on failure.
             let (error, note) = match (problem, result) {

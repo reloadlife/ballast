@@ -1,10 +1,9 @@
 use ballast_core::catalog::Category;
-use ballast_core::reader::Reader;
 use ballast_core::suggestions::Suggestion;
 use ballast_core::{Result, dates, format};
 use serde::Serialize;
 
-use super::Session;
+use super::{Session, drive::Which};
 use crate::output::{Output, date, scanned, size};
 
 #[derive(clap::Args)]
@@ -15,6 +14,8 @@ pub struct Options {
     /// How many to show
     #[arg(long, value_name = "N", default_value_t = 50)]
     limit: usize,
+    #[command(flatten)]
+    which: Which,
     /// Also ask Docker, Ollama and other tools that are running
     #[arg(long)]
     live: bool,
@@ -70,27 +71,35 @@ struct Answer {
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
-    let reader = Reader::startup()?;
-    let mut list = session.suggestions(&reader, options.live)?;
+    let (reader, disk) = options.which.open()?;
+    let mut list = match &disk {
+        Some(_) => session.suggestions_on_drive(&reader)?,
+        None => session.suggestions(&reader, options.live)?,
+    };
     list.retain(|s| s.item.bytes >= i64::from(options.min) * 1_000_000);
     let at = reader.scanned_at();
     let answer = Answer {
         scanned_at: at.map(dates::to_iso),
         found: list.len(),
-        items: list.iter().take(options.limit).map(Item::new).collect(),
+        items: list
+            .iter()
+            .take(options.limit)
+            // `clean` only takes what's on the startup disk's list.
+            .map(|s| Item { can_clean: disk.is_none() && s.can_clean(), ..Item::new(s) })
+            .collect(),
     };
     output.show(&answer, |a| {
         for item in &a.items {
             println!("{}  {}  {}", size(item.bytes), if item.can_clean { "safe" } else { "you " }, item.path);
             if !item.can_clean {
-                println!("                  {}", if item.verdict == "safe" { &item.action } else { &item.reason });
+                let is_safe = item.verdict == "safe" && disk.is_none();
+                println!("                  {}", if is_safe { &item.action } else { &item.reason });
             }
         }
-        println!(
-            "{} of {} shown. \"safe\" can go with `ballast clean`; \"you\" needs a person to decide. {}",
-            a.items.len(),
-            a.found,
-            scanned(at)
-        );
+        let how = match &disk {
+            Some(_) => "`ballast clean` only takes what's on the startup disk.",
+            None => "\"safe\" can go with `ballast clean`; \"you\" needs a person to decide.",
+        };
+        println!("{} of {} shown. {how} {}", a.items.len(), a.found, scanned(at));
     })
 }

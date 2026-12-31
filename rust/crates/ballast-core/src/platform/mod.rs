@@ -38,6 +38,36 @@ pub fn home_from_user_database() -> Option<String> {
     }
 }
 
+/// This account's number; 0 on Windows, which has none.
+pub fn user_id() -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: takes no arguments and can't fail.
+        unsafe { libc::getuid() }
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+/// Whether there's a process with this number, anyone's. True where that
+/// can't be asked.
+pub(crate) fn is_running(id: i32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 only asks.
+        id <= 0
+            || unsafe { libc::kill(id, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = id;
+        true
+    }
+}
+
 /// Whether the disk holding `path` spins. None when the system won't say.
 pub fn is_rotational(path: &str) -> Option<bool> {
     static KNOWN: Mutex<Option<HashMap<u64, Option<bool>>>> = Mutex::new(None);
@@ -50,6 +80,29 @@ pub fn is_rotational(path: &str) -> Option<bool> {
 /// the disk. For runs nobody is waiting for.
 pub fn run_in_background() {
     system::run_in_background();
+}
+
+/// Whether a file's contents are (partly) only in the cloud: reading it would
+/// download it.
+pub(crate) fn is_in_the_cloud(info: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        const DATALESS: u32 = 0x4000_0000;
+        std::os::macos::fs::MetadataExt::st_flags(info) & DATALESS != 0
+    }
+    #[cfg(windows)]
+    {
+        const OFFLINE: u32 = 0x1000;
+        const RECALL_ON_OPEN: u32 = 0x4_0000;
+        const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+        std::os::windows::fs::MetadataExt::file_attributes(info) & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS)
+            != 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = info;
+        false
+    }
 }
 
 /// Tells this thread not to download files that are only in the cloud, and
@@ -102,6 +155,12 @@ pub fn volume_name() -> String {
     }
 }
 
+/// Space macOS frees by itself when something important needs it.
+#[cfg(target_os = "macos")]
+pub(crate) fn purgeable() -> i64 {
+    macos::purgeable()
+}
+
 pub fn capacity(path: &str) -> Option<Capacity> {
     system::capacity(path)
 }
@@ -120,6 +179,11 @@ pub(crate) fn run_thread_in_background() {
 /// something is there: an ordinary rename would replace it.
 pub fn rename_without_replacing(from: &str, to: &str) -> std::io::Result<()> {
     system::rename_without_replacing(&crate::paths::native(from), &crate::paths::native(to))
+}
+
+/// Seconds local time is ahead of UTC at `time`, summer time included.
+pub(crate) fn local_offset(time: i64) -> i64 {
+    system::local_offset(time)
 }
 
 /// Whether macOS lets this process read everything it protects. True on

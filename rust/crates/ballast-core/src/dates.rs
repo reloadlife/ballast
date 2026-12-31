@@ -44,6 +44,11 @@ pub fn from_iso(text: &str) -> Option<i64> {
     Some(date * 86_400 + number(11..13)? * 3600 + number(14..16)? * 60 + number(17..19)? - offset * 60)
 }
 
+/// How far local time is ahead of UTC at that moment, in seconds.
+pub fn local_offset(seconds: i64) -> i64 {
+    crate::platform::local_offset(seconds)
+}
+
 /// "3 hours ago".
 pub fn ago(seconds: i64) -> String {
     let passed = (crate::sync::unix_now() - seconds).max(0);
@@ -80,6 +85,21 @@ pub mod iso_option {
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<i64>, D::Error> {
         Ok(Option::<String>::deserialize(input)?.and_then(|t| super::from_iso(&t)))
+    }
+}
+
+/// Seconds between 1970 and 2001, which the app counts from in some files.
+const SINCE_2001: i64 = 978_307_200;
+
+/// For a date the app writes as a number: seconds since 2001.
+pub mod since_2001 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(seconds: &i64, output: S) -> Result<S::Ok, S::Error> {
+        output.serialize_f64((*seconds - super::SINCE_2001) as f64)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<i64, D::Error> {
+        Ok(f64::deserialize(input)?.floor() as i64 + super::SINCE_2001)
     }
 }
 
