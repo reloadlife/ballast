@@ -107,7 +107,6 @@ enum FileKind: String, CaseIterable, Identifiable, Sendable {
     /// Virtual disks, and the memory and state files VMs keep beside them.
     private static let virtualDisks: Set<String> = [
         "vmdk", "qcow2", "vdi", "vhd", "vhdx", "hds", "hdd", "vmem", "vmsn", "vmss", "sav", "utm", "pvm",
-        "vmwarevm", "qcow", "vbox",
     ]
     /// Folders that hold a VM or container engine's disks, whatever the
     /// files inside are called.
