@@ -1,23 +1,32 @@
 //! What the pages beyond cleaning ask of the core. Like `engine`, only ever
 //! called off the UI thread.
 
+use std::io::BufWriter;
+
 use ballast_core::apps::Inventory;
+use ballast_core::autoclean::{self, Allowed, Run};
 use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, PlanItem};
 use ballast_core::duplicates::{self, Choice};
+use ballast_core::export::{self, ExportRow, Format};
 use ballast_core::growth::{self, GrowthStore, Period, Summary};
 use ballast_core::homebrew::{Failure, Homebrew, Package};
+use ballast_core::media::{self, Location};
 use ballast_core::preferences::Preferences;
 use ballast_core::projects::{self, Project};
-use ballast_core::reader::Reader;
+use ballast_core::reader::{Folder, Reader};
 use ballast_core::safety::{Level, Rules};
-use ballast_core::scan::{self, Job};
+use ballast_core::scan::{self, Job, ScanStatus};
+use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, few_at_a_time, unix_now_f64};
+use ballast_core::system::System;
+use ballast_core::unshared::{self, Request, UnsharedStore};
 use ballast_core::worktrees::{Git, Worktree};
-use ballast_core::{Error, Result, paths, platform, suggestions};
+use ballast_core::{Error, Result, open_deleted, paths, platform, suggestions, system_data};
 
 use super::duplicates::Planned;
-use super::engine::{CleanReport, cleaned};
+use super::engine::{CleanReport, DiskId, cleaned};
+use super::explorer::Hit;
 
 /// None without a history yet.
 pub fn growth(period: Option<Period>) -> Result<Option<Summary>> {
@@ -151,8 +160,136 @@ pub fn change_package(package: &Package, change: BrewChange) -> Result<String> {
         BrewChange::Upgrade => brew.upgrade(package),
         BrewChange::Uninstall => brew.uninstall(package),
     };
-    result.map_err(|Failure { message, command }| {
-        let command = command.map_or(String::new(), |c| format!(" Run this in a terminal instead: {c}"));
-        Error::other(format!("{message}{command}"))
-    })
+    result.map_err(said)
+}
+
+/// Uninstalls dependencies nothing needs. Whoever calls this has asked.
+pub fn remove_orphans() -> Result<String> {
+    homebrew()?.remove_orphans().map_err(said)
+}
+
+/// What Homebrew itself says nothing needs any more.
+pub fn orphans() -> Result<Vec<String>> {
+    Ok(homebrew()?.extras()?.orphans.unwrap_or_default())
+}
+
+fn said(Failure { message, command }: Failure) -> Error {
+    let command = command.map_or(String::new(), |c| format!(" Run this in a terminal instead: {c}"));
+    Error::other(format!("{message}{command}"))
+}
+
+// MARK: What people look into
+
+/// The media apps the knowledge base covers on Linux and Windows, so a short
+/// list doesn't pass for a complete one.
+pub const MEDIA_APPS: &str = "Spotify";
+
+/// A place a media app keeps, and how to clean it, when that can be done here.
+#[derive(Debug, Clone)]
+pub struct Media {
+    pub place: Location,
+    pub item: Option<PlanItem>,
+}
+
+pub fn media() -> Result<Vec<Media>> {
+    let rules = Rules::current(Inventory::current(), &Preferences::load()?);
+    let found = media::locations(&Reader::startup()?, &rules, Catalog::current(), media::FLOOR);
+    Ok(found.into_iter().map(|place| Media { item: place.item(&rules), place }).collect())
+}
+
+pub fn system_data() -> Result<system_data::Report> {
+    let used = scan::used_space().ok_or_else(|| Error::other("The disk's free space can't be read."))?;
+    system_data::report(
+        &Reader::startup()?,
+        System::CURRENT,
+        paths::home(),
+        used,
+        system_data::volumes(),
+        open_deleted::scan(open_deleted::FLOOR),
+    )
+}
+
+/// Folders that hold much themselves, rather than in one further down.
+pub fn hotspots(disk: &DiskId) -> Result<Vec<Hit>> {
+    let found = big_by_themselves(&disk.reader()?)?;
+    Ok(found.into_iter().map(|f| Hit { id: f.row.id, bytes: f.row.total, name: f.row.name, path: f.path }).collect())
+}
+
+fn big_by_themselves(reader: &Reader) -> Result<Vec<Folder>> {
+    const LARGE: i64 = 1 << 30;
+    let total = reader.db.root()?.map_or(0, |r| r.total);
+    // Drives are often small: there a twentieth of what's on one is much.
+    let floor = if reader.is_startup() { LARGE } else { (total / 20).clamp(1 << 20, LARGE) };
+    reader.hotspots(50, floor)
+}
+
+/// Writes what's in a folder, or the hotspots without one, as JSON when the
+/// file is called that and as CSV otherwise. Never over a file that's there.
+pub fn export(disk: &DiskId, folder: Option<&str>, file: &str) -> Result<usize> {
+    let reader = disk.reader()?;
+    let rows: Vec<ExportRow> = match folder {
+        Some(path) => {
+            let row = reader.folder(path)?.ok_or_else(|| Error::other("This folder isn't in the last scan."))?;
+            let inside = reader.db.children(row.id)?;
+            inside.iter().map(|r| ExportRow::new(&paths::join(path, &r.name), r, row.total)).collect()
+        }
+        None => {
+            let total = reader.db.root()?.map_or(0, |r| r.total);
+            big_by_themselves(&reader)?.iter().map(|f| ExportRow::new(&f.path, &f.row, total)).collect()
+        }
+    };
+    let format = if paths::extension(file) == "json" { Format::Json } else { Format::Csv };
+    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(paths::native(file));
+    let new = new.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Error::other(format!("{file} exists already. Choose another name.")),
+        _ => e.into(),
+    })?;
+    export::write(&rows, format, BufWriter::new(new))?;
+    Ok(rows.len())
+}
+
+/// Finds out what nothing else shares, so "up to" becomes a figure. Reads
+/// where each file's blocks are, not what's in them.
+pub fn measure(list: &[Suggestion], cancel: &CancelFlag, mut progress: impl FnMut(usize, usize)) -> Result<()> {
+    const FRESH: f64 = 3600.0;
+    let mut store = UnsharedStore::load();
+    let due = |r: &Request| !store.is_fresh(&r.path, &r.action, FRESH, unix_now_f64());
+    let due: Vec<Request> = list.iter().filter_map(|s| Request::of(&s.found)).filter(due).collect();
+    for (i, request) in due.iter().enumerate() {
+        if cancel.is_set() {
+            break;
+        }
+        progress(i, due.len());
+        if let Some(bytes) = unshared::measure(request, Catalog::current(), cancel) {
+            store.set(bytes, &request.path, &request.action, unix_now_f64());
+        }
+    }
+    // Stopped halfway, what's measured still counts.
+    store.save(unix_now_f64())
+}
+
+/// What the auto-clean rules call due; nothing is changed.
+/// Brings the index up to date first.
+pub fn due(report: &(dyn Fn(ScanStatus) + Sync), cancel: CancelFlag) -> Result<Run> {
+    autoclean::run(Allowed::Look, &Preferences::load()?, &Job { report, cancel, ..Job::default() })
+}
+
+/// Cleans what `due` found and a person agreed to, and no more than that.
+pub fn clean_due(agreed: &Run) -> Result<Run> {
+    platform::check_account()?;
+    autoclean::run(Allowed::Agreed(agreed), &Preferences::load()?, &Job::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_known_media_app_is_named() {
+        for system in [System::Linux, System::Windows] {
+            for entry in media::entries(system) {
+                assert!(entry.name.contains(MEDIA_APPS), "{}", entry.name);
+            }
+        }
+    }
 }

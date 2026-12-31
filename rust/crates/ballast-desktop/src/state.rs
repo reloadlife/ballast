@@ -19,12 +19,13 @@ use ballast_core::{Error, Result, paths, platform};
 use futures_channel::mpsc;
 use gpui::{Context, EventEmitter, Task};
 
-use crate::logic::cleanup::{Filter, Ticks, View};
+use crate::logic::cleanup::{Filter, Ticks, View, can_tick};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use crate::logic::findings;
 use crate::logic::saved::Saved;
 use crate::logic::text::{TRASH, plural};
+use crate::logic::tools;
 use crate::pages::{PageId, cleanup, explorer, growth, health as health_page, pages, performance};
 
 /// Work a person started. Only one runs at a time.
@@ -49,7 +50,7 @@ pub struct Progress {
 
 impl Progress {
     /// `used` is how much a scan of the whole disk will find, when known.
-    fn of(status: ScanStatus, used: Option<i64>) -> Self {
+    pub fn of(status: ScanStatus, used: Option<i64>) -> Self {
         let Some(walk) = status.walk else { return Self { title: status.title, ..Self::default() } };
         let folders = format::count(walk.dirs as i64);
         Self {
@@ -119,6 +120,8 @@ pub struct Ballast {
     pub is_loading: bool,
     pub job: Option<Job>,
     pub error: Option<String>,
+    /// Good news to show until it's dismissed.
+    pub notice: Option<String>,
 
     pub view: View,
     pub ticks: Ticks,
@@ -178,6 +181,7 @@ impl Ballast {
             is_loading: false,
             job: None,
             error: None,
+            notice: None,
             view: View::default(),
             ticks: Ticks::default(),
             chosen: Arc::default(),
@@ -273,7 +277,7 @@ impl Ballast {
         if self.job.is_some() {
             return;
         }
-        self.error = None;
+        (self.error, self.notice) = (None, None);
         self.job = Some(Job {
             work,
             title: title.to_owned(),
@@ -340,7 +344,7 @@ impl Ballast {
         self.loaded.as_ref().map(|l| &l.status).or(self.status.as_ref())
     }
 
-    fn take(&mut self, loaded: Loaded) {
+    pub fn take(&mut self, loaded: Loaded) {
         let list: Vec<&PlanItem> = loaded.list.iter().map(|s| &s.item).chain(&self.picked).collect();
         self.ticks.keep(&list);
         self.has_index = true;
@@ -489,7 +493,7 @@ impl Ballast {
         );
     }
 
-    fn scan_locked(&mut self, cx: &mut Context<Self>) {
+    pub fn scan_locked(&mut self, cx: &mut Context<Self>) {
         let cancel = CancelFlag::new();
         self.begin(
             Work::Scan,
@@ -674,6 +678,38 @@ impl Ballast {
 
     pub fn ask_to_clean(&mut self, cx: &mut Context<Self>) {
         self.ask(self.chosen.to_vec(), self.permanently, cx);
+    }
+
+    /// Asks about one thing found outside the list, and cleans it the same way.
+    pub fn ask_to_clean_one(&mut self, item: &PlanItem, cx: &mut Context<Self>) {
+        if can_tick(item) {
+            self.ask(vec![PlanItem { included: true, ..item.clone() }], false, cx);
+        }
+    }
+
+    /// Works out what cleaning gives back when something else has the same
+    /// blocks, for everything on the list.
+    pub fn measure(&mut self, cx: &mut Context<Self>) {
+        const TITLE: &str = "Measuring what comes back";
+        let Some(loaded) = self.loaded.clone() else { return };
+        let cancel = CancelFlag::new();
+        self.begin(
+            Work::Read,
+            TITLE,
+            Some(cancel.clone()),
+            cx,
+            move |report| {
+                tools::measure(&loaded.list, &cancel, |at, of| {
+                    let detail = format!("{at} of {}", plural(of, "item"));
+                    report(Progress { title: TITLE.into(), detail, fraction: Some(at as f32 / of as f32) });
+                })?;
+                engine::reload()
+            },
+            |this, result, _| match result {
+                Ok(loaded) => this.take(loaded),
+                Err(error) => this.fail(Some(error)),
+            },
+        );
     }
 
     pub fn ask_to_empty_trash(&mut self, cx: &mut Context<Self>) {

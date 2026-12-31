@@ -1,7 +1,7 @@
 use ballast_core::reader::Reader;
 use ballast_core::system::System;
 use ballast_core::system_data::{self, Part, Report};
-use ballast_core::{Error, Result, format, open_deleted, paths, status};
+use ballast_core::{Error, Result, format, open_deleted, paths, scan};
 use serde::Serialize;
 
 use crate::output::{Output, size};
@@ -15,12 +15,12 @@ struct Answer {
 
 pub fn run(output: &Output) -> Result<()> {
     let reader = Reader::startup()?;
-    let capacity = status::capacity().ok_or_else(|| Error::other("Couldn't read the disk's free space."))?;
+    let used = scan::used_space().ok_or_else(|| Error::other("Couldn't read the disk's free space."))?;
     let report = system_data::report(
         &reader,
         System::CURRENT,
         paths::home(),
-        capacity.total - capacity.free,
+        used,
         system_data::volumes(),
         open_deleted::scan(open_deleted::FLOOR),
     )?;

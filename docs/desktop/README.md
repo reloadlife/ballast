@@ -14,17 +14,21 @@ Every page, in light and dark, is in this folder.
 | Page | |
 |---|---|
 | Home | Free space, what fills the disk, and what's worth doing about it |
-| Clean Up | Everything that could go, with a verdict and a reason; tick, confirm once, see what came back, Put Back |
-| Explorer | Folders with their sizes, as a map and a list; search; the largest files |
+| Clean Up | Everything that could go, with a verdict and a reason; tick, confirm once, see what came back, Put Back. Measure turns "up to" into a figure |
+| Explorer | Folders with their sizes, as a map and a list; search; the largest files; hotspots, where space concentrates; saving a list as CSV or JSON |
 | What Grew | Folders that grew since yesterday, last week or last month |
 | Duplicates | Large files with the same contents; pick the copy that stays |
+| Media | What media apps keep. On Linux and Windows the engine only knows Spotify so far |
+| System Data | What's outside your home folder and the apps, what couldn't be measured, and deleted files a program still has open |
 | Drives | Other drives, each with an index of its own, and the build folders on them |
 | History | The last 20 cleanups, with Put Back |
 | Projects | Repositories, what their builds take, and extra Git worktrees |
-| Homebrew | Installed packages, updates and uninstalling, where Homebrew is installed |
-| Performance | Processor, memory, disk, network and the busiest apps, measured only while you look |
+| Homebrew | Installed packages, updates, uninstalling one or everything nothing needs, where Homebrew is installed |
+| Performance | Processor, memory, disk, network and the busiest apps, what stood out in the last day, every temperature and fan; measured only while you look |
 | Health | What the system says about its drives and its security; known vulnerabilities, asked online only after a yes each time |
-| Settings | Protected and excluded folders, the low-space warning, cleaning on its own, light or dark |
+| Settings | Protected and excluded folders, the low-space warning, cleaning on its own every day or now, light or dark |
+
+Holding a fan at a speed stays with the command line: it needs an administrator, and has to give the fan back however it ends. The Performance page shows the command where a fan can be held.
 
 Cleaning goes through the engine's `Cleaner`, to the Trash unless you choose otherwise, and is written to the history item by item. Git removes worktrees and Homebrew its packages; neither is in the history or the Trash. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
 
@@ -49,10 +53,10 @@ Measured on Linux with software rendering, release build, on a disk with 24 sugg
 |---|---|
 | Window on screen | about 0.2 s |
 | Idle, Wayland | 0.02% of one core |
-| Idle, X11 | 0.47% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
-| Memory | about 76 MB of its own; 206 MB resident with the software renderer and its libraries |
+| Idle, X11 | 0.48% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
+| Memory | about 67 MB of its own; 195 MB resident with the software renderer and its libraries |
 | Performance page, X11 | 1.4% of one core while it is open and in front |
-| Program | 38 MB; the .deb is 11 MB |
+| Program | 41 MB; the .deb is 14 MB with the `ballast` command |
 
 Nothing in it is animated. It redraws when something changed, reads the index only when asked, and starts no timers but the one on the Performance page, which stops when you leave the page or the window.
 
@@ -63,8 +67,11 @@ Linux needs a Vulkan driver to run, and these to build: `libxkbcommon-x11-dev li
 ```sh
 cd rust
 cargo run -p ballast-desktop --release
-crates/ballast-desktop/packaging/linux/package.sh target/release/ballast-desktop out   # a tarball and a .deb
+cargo build -p ballast-desktop -p ballast-cli --release
+crates/ballast-desktop/packaging/linux/package.sh target/release out   # a tarball and a .deb
 ```
+
+The packages have the `ballast` command too: as `/usr/bin/ballast` from the .deb, in `bin` in the tarball and in `cli` in the zip.
 
 The "Rust" workflow builds the Linux packages and a Windows zip for every push and keeps them for 14 days. `rust/crates/ballast-desktop/LICENSES.md` lists what's in it from others.
 
