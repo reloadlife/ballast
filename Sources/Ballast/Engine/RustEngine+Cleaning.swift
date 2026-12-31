@@ -188,6 +188,9 @@ extension RustEngine {
     /// What the library asks back during a cleanup.
     private final class Overseer {
         let next: (Int) -> Void
+        /// Outcomes so far: what went to the Trash is known even if the
+        /// engine fails later.
+        var finished: [OutcomeJSON] = []
         /// Item (or nil for a path of its own), path, is a folder, and
         /// whether protected folders count.
         let judge: (Int?, String, Bool, Bool) -> Safety
@@ -220,6 +223,14 @@ extension RustEngine {
                                    temporaryDirectory: temporaryDirectory, engine: .swift).safety
         }
 
+        func outcomes(_ list: [OutcomeJSON]) -> [CleanOutcome] {
+            list.map { outcome in
+                CleanOutcome(item: items[outcome.item], error: outcome.error, note: outcome.note,
+                             moves: outcome.moves.map { TrashMove(from: $0.from, to: $0.to) })
+            }
+        }
+
+        var finished: [OutcomeJSON] = []
         do {
             let options = OptionsJSON(permanently: permanently, kept: kept, roots: locations.roots, library: locations.library,
                                       staging: stagingRoot, stagingThreshold: stagingThreshold, waitSeconds: 10)
@@ -228,13 +239,20 @@ extension RustEngine {
                          level: $0.safety.level.word, reason: $0.safety.reason, included: $0.included)
             }
             // The library is done with both once the call returns.
-            let outcomes = try withoutActuallyEscaping(progress) { progress in
+            return outcomes(try withoutActuallyEscaping(progress) { progress in
                 let overseer = Overseer(next: { progress($0, items[$0]) }, judge: judge)
+                defer { finished = overseer.finished }
                 var cleaning = BallastCleaning(
                     context: Unmanaged.passUnretained(overseer).toOpaque(),
                     next: { context, item in
                         guard let context else { return }
                         Unmanaged<Overseer>.fromOpaque(context).takeUnretainedValue().next(Int(item))
+                    },
+                    finished: { context, outcome in
+                        guard let context, let outcome,
+                              let outcome = try? JSONDecoder().decode(OutcomeJSON.self, from: Data(String(cString: outcome).utf8))
+                        else { return }
+                        Unmanaged<Overseer>.fromOpaque(context).takeUnretainedValue().finished.append(outcome)
                     },
                     judge: { context, item, path, isDirectory, mindsProtection, verdict in
                         guard let context, let path else { return }
@@ -249,15 +267,11 @@ extension RustEngine {
                                       try json(list), try json(options), &cleaning, $0, $1)
                     }
                 }
-            }
-            return outcomes.map { outcome in
-                CleanOutcome(item: items[outcome.item], error: outcome.error, note: outcome.note,
-                             moves: outcome.moves.map { TrashMove(from: $0.from, to: $0.to) })
-            }
+            })
         } catch {
-            // What did go isn't known: the next scan finds out.
             ScanEngine.log.error("Cleaning with the Rust engine failed: \(error.localizedDescription, privacy: .public)")
-            return items.filter(\.isReady).map { CleanOutcome(item: $0, error: error.localizedDescription) }
+            let left = items.indices.filter { index in items[index].isReady && !finished.contains { $0.item == index } }
+            return outcomes(finished) + left.map { CleanOutcome(item: items[$0], error: error.localizedDescription) }
         }
     }
 }

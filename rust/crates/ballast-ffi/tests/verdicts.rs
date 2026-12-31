@@ -106,6 +106,14 @@ unsafe extern "C" fn next(context: *mut c_void, item: i64) {
     unsafe { &*context.cast::<App>() }.0.lock().unwrap().push(format!("next {item}"));
 }
 
+unsafe extern "C" fn finished(context: *mut c_void, outcome: *const c_char) {
+    // SAFETY: as above; the text is the library's.
+    unsafe {
+        let outcome: Value = serde_json::from_str(CStr::from_ptr(outcome).to_str().unwrap()).unwrap();
+        (*context.cast::<App>()).0.lock().unwrap().push(format!("done {}", outcome["item"]));
+    }
+}
+
 unsafe extern "C" fn judge(
     context: *mut c_void,
     item: i64,
@@ -155,6 +163,7 @@ fn the_stricter_engine_decides_what_goes() {
     let cleaning = BallastCleaning {
         context: (&raw const app).cast_mut().cast(),
         next: Some(next),
+        finished: Some(finished),
         judge: Some(judge),
         cancel: null(),
     };
@@ -185,7 +194,9 @@ fn the_stricter_engine_decides_what_goes() {
     }
     assert!(!home.has("work/cache/plain") && home.has("work/cache/refused/file") && home.has("work/cache/keep/file"));
     let heard = app.0.lock().unwrap();
-    assert!(heard.contains(&"next 6".into()) && !heard.contains(&"next 5".into()), "{heard:?}");
+    let at = |line: &str| heard.iter().position(|h| h == line).unwrap();
+    assert!(at("next 0") < at("0 ok") && at("0 ok") < at("done 0") && at("done 0") < at("next 1"), "{heard:?}");
+    assert!(heard.contains(&"done 6".into()) && !heard.contains(&"next 5".into()), "{heard:?}");
 
     // No rules of the app's, no cleaning.
     let deaf = BallastCleaning { judge: None, ..cleaning };

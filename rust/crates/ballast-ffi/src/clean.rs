@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use ballast_core::apps::Locations;
-use ballast_core::cleaner::{Cleaner, PlanItem};
+use ballast_core::cleaner::{self, Cleaner, PlanItem};
 use ballast_core::reclaim::Reclaim;
 use ballast_core::safety::{Level, Safety};
 use serde::{Deserialize, Serialize};
 
-use crate::boundary::{bad_argument, call, give, json, put};
+use crate::boundary::{bad_argument, ballast_string_free, call, give, json, put};
 use crate::job::BallastCancel;
 use crate::rules::{Action, Facts};
 
@@ -38,6 +38,7 @@ pub unsafe extern "C" fn ballast_verdict_set(verdict: *mut BallastVerdict, level
 pub struct BallastCleaning {
     pub context: *mut c_void,
     pub next: Option<unsafe extern "C" fn(*mut c_void, i64)>,
+    pub finished: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub judge: Option<unsafe extern "C" fn(*mut c_void, i64, *const c_char, bool, bool, *mut BallastVerdict)>,
     pub cancel: *const BallastCancel,
 }
@@ -125,6 +126,13 @@ struct Outcome<'a> {
     moves: Vec<Moved<'a>>,
 }
 
+impl<'a> Outcome<'a> {
+    fn new(item: usize, outcome: &'a cleaner::Outcome) -> Self {
+        let moves = outcome.moves.iter().map(|m| Moved { from: &m.from, to: &m.to }).collect();
+        Self { item, error: &outcome.error, note: &outcome.note, moves }
+    }
+}
+
 /// # Safety
 /// See the header.
 #[unsafe(no_mangle)]
@@ -155,7 +163,7 @@ pub unsafe extern "C" fn ballast_clean(
                 app.judge(-1, path, is_directory, minds_protection)
             }));
             let started = AtomicI64::new(-1);
-            let current = || ready[started.load(Ordering::Relaxed) as usize] as i64;
+            let current = || ready[started.load(Ordering::Relaxed) as usize];
             let mut cleaner = Cleaner::new(rules);
             cleaner.permanently = options.permanently;
             cleaner.kept = options.kept;
@@ -165,28 +173,26 @@ pub unsafe extern "C" fn ballast_clean(
             cleaner.wait = Some(Duration::try_from_secs_f64(options.wait_seconds).unwrap_or_default());
             cleaner.cancel = cleaning.cancel.as_ref().map(|c| c.0.clone()).unwrap_or_default();
             cleaner.refuse = Some(Box::new(|item| {
-                let now = app.judge(current(), &item.path, item.is_directory, true);
+                let now = app.judge(current() as i64, &item.path, item.is_directory, true);
                 let needs_review = now.level == Level::Caution && item.safety.level != Level::Caution;
                 (now.stops() || needs_review).then_some(now.reason)
             }));
             let done = cleaner.clean(&items, |_, outcome| {
-                if outcome.is_none() {
+                let Some(outcome) = outcome else {
                     started.fetch_add(1, Ordering::Relaxed);
                     if let Some(next) = cleaning.next {
-                        next(cleaning.context, current());
+                        next(cleaning.context, current() as i64);
                     }
+                    return;
+                };
+                if let Some(finished) = cleaning.finished {
+                    let outcome = give(serde_json::to_string(&Outcome::new(current(), outcome)).expect("plain values"));
+                    finished(cleaning.context, outcome);
+                    ballast_string_free(outcome);
                 }
             });
-            let done: Vec<Outcome> = done
-                .iter()
-                .zip(&ready)
-                .map(|(outcome, item)| Outcome {
-                    item: *item,
-                    error: &outcome.error,
-                    note: &outcome.note,
-                    moves: outcome.moves.iter().map(|m| Moved { from: &m.from, to: &m.to }).collect(),
-                })
-                .collect();
+            let done: Vec<Outcome> =
+                done.iter().zip(&ready).map(|(outcome, item)| Outcome::new(*item, outcome)).collect();
             put(outcomes, give(serde_json::to_string(&done).expect("plain values")));
             Ok(())
         })

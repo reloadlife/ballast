@@ -128,6 +128,9 @@ typedef struct {
     void *context;
     // Before each item, by its place in `items`; may be NULL.
     void (*next)(void *context, int64_t item);
+    // After each item, its outcome as in `outcomes`: what went to the Trash
+    // is known even if the engine fails later. May be NULL.
+    void (*finished)(void *context, const char *outcome);
     // The app's own verdict on removing `path`; the stricter one stands.
     // `item` is -1 then, or the item about to be cleaned as a whole.
     // `minds_protection` is false for a folder that's only being emptied.
