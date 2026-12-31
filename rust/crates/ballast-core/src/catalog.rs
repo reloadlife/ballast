@@ -229,10 +229,18 @@ impl Catalog {
         let nested = targets.iter().map(|t| t.path.clone());
         let known = Knowledge::of(system).literal_paths(home, |e| e.verdict >= Level::Caution);
         let models = [".cache/mlx", ".cache/lm-studio/models"].map(|p| paths::join(home, p));
+        // IDEs' caches have rows of their own; what's beside them stays.
+        let ides = ["Library/Caches/JetBrains", "Library/Caches/Google", ".cache/JetBrains", ".cache/Google"]
+            .map(|p| paths::join(home, p));
         let own = [paths::logs_dir(), paths::support_dir().to_owned()];
         let mut seen = HashSet::new();
-        let kept =
-            nested.chain(known).chain(models).chain(own).filter(|p| is_emptied(p) && seen.insert(p.clone())).collect();
+        let kept = nested
+            .chain(known)
+            .chain(models)
+            .chain(ides)
+            .chain(own)
+            .filter(|p| is_emptied(p) && seen.insert(p.clone()))
+            .collect();
         Self { targets, kept_when_emptying: kept }
     }
 

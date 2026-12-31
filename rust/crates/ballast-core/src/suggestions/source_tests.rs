@@ -343,6 +343,34 @@ fn projects_get_readable_names() {
     }
 }
 
+#[test]
+fn ides_caches_are_offered_without_their_local_history() {
+    for (system, caches) in
+        [(System::Mac, "Library/Caches"), (System::Linux, ".cache"), (System::Windows, "AppData/Local")]
+    {
+        let at = |path: &str| format!("{caches}/{path}");
+        let files = ["caches/a", "index/a", "LocalHistory/a"].map(|f| at(&format!("JetBrains/PyCharm2025.1/{f}")));
+        let studio = at("Google/AndroidStudio2024.1/caches/a");
+        let other = at("Google/Something/caches/a");
+        let mut files: Vec<(&str, usize)> = files.iter().map(|f| (f.as_str(), 100 * KB)).collect();
+        files.extend([(studio.as_str(), 100 * KB), (other.as_str(), 100 * KB)]);
+        let disk = Disk::new(&files);
+        let found = ask(&disk, system, |c| ides::find(c, FLOOR));
+        let expected =
+            ["Google/AndroidStudio2024.1/caches", "JetBrains/PyCharm2025.1/caches", "JetBrains/PyCharm2025.1/index"];
+        assert_eq!(found_paths(&disk, &found), expected.map(at));
+        for item in &found {
+            assert_eq!(verdict(&disk, system, item, &[]).level, Level::Safe, "{system:?} {}", item.target.name);
+        }
+        // Emptying the folder around them leaves them to their own rows.
+        let catalog = Catalog::new(system, &disk.root);
+        let outer = paths::join(&disk.root, caches);
+        let is_emptied = catalog.targets.iter().any(|t| t.path == outer);
+        assert_eq!(is_emptied, system != System::Windows);
+        assert!(!is_emptied || !catalog.covers(&outer, &CleanAction::Contents, &found[0].target.path));
+    }
+}
+
 // MARK: Databases
 
 /// Mostly free pages.

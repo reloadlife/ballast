@@ -6,6 +6,7 @@ mod android;
 mod archives;
 mod databases;
 mod docker;
+mod ides;
 mod lfs;
 mod models;
 mod photos;
@@ -102,6 +103,7 @@ const SOURCES: &[Source] = &[
     telegram::source,
     photos::source,
     agents::source,
+    ides::source,
     databases::source,
     archives::source,
     models::source,
