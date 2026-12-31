@@ -34,6 +34,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
+| `monitor` | Load, memory, network, battery, heat and fans, the apps behind it, their history, and quitting them |
 
 Rules for changing it:
 
@@ -60,4 +61,7 @@ Rules for changing it:
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
+- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
+- **The system's own processes can't be quit**, even those of this account, such as Finder.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.

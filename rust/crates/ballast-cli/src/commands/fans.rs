@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use ballast_core::monitor::thermal::{Fan, Held, Preset, Speed, TOO_HOT};
+use ballast_core::monitor::thermal::{Fan, FanControl, Held, Preset, Speed, TOO_HOT};
 use ballast_core::{Error, Result, format, monitor};
 use serde::Serialize;
 
@@ -107,7 +107,11 @@ fn hold(fan: Option<usize>, speed: Speed) -> Result<()> {
     }
     // Before anything changes, so it knows how things were.
     let _guard = Guard::start()?;
-    let mut held = Held::new(control.as_mut(), fan, speed)?;
+    keep(control.as_mut(), fan, speed, &interrupt)
+}
+
+fn keep(control: &mut dyn FanControl, fan: Option<usize>, speed: Speed, interrupt: &Interrupt) -> Result<()> {
+    let mut held = Held::new(control, fan, speed)?;
     println!("Holding. Press Control-C to go back to automatic.");
     let in_place = std::io::stdout().is_terminal();
     while !interrupt.wait(Duration::from_secs(2)) {
@@ -119,7 +123,7 @@ fn hold(fan: Option<usize>, speed: Speed) -> Result<()> {
         }
     }
     held.release()?;
-    println!("\r\x1b[KThe fans follow the temperature again.");
+    println!("{}The fans follow the temperature again.", if in_place { "\r\x1b[K" } else { "" });
     Ok(())
 }
 
@@ -183,6 +187,54 @@ fn guard() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One test: the signal is the whole process's.
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_or_heat_gives_the_fans_back() {
+        use ballast_core::monitor::sysfs::Hwmon;
+
+        let dir = tempfile::tempdir().unwrap();
+        let chip = dir.path().join("hwmon0");
+        std::fs::create_dir(&chip).unwrap();
+        let write = |name: &str, value: &str| std::fs::write(chip.join(name), value).unwrap();
+        let mode = || std::fs::read_to_string(chip.join("pwm1_enable")).unwrap();
+        for (name, value) in [
+            ("name", "coretemp"),
+            ("temp1_input", "60000"),
+            ("fan1_input", "900"),
+            ("pwm1", "80"),
+            ("pwm1_enable", "5"),
+        ] {
+            write(name, value);
+        }
+        let interrupt = Interrupt::catch();
+        let quiet = Speed::Preset(Preset::Quiet);
+        let mut control = Hwmon::find(dir.path(), false);
+
+        // It gets hot while the fan is held.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                assert_eq!(mode(), "1");
+                write("temp1_input", "95000");
+            });
+            assert!(keep(&mut control, None, quiet, &interrupt).is_err());
+        });
+        assert_eq!(mode(), "5");
+
+        write("temp1_input", "60000");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                assert_eq!(mode(), "1");
+                // SAFETY: caught above.
+                unsafe { libc::raise(libc::SIGTERM) };
+            });
+            keep(&mut control, None, quiet, &interrupt).unwrap();
+        });
+        assert_eq!(mode(), "5");
+    }
 
     #[test]
     fn speeds_are_names_or_numbers() {
