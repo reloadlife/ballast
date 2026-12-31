@@ -26,6 +26,9 @@ pub fn run() {
             window_min_size: Some(size(px(480.), px(420.))),
             titlebar: Some(TitlebarOptions { title: Some("Ballast".into()), ..Default::default() }),
             app_id: Some(ID.into()),
+            // Where the app draws its own frame, its corners are round.
+            #[cfg(target_os = "linux")]
+            window_background: gpui::WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
         let opening = cx.open_window(options, move |window, cx| {

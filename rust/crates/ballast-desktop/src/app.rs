@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::logic::cleanup::Tick;
 use crate::logic::engine::DiskId;
-use crate::pages::{PAGES, Page, PageId, explorer, page, settings};
+use crate::pages::{PAGES, Page, PageId, cleanup, explorer, page, settings};
 use crate::state::{Ballast, Event, Question, Work};
 use crate::ui::{self, Button, Theme, frame, icon, theme, tick_box};
 
@@ -165,6 +165,18 @@ impl Root {
         }
     }
 
+    /// The open page's own search, or the Explorer's.
+    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current != cleanup::PAGE.id {
+            self.go(explorer::PAGE.id, window, cx);
+        }
+        let current = self.current;
+        self.model.update(cx, |model, cx| {
+            model.find = Some(current);
+            cx.notify();
+        });
+    }
+
     // MARK: Drawing
 
     fn sidebar(&self, is_narrow: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -226,7 +238,7 @@ impl Root {
             .px_3()
             .rounded(px(6.))
             .border_2()
-            .border_color(if is_current && has_keyboard { t.accent } else { gpui::transparent_black() })
+            .border_color(if is_current && has_keyboard { t.depth[2] } else { gpui::transparent_black() })
             .when(is_narrow, |this| this.justify_center().px_0().tooltip(ui::tooltip(page.title)))
             .text_color(color)
             .font_weight(FontWeight::MEDIUM)
@@ -235,10 +247,12 @@ impl Root {
             .on_click(cx.listener(|this, _, window, cx| this.go(page.id, window, cx)))
             .child(icon(page.icon, 17., color))
             .when(!is_narrow, |this| this.child(div().flex_1().truncate().child(page.title)))
-            .when(badge > 0, |this| {
+            .when(badge > 0 && is_narrow, |this| {
+                this.child(div().absolute().top(px(5.)).right(px(7.)).size(px(8.)).rounded_full().bg(t.accent))
+            })
+            .when(badge > 0 && !is_narrow, |this| {
                 this.child(
                     div()
-                        .when(is_narrow, |this| this.absolute().top_0().right_0())
                         .px(px(6.))
                         .rounded(px(4.))
                         .bg(t.accent)
@@ -478,7 +492,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.answer(false, window, cx)))
             .on_action(cx.listener(|this, page: &OpenPage, window, cx| this.go(PAGES[page.0].id, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.go(settings::PAGE.id, window, cx)))
-            .on_action(cx.listener(|this, _: &Find, window, cx| this.go(explorer::PAGE.id, window, cx)))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.find(window, cx)))
             .on_action(cx.listener(|this, _: &ScanAgain, _, cx| {
                 this.model.update(cx, |model, cx| model.scan(DiskId::Startup, cx))
             }))

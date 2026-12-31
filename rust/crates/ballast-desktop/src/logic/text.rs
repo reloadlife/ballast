@@ -34,10 +34,10 @@ pub fn path(path: &str) -> String {
     if cfg!(windows) { short.replace('/', "\\") } else { short }
 }
 
-/// When something changed. Dates before 1980 are how package managers and
-/// broken clocks say "unknown".
+/// When something changed. 1970 and 1980 are how package managers and
+/// archives say "unknown".
 pub fn changed(unix: i64) -> String {
-    if unix < 315_532_800 { "—".into() } else { ballast_core::dates::ago(unix) }
+    if unix < 631_152_000 { "—".into() } else { ballast_core::dates::ago(unix) }
 }
 
 #[cfg(test)]
@@ -50,6 +50,6 @@ mod tests {
         assert_eq!(list(&["Chrome", "Slack", "Code"]), "Chrome, Slack and Code");
         assert_eq!((list(&["Chrome"]), list(&[])), ("Chrome".into(), String::new()));
         assert_eq!([percent(0, 10), percent(1, 1000), percent(1, 3), percent(1, 0)], ["0%", "<1%", "33%", "0%"]);
-        assert_eq!((changed(0), changed(1)), ("—".into(), "—".into()));
+        assert_eq!((changed(0), changed(315_532_801)), ("—".into(), "—".into()));
     }
 }

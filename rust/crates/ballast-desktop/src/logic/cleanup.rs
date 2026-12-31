@@ -63,6 +63,12 @@ pub fn verdict(level: Level) -> &'static str {
     }
 }
 
+/// The verdict an item is drawn with. Emptying the Trash breaks nothing, but
+/// a check mark would say it can be undone.
+pub fn shown_level(item: &PlanItem) -> Level {
+    if item.action == CleanAction::EmptyTrash { Level::Caution.max(item.safety.level) } else { item.safety.level }
+}
+
 /// Blocked and quit-first items have no tick box at all.
 pub fn can_tick(item: &PlanItem) -> bool {
     !item.safety.stops()

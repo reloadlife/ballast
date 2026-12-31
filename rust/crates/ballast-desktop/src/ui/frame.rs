@@ -6,7 +6,7 @@ use gpui::{
     Point, ResizeEdge, Size, Styled, Tiling, Window, canvas, div, point, prelude::*, px,
 };
 
-use super::{Button, theme};
+use super::{Button, TEXT, theme};
 
 const EDGE: Pixels = px(8.);
 const RADIUS: Pixels = px(10.);
@@ -83,8 +83,8 @@ pub fn frame(
                 .bg(t.water)
                 .border_1()
                 .border_color(t.contour)
-                .when(!tiling.is_tiled(), |this| this.rounded(RADIUS).shadow_md())
-                .child(title_bar(close, window, cx))
+                .when(!tiling.is_tiled(), |this| this.rounded_t(RADIUS).shadow_md())
+                .child(title_bar(close, tiling.is_tiled(), window, cx))
                 .child(div().flex_1().min_h_0().child(content)),
         )
         .into_any_element()
@@ -95,7 +95,12 @@ fn inset<E: Styled>(element: E, tiling: Tiling) -> E {
     element.pt(side(tiling.top)).pb(side(tiling.bottom)).pl(side(tiling.left)).pr(side(tiling.right))
 }
 
-fn title_bar(close: impl Fn(&mut Window, &mut App) + 'static, window: &Window, cx: &App) -> impl IntoElement {
+fn title_bar(
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    is_tiled: bool,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let t = theme(cx);
     let controls = window.window_controls();
     div()
@@ -107,12 +112,26 @@ fn title_bar(close: impl Fn(&mut Window, &mut App) + 'static, window: &Window, c
         .h(px(38.))
         .px_1()
         .bg(t.sidebar)
+        // What's inside isn't cut to the frame's corners.
+        .when(!is_tiled, |this| this.rounded_t(RADIUS))
         .on_mouse_down(MouseButton::Left, |event, window, _| match event.click_count {
             2 => window.zoom_window(),
             _ => window.start_window_move(),
         })
         .on_mouse_down(MouseButton::Right, |event, window, _| window.show_window_menu(event.position))
-        .child(div().flex_1().text_center().text_sm().text_color(t.quiet).child("Ballast"))
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(t.quiet)
+                .font_family(TEXT)
+                .child("Ballast"),
+        )
         .child(
             div()
                 .flex()

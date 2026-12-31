@@ -5,13 +5,13 @@ use std::time::Duration;
 use ballast_core::cleaner::PlanItem;
 use ballast_core::{format, paths};
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, Role, ScrollStrategy, Styled, Task, UniformListScrollHandle, Window, canvas, div,
-    prelude::*, px, relative, uniform_list,
+    AnyElement, AnyView, App, Bounds, ClickEvent, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, ParentElement, Pixels, Render, Role, ScrollStrategy, Styled, Task, UniformListScrollHandle, Window,
+    canvas, div, prelude::*, px, relative, uniform_list,
 };
 
 use super::Page;
-use crate::app::{Back, Down, Find, Open, Up};
+use crate::app::{Back, Down, Open, Up};
 use crate::logic::cleanup;
 use crate::logic::engine::{self, DiskId, Place};
 use crate::logic::explorer::{BigFile, FolderPage, Hit, Sort, Tile, band, step};
@@ -89,9 +89,13 @@ impl Explorer {
             }
         })
         .detach();
-        cx.subscribe(&search, |this, _, event, cx| match event {
+        cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
             FieldEvent::Changed => this.find(cx),
-            FieldEvent::Submitted => {}
+            // On to what was found.
+            FieldEvent::Submitted => {
+                window.focus(&this.focus, cx);
+                this.select((this.count() > 0).then_some(0), cx);
+            }
         })
         .detach();
         let mut this = Self {
@@ -119,6 +123,7 @@ impl Explorer {
             this.follow(window, cx);
         } else {
             this.open(Place::Top, cx);
+            this.search_if_asked(window, cx);
         }
         this
     }
@@ -135,7 +140,16 @@ impl Explorer {
             }
             window.focus(&self.focus, cx);
         }
+        self.search_if_asked(window, cx);
         cx.notify();
+    }
+
+    fn search_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read(cx).find == Some(PAGE.id) {
+            self.model.update(cx, |model, _| model.find = None);
+            let field = self.search.focus_handle(cx);
+            window.focus(&field, cx);
+        }
     }
 
     // MARK: Reading
@@ -813,10 +827,6 @@ impl Render for Explorer {
             .gap_3()
             .px_6()
             .py_4()
-            .on_action(cx.listener(|this, _: &Find, window, cx| {
-                let field = gpui::Focusable::focus_handle(this.search.read(cx), cx);
-                window.focus(&field, cx);
-            }))
             .child(self.header(window, cx))
             .children(
                 self.error.clone().map(|error| {

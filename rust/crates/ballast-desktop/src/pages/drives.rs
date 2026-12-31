@@ -132,7 +132,7 @@ impl Render for Drives {
         let list = match &drives {
             None => surface(cx).p_4().child(quiet("Looking for drives…", cx)),
             Some(drives) if drives.disks.is_empty() => surface(cx).child(ui::empty(
-                "usb",
+                "hard-drive",
                 "No other drives",
                 "Connect a drive, then look again. Ballast scans it only when you ask.",
                 None,

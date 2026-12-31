@@ -96,6 +96,8 @@ pub struct Ballast {
     /// Where the Explorer should open, until it has.
     pub explore: Option<(DiskId, Place)>,
     pub show_large_files: bool,
+    /// The page whose search field should get the keyboard.
+    pub find: Option<PageId>,
     /// Shows a question over the page.
     pub on_question: Option<AskFn>,
 }
@@ -134,6 +136,7 @@ impl Ballast {
             drives: None,
             explore: None,
             show_large_files: false,
+            find: None,
             on_question: None,
         };
         if model.has_index {

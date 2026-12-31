@@ -7,8 +7,8 @@ use ballast_core::cleaner::{Outcome, PlanItem};
 use ballast_core::format;
 use ballast_core::reclaim::Reclaim;
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Context, CursorStyle, Entity, FontWeight, IntoElement, ListAlignment,
-    ListState, ParentElement, Render, Role, ScrollHandle, Styled, Window, div, list, prelude::*, px,
+    AnyElement, AnyView, App, ClickEvent, Context, CursorStyle, Entity, Focusable, FontWeight, IntoElement,
+    ListAlignment, ListState, ParentElement, Render, Role, ScrollHandle, Styled, Window, div, list, prelude::*, px,
 };
 
 use super::{Page, history};
@@ -28,7 +28,7 @@ pub const PAGE: Page = Page {
     group: "Storage",
     needs_index: true,
     badge: |model| model.chosen().len(),
-    open: |model, _, cx| AnyView::from(cx.new(|cx| CleanUp::new(model, cx))),
+    open: |model, window, cx| AnyView::from(cx.new(|cx| CleanUp::new(model, window, cx))),
 };
 
 struct CleanUp {
@@ -42,9 +42,17 @@ struct CleanUp {
 }
 
 impl CleanUp {
-    fn new(model: Entity<Ballast>, cx: &mut Context<Self>) -> Self {
+    fn new(model: Entity<Ballast>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| Field::new("Filter by name or path", Some("search"), cx));
-        cx.observe(&model, |this, _, cx| this.refresh(cx)).detach();
+        cx.observe_in(&model, window, |this, _, window, cx| {
+            this.refresh(cx);
+            if this.model.read(cx).find == Some(PAGE.id) {
+                this.model.update(cx, |model, _| model.find = None);
+                let field = this.search.focus_handle(cx);
+                window.focus(&field, cx);
+            }
+        })
+        .detach();
         cx.subscribe(&search, |this, search, event, cx| {
             if matches!(event, FieldEvent::Changed) {
                 let query = search.read(cx).text().to_owned();
@@ -357,7 +365,7 @@ impl CleanUp {
         let t = theme(cx);
         let can_tick = cleanup::can_tick(item);
         let is_on = self.model.read(cx).ticks.has(item);
-        let level = item.safety.level;
+        let level = cleanup::shown_level(item);
         let entity = self.model.clone();
         let ticked = item.clone();
         let id = |what: &str| gpui::ElementId::Name(format!("{what}:{}", item.path).into());
@@ -380,12 +388,9 @@ impl CleanUp {
         });
         let path = item.path.clone();
         let remove = cx.listener(move |this, _: &ClickEvent, _, cx| this.model.update(cx, |m, cx| m.unpick(&path, cx)));
-        let shown = text::path(&item.path);
-        let name = if item.name.starts_with('~') || item.name.contains('/') {
-            text::path(&item.path)
-        } else {
-            item.name.clone()
-        };
+        // Folders found by their place are named by it already.
+        let is_named = !item.name.contains('/');
+        let name = text::path(&item.name);
         div()
             .flex()
             .items_start()
@@ -414,9 +419,11 @@ impl CleanUp {
                             .text_ellipsis_middle()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(name.clone()),
+                            .child(name),
                     )
-                    .when(name != shown, |this| this.child(div().text_sm().text_color(t.quiet).truncate().child(shown)))
+                    .when(is_named, |this| {
+                        this.child(div().text_sm().text_color(t.quiet).truncate().child(text::path(&item.path)))
+                    })
                     .child(quiet(cleanup::reason(item), cx)),
             )
             .child(div().h(px(28.)).flex().items_center().child(size(cleanup::figure(item), cx)))

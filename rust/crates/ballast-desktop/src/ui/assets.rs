@@ -32,15 +32,18 @@ impl AssetSource for Assets {
 
 /// Windows has a good text face of its own; what a Linux desktop has can't
 /// be known.
-pub fn add_fonts(cx: &App) -> Result<()> {
-    let mut fonts: Vec<&'static [u8]> = vec![include_bytes!("../../assets/fonts/BarlowCondensed-Bold.ttf")];
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../../assets/fonts/BarlowCondensed-Bold.ttf"),
     #[cfg(not(windows))]
-    fonts.extend([
-        include_bytes!("../../assets/fonts/Inter-Regular.otf").as_slice(),
-        include_bytes!("../../assets/fonts/Inter-Medium.otf"),
-        include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
-    ]);
-    cx.text_system().add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())
+    include_bytes!("../../assets/fonts/Inter-Regular.otf"),
+    #[cfg(not(windows))]
+    include_bytes!("../../assets/fonts/Inter-Medium.otf"),
+    #[cfg(not(windows))]
+    include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
+];
+
+pub fn add_fonts(cx: &App) -> Result<()> {
+    cx.text_system().add_fonts(FONTS.iter().map(|font| Cow::Borrowed(*font)).collect())
 }
 
 #[cfg(test)]
