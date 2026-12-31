@@ -2,8 +2,8 @@ import CBallast
 import Foundation
 import SQLite3
 
-/// Which engine does a piece of work: this one, or the Rust one that's
-/// taking over (docs/rust-core.md).
+/// Which engine does a piece of work: the Rust one, or the Swift one it
+/// took over from (docs/rust-core.md).
 enum EngineChoice: Sendable {
     case swift, rust
 
@@ -15,7 +15,7 @@ enum EngineChoice: Sendable {
 /// The Rust engine, through its C interface: rust/crates/ballast-ffi. Only
 /// the RustEngine files touch a C pointer.
 enum RustEngine {
-    /// What can be switched on by itself, in settings.json: `"rustEngine": ["scan"]`.
+    /// What can be left to it by itself, in settings.json: `"rustEngine": ["scan"]`.
     enum Part: String, CaseIterable, Sendable {
         /// Full scans, updates and rescans.
         case scan
@@ -25,7 +25,7 @@ enum RustEngine {
         case cleaning
     }
 
-    /// `BALLAST_RUST=scan,…` or `all`, for tests and trials.
+    /// `BALLAST_RUST=scan,…`, `all` or `none`, for tests and trials.
     private static let override: Set<Part>? = ProcessInfo.processInfo.environment["BALLAST_RUST"].map { value in
         value == "all" ? Set(Part.allCases) : Set(value.split(separator: ",").compactMap { Part(rawValue: String($0)) })
     }
@@ -34,9 +34,9 @@ enum RustEngine {
         override?.contains(part) ?? isOn(part, in: Preferences.shared)
     }
 
-    /// The switch is in the settings file. One that can't be read still
-    /// counts when it names the part: what cleans then has to be the engine
-    /// that refuses to without settings.
+    /// On, unless the settings file lists other parts. One that can't be read
+    /// still counts when it names the part: what cleans then has to be the
+    /// engine that refuses to without settings.
     static func isOn(_ part: Part, in settings: SharedSettings<Preferences>) -> Bool {
         if settings.current.rustEngine.contains(part.rawValue) { return true }
         guard let text = settings.unreadable else { return false }

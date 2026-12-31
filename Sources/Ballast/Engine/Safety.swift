@@ -179,8 +179,8 @@ enum SafetyCheck {
     /// Safety of removing `path` (a display path) entirely. `protected` are
     /// the folders the user marked as never-clean in Settings.
     ///
-    /// While the Rust engine is tried out, both are asked and the stricter
-    /// verdict stands.
+    /// Both engines are asked when Rust cleans, and the stricter verdict
+    /// stands.
     static func assess(
         _ path: String, isDirectory: Bool, apps: AppInventory,
         protected: [String] = Preferences.current.protectedFolders,

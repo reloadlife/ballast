@@ -107,8 +107,8 @@ import Testing
         let (done, gone) = try clean(with: app)
         #expect(!gone && done.outcomes.first?.succeeded == false)
         #expect(done.outcomes.first?.error?.contains(box.url.path) == true && done.problem == done.outcomes.first?.error)
-        // Rust is still what cleans, as the file says; reading isn't named.
-        #expect(RustEngine.isOn(.cleaning, in: app) && !RustEngine.isOn(.reading, in: app))
+        // What refuses is still what cleans.
+        #expect(RustEngine.isOn(.cleaning, in: app))
         // A setting changed in the app doesn't wipe it.
         var mine = app.current
         mine.staleMonths = 24
@@ -116,6 +116,21 @@ import Testing
         app.save()
         #expect(try String(contentsOf: box.url, encoding: .utf8).contains("/keep"))
         #expect(app.problem != nil)
+    }
+
+    @Test func rustDoesEverythingUnlessTheFileSaysOtherwise() throws {
+        func parts(_ text: String?) throws -> [RustEngine.Part] {
+            let box = Box()
+            defer { box.remove() }
+            if let text { try box.write(text) }
+            let app = box.store
+            return RustEngine.Part.allCases.filter { RustEngine.isOn($0, in: app) }
+        }
+        #expect(try parts(nil) == RustEngine.Part.allCases)
+        #expect(try parts(#"{"staleMonths": 12}"#) == RustEngine.Part.allCases)
+        #expect(try parts("{ half") == RustEngine.Part.allCases)
+        #expect(try parts(#"{"rustEngine": ["scan"]}"#) == [.scan])
+        #expect(try parts(#"{"rustEngine": []}"#).isEmpty)
     }
 
     @Test func repairedLaterItCleansAgain() throws {

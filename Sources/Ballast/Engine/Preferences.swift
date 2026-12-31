@@ -44,8 +44,9 @@ struct Preferences: Codable, Equatable, Sendable {
     /// USB drives, SD cards and disk images in the sidebar's Disks section.
     var showRemovableDrives = true
     /// Parts of the work the Rust engine does instead of this one, by
-    /// `RustEngine.Part` name. Not in Settings: it's being tried out.
-    var rustEngine: [String] = []
+    /// `RustEngine.Part` name: all of them, unless the file says otherwise.
+    /// Not in Settings: it's the way back should something go wrong.
+    var rustEngine = RustEngine.Part.allCases.map(\.rawValue)
 
     static let staleChoices = [3, 6, 12, 24]
     static let lowSpaceChoices = [5, 10, 20, 50, 100]

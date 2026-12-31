@@ -9,7 +9,7 @@ rust/crates/ballast-ffi    the C interface the Mac app links
 rust/crates/ballast-desktop  the app for Linux and Windows
 ```
 
-The Swift engine in `Sources/Ballast/Engine` is the reference. On macOS both use the same files in `~/Library/Application Support/Ballast`, in the same formats and under the same lock. `BALLAST_DATA_DIR` points the command line somewhere else for trials.
+The Swift engine in `Sources/Ballast/Engine` is what it's checked against. On macOS both use the same files in `~/Library/Application Support/Ballast`, in the same formats and under the same lock. `BALLAST_DATA_DIR` points the command line somewhere else for trials.
 
 ## It must not wear out the machine
 
@@ -110,19 +110,19 @@ Rules for changing it:
 
 `scripts/build-rust.sh` builds `ballast-ffi` into a static library, and `Package.swift` links it through `Sources/CBallast`. The contract is `rust/crates/ballast-ffi/include/ballast.h`; on the Swift side only the `RustEngine` files know about it. It calls the system's SQLite, as the app does: two copies in one process corrupt a database both have open, and the script and a test check there's one.
 
-The Swift engine does everything until `settings.json` says otherwise. There's no switch in the app:
+The Rust engine does everything below. `settings.json` can leave some of it, or with `[]` all of it, to the Swift engine it took over from. There's no switch in the app: this is the way back should something go wrong.
 
 ```json
-"rustEngine": ["scan", "reading", "cleaning"]
+"rustEngine": ["scan", "reading"]
 ```
 
-| Name | What the Rust engine does then |
+| Name | What the Rust engine does |
 |---|---|
 | `scan` | Full scans, updates and rescans |
 | `reading` | Questions about an index, and the suggestion list. The command line's `list` and `status` still ask Swift. |
 | `cleaning` | Cleaning. Both engines judge every path, again right before it goes, and the stricter verdict stands. A difference is logged as a fault. |
 
-`BALLAST_RUST=scan,cleaning` (or `all`) does the same for one process, and `BALLAST_DISAGREEMENTS=<file>` collects verdicts that differ. CI runs every Swift test a second time that way. On people's machines nothing is ever scanned twice to compare.
+`BALLAST_RUST=scan,cleaning` (or `all`, or `none`) does the same for one process, and `BALLAST_DISAGREEMENTS=<file>` collects verdicts that differ. CI runs every Swift test with each engine. On people's machines nothing is ever scanned twice to compare.
 
 `Rust*Tests.swift` put the same folders, index, paths and cleanups to both. After changing a `Knowledge*.swift` table, write the Rust copy again:
 
@@ -168,7 +168,7 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 ## Stages
 
 1. **Core and command line**, with every engine feature of the Mac app.
-2. **Mac app uses the core.** The full scan first, behind a hidden setting, then the default a release later. Only if it's at least twice as fast on a real Mac.
+2. **Mac app uses the core**, by default since 0.20.0. The Swift engine goes once that has proved itself.
 3. **Linux app** in GPUI: overview, explorer, build-folder cleanup.
 4. **Windows app**, from the same code, with faster updates from the NTFS journal.
 
