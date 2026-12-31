@@ -222,6 +222,7 @@ struct HistoryRow: View {
 
     private var symbol: String {
         if record.auto { return "wand.and.sparkles" }
+        if record.agent { return "terminal" }
         return record.items.contains { !$0.moves.isEmpty } ? "trash" : "flame"
     }
 
@@ -229,7 +230,7 @@ struct HistoryRow: View {
         let count = record.items.count
         let noun = record.auto ? "build folder\(count == 1 ? "" : "s")" : "item\(count == 1 ? "" : "s")"
         let when = record.date.formatted(date: .abbreviated, time: .shortened)
-        let prefix = record.auto ? "Auto-clean: " : ""
+        let prefix = record.auto ? "Auto-clean: " : record.agent ? "Command line or agent: " : ""
         return "\(prefix)\(count) \(noun) · \(when)"
     }
 

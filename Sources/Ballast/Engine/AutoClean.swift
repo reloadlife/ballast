@@ -138,7 +138,7 @@ enum AutoClean {
         var errorDescription: String? { "Auto-clean is already running in the background. Try again in a moment." }
     }
 
-    private static var runLock: URL { URL(fileURLWithPath: Paths.supportDir + "/autoclean-run") }
+    static var runLock: URL { URL(fileURLWithPath: Paths.supportDir + "/autoclean-run") }
 
     /// Refreshes the index, then cleans what's due. Every folder is checked
     /// again right before removal: marker file present, verdict Safe.
