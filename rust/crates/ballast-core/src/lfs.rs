@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::cleaner::missing_tool;
 use crate::command::{Run, environment};
+use crate::paths;
 
 /// Every object is checked, those no commit points to any more as well: an
 /// amended commit can leave the only copy of a file that never went up.
@@ -60,17 +61,25 @@ pub fn is_installed() -> bool {
     })
 }
 
-/// Whether the repository's own settings are all harmless. Git reads them,
-/// with whatever they include; listing them starts nothing.
+/// Whether nothing the repository says can matter: its own settings are all
+/// harmless, and no `.lfsconfig` came with it. Git reads the settings, with
+/// whatever they include; none of this starts anything.
 pub fn is_harmless(repository: &str) -> bool {
-    let line = ["-C", repository, "config", "--list", "--includes", "--show-scope", "--null"];
-    let Some(git) = environment::find("git") else { return false };
-    match Run::new(git, line).timeout(Duration::from_secs(5)).limit(1 << 20).output() {
-        Ok(output) if output.succeeded() && !output.truncated => {
-            std::str::from_utf8(&output.stdout).is_ok_and(are_harmless)
-        }
-        _ => false,
+    let git = |line: &[&str]| {
+        let line = ["-C", repository, "-c", "core.fsmonitor=false"].into_iter().chain(line.iter().copied());
+        let run = Run::new(environment::find("git")?, line).timeout(Duration::from_secs(5)).limit(1 << 20);
+        let output = run.output().ok().filter(|o| o.succeeded() && !o.truncated)?;
+        String::from_utf8(output.stdout).ok()
+    };
+    if !git(&["config", "--list", "--includes", "--show-scope", "--null"]).is_some_and(|list| are_harmless(&list)) {
+        return false;
     }
+    // Git LFS looks for the file in the folder, the index and the last commit.
+    let is_absent = |list: Option<String>| list.is_some_and(|list| list.is_empty());
+    std::fs::symlink_metadata(paths::native(&paths::join(repository, ".lfsconfig")))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && is_absent(git(&["ls-files", "--cached", "--", ".lfsconfig"]))
+        && is_absent(git(&["ls-tree", "--name-only", "HEAD", "--", ".lfsconfig"]))
 }
 
 /// `scope NUL key LF value NUL` for each setting.
@@ -138,7 +147,7 @@ fn is_plain_address(address: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::paths::{self, join};
+    use crate::paths::join;
 
     pub(crate) const ORIGIN: &str = "[remote \"origin\"]\n\turl = https://127.0.0.1:1/x.git\n";
 
@@ -153,6 +162,8 @@ pub(crate) mod tests {
     pub(crate) fn repository(folder: &str, settings: &str) {
         std::fs::create_dir_all(paths::native(folder)).unwrap();
         git(folder, &["init", "-q"]);
+        let me = ["-c", "user.name=me", "-c", "user.email=me@example.com"];
+        git(folder, &[&me[..], &["commit", "-qm", "first", "--allow-empty", "--no-verify", "--no-gpg-sign"]].concat());
         let file = join(folder, ".git/config");
         let text = std::fs::read_to_string(paths::native(&file)).unwrap();
         std::fs::write(paths::native(&file), text + settings).unwrap();
@@ -202,6 +213,27 @@ pub(crate) mod tests {
         let base = "local\0core.repositoryformatversion\n0\0local\0remote.origin.url\nhttps://x/y\0";
         assert!(are_harmless(base) && !are_harmless(&format!("{base}worktree\0core.sshcommand\nevil\0")));
         assert!(!are_harmless(&format!("{base}local\0core.sshcommand")));
+    }
+
+    /// It comes with the clone and can name another server, one that says it
+    /// has files nobody ever uploaded.
+    #[test]
+    fn a_clone_cannot_name_the_server_to_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = join(&paths::from_native(dir.path()).unwrap(), "app");
+        repository(&folder, &format!("{ORIGIN}[user]\n\tname = me\n\temail = me@example.com\n"));
+        assert!(is_harmless(&folder));
+        let file = join(&folder, ".lfsconfig");
+        std::fs::write(paths::native(&file), "[lfs]\n\turl = https://elsewhere.example.com/\n").unwrap();
+        assert!(!is_harmless(&folder), "in the folder");
+        git(&folder, &["add", ".lfsconfig"]);
+        std::fs::remove_file(paths::native(&file)).unwrap();
+        assert!(!is_harmless(&folder), "in the index");
+        git(&folder, &["commit", "-qm", "a", "--no-verify", "--no-gpg-sign"]);
+        git(&folder, &["rm", "-q", "--cached", ".lfsconfig"]);
+        assert!(!is_harmless(&folder), "in the last commit");
+        git(&folder, &["commit", "-qm", "b", "--no-verify", "--no-gpg-sign"]);
+        assert!(is_harmless(&folder));
     }
 
     #[test]
