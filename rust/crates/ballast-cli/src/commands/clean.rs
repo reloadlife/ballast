@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ballast_core::catalog::Catalog;
+use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
 use ballast_core::history::{CleanupRecord, Origin, TrashLog};
 use ballast_core::locks::FileLock;
@@ -147,21 +147,32 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     })
 }
 
-/// A person at a terminal decides about each item: what needs a look, a
-/// tool's own command, the Trash itself. What's blocked or in use still can't
-/// go, and everything is checked again right before it does.
+/// What was asked for, from the list: what needs a look, a tool's own
+/// command, the Trash itself.
 fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Session) -> Result<()> {
     person::required()?;
     let mut items: Vec<PlanItem> = Vec::new();
     for path in asked {
-        let Some(suggestion) = list.iter().find(|s| s.item.path == *path) else {
-            println!("Not on Ballast's list: {path}");
-            continue;
-        };
-        let mut item = suggestion.item.clone();
+        match list.iter().find(|s| s.item.path == *path) {
+            Some(suggestion) => items.push(suggestion.item.clone()),
+            None => println!("Not on Ballast's list: {path}"),
+        }
+    }
+    decide(items, permanently, session)
+}
+
+/// A person at a terminal decides about each item. What's blocked or in use
+/// still can't go, and everything is checked again right before it does.
+pub(super) fn decide(candidates: Vec<PlanItem>, permanently: bool, session: &Session) -> Result<()> {
+    person::required()?;
+    let mut items: Vec<PlanItem> = Vec::new();
+    for mut item in candidates {
         println!("\n{}  {}\n{}\n{}", format::bytes(item.bytes), item.path, item.safety.reason, item.action.summary());
         if item.safety.stops() || items.iter().any(|i| i.path == item.path) {
             continue;
+        }
+        if let CleanAction::Uninstall { data, .. } = &item.action {
+            data.iter().for_each(|path| println!("  with {path}"));
         }
         let forever = item.action.is_always_permanent() || (permanently && !item.action.is_always_trashed());
         let question = if forever { "This can't be undone. Do it?" } else { "Move it to the Trash?" };
@@ -217,6 +228,9 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
         .filter(|o| (o.succeeded() || !o.moves.is_empty()) && (full || o.note.is_none()))
         .map(|o| o.item.path.clone())
         .collect();
+    // An app's data was in other folders.
+    let with_apps = outcomes.iter().filter(|o| o.item.action.is_always_trashed());
+    touched.extend(with_apps.flat_map(|o| &o.moves).map(|m| m.from.clone()));
     if full && !touched.is_empty() {
         touched.push(trash::home());
     }
@@ -227,7 +241,7 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
 
 #[cfg(test)]
 mod tests {
-    use ballast_core::catalog::{Category, CleanAction, Found, Target};
+    use ballast_core::catalog::{Category, Found, Target};
     use ballast_core::reclaim::Reclaim;
     use ballast_core::safety::Safety;
     use ballast_core::system::System;

@@ -32,6 +32,8 @@ This is a requirement, checked like any other.
 | `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
+| `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
+| `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
 
@@ -56,4 +58,9 @@ Rules for changing it:
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
+- **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
+- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
+- **When an app was installed** is taken from when its folder last changed hands on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
+- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.

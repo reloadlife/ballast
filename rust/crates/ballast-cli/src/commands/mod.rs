@@ -1,12 +1,18 @@
+mod apps;
 mod clean;
 mod explain;
 mod folder;
+mod installers;
 mod list;
 mod mcp;
+mod media;
+mod open_deleted;
 mod person;
 mod scan;
 mod status;
+mod system_data;
 mod undo;
+mod uninstall;
 
 use ballast_core::apps::Inventory;
 use ballast_core::preferences::Preferences;
@@ -34,6 +40,18 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// Apps nobody has opened in a while (macOS)
+    Apps(apps::Options),
+    /// Move apps and their data to the Trash, at a terminal (macOS)
+    Uninstall(uninstall::Options),
+    /// Installers and disk images left in Downloads, Desktop and Documents
+    Installers(installers::Options),
+    /// What music, audio, photo and video apps keep
+    Media(media::Options),
+    /// What "System Data" is made of
+    SystemData,
+    /// Deleted files programs still have open, which keeps their space taken
+    OpenDeleted,
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -47,6 +65,12 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::Apps(options) => apps::run(&options, output),
+        Command::Uninstall(options) => uninstall::run(&options),
+        Command::Installers(options) => installers::run(&options, output),
+        Command::Media(options) => media::run(&options, output),
+        Command::SystemData => system_data::run(output),
+        Command::OpenDeleted => open_deleted::run(output),
         Command::Mcp => mcp::serve(),
     }
 }
