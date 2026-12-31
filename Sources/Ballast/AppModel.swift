@@ -22,6 +22,15 @@ struct CleanReport: Sendable {
     let record: CleanupRecord?
 
     var failures: [CleanOutcome] { outcomes.filter { !$0.succeeded } }
+
+    /// Why less came back than was certain, when a permanent clean fell
+    /// well short of it.
+    var shortfall: String? {
+        let deleted = outcomes.filter { $0.succeeded && $0.moves.isEmpty }
+        let certain = Reclaim.total(deleted.map(\.item.reclaim)).certain
+        guard certain > 100_000_000, freed < certain / 2 else { return nil }
+        return "The files are gone, but the disk hasn't shown all of the space yet. Local snapshots can hold on to it for up to a day; System Data shows them."
+    }
 }
 
 /// What Put Back did for one cleanup.
@@ -213,26 +222,28 @@ struct Verdicts: Sendable {
     static func compute(_ input: Input) -> Verdicts {
         var verdicts = Verdicts()
         verdicts.generation = input.generation
-        func item(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool) -> PlanItem {
-            if let known = verdicts.items[path] ?? input.cached[path], known.bytes == bytes, known.action == action {
+        func item(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
+                  measured: Reclaim? = nil) -> PlanItem {
+            if var known = verdicts.items[path] ?? input.cached[path], known.bytes == bytes, known.action == action {
+                if let measured { known.measured = measured }
                 verdicts.items[path] = known
                 return known
             }
             let fresh = PlanItem.assess(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
-                                        apps: input.apps, protected: input.protected)
+                                        apps: input.apps, protected: input.protected, measured: measured)
             verdicts.items[path] = fresh
             return fresh
         }
         func item(for result: ScanResult) -> PlanItem? {
             result.target.action.map {
                 item(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0,
-                     isDirectory: result.target.isDirectory)
+                     isDirectory: result.target.isDirectory, measured: result.measured)
             }
         }
         for stale in input.reassess {
             verdicts.items[stale.path] = PlanItem.assess(
                 name: stale.name, path: stale.path, bytes: stale.bytes, action: stale.action,
-                isDirectory: stale.isDirectory, apps: input.apps, protected: input.protected)
+                isDirectory: stale.isDirectory, apps: input.apps, protected: input.protected, measured: stale.measured)
         }
         for planned in input.plan {
             verdicts.plan[planned.path] = item(name: planned.name, path: planned.path, bytes: planned.bytes,
@@ -270,8 +281,11 @@ final class AppModel {
     /// connected drives that have been scanned.
     private(set) var cleanup: [ScanResult] = [] {
         didSet {
-            groups = Dictionary(grouping: cleanup, by: \.target.category).mapValues { $0.sorted { $0.bytes > $1.bytes } }
-            groupTotals = groups.mapValues { $0.reduce(0) { $0 + $1.bytes } }
+            groups = Dictionary(grouping: cleanup, by: \.target.category).mapValues { rows in
+                rows.sorted { ($0.reclaim.most, $0.bytes) > ($1.reclaim.most, $1.bytes) }
+            }
+            // What isn't known (a tool that clears part of a folder) adds nothing.
+            groupTotals = groups.mapValues { Reclaim.total($0.map(\.reclaim)).most }
         }
     }
     private(set) var hotspots: [Hotspot] = []
@@ -387,12 +401,15 @@ final class AppModel {
         return scanned.map { "Updated \($0)" } ?? "Not scanned yet"
     }
     var usedBytes: Int64 { max(totalBytes - freeBytes, 0) }
-    var planBytes: Int64 { plan.reduce(0) { $0 + $1.bytes } }
+    var planReclaim: Reclaim { .total(plan.map(\.reclaim)) }
 
     /// What "Add All Safe Items" would actually clean right now: caches and
     /// build files that pass the safety check, nested items counted once.
     /// Kept in sync with the Clean Up button, so every screen shows one number.
-    private(set) var reclaimable: Int64 = 0
+    private(set) var safeReclaim = Reclaim.unknown
+    /// The part of it that comes back for certain: what the menu bar, the
+    /// widget and the low-space alert promise.
+    var reclaimable: Int64 { safeReclaim.certain }
 
     /// The suggestions behind `reclaimable`, outermost first. Startup
     /// disk only: this is the figure the menu bar and widget show.
@@ -1004,6 +1021,7 @@ final class AppModel {
         next.removeAll { Catalog.covers(item.path, action: item.action, $0.path) }
         next.append(item)
         plan = next
+        measureSharing()
         if lastClean != nil { lastClean = nil }
         // The list stays as it is: closed, the dock shows the new item, and
         // opening it is the dock's or the toolbar's job.
@@ -1016,7 +1034,7 @@ final class AppModel {
     func listItem(for result: ScanResult) -> PlanItem? {
         guard let action = result.target.action else { return nil }
         return makeItem(name: result.target.name, path: result.target.path, bytes: result.bytes,
-                        action: action, isDirectory: result.target.isDirectory)
+                        action: action, isDirectory: result.target.isDirectory, measured: result.measured)
     }
 
     /// List item for a folder shown in the Explorer (possibly blocked).
@@ -1055,10 +1073,14 @@ final class AppModel {
                  action: .remove, isDirectory: installer.isDirectory)
     }
 
-    private func makeItem(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool) -> PlanItem {
-        if !reassessPending, let cached = itemCache[path], cached.bytes == bytes, cached.action == action { return cached }
+    private func makeItem(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
+                          measured: Reclaim? = nil) -> PlanItem {
+        if !reassessPending, var cached = itemCache[path], cached.bytes == bytes, cached.action == action {
+            if let measured { cached.measured = measured }
+            return cached
+        }
         let item = PlanItem.assess(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
-                                   apps: apps, protected: preferences.protectedFolders)
+                                   apps: apps, protected: preferences.protectedFolders, measured: measured)
         itemCache[path] = item
         return item
     }
@@ -1232,8 +1254,8 @@ final class AppModel {
         }
         if next != plan { plan = next }
         safeSuggestions = verdicts.safe
-        let total = verdicts.safe.reduce(0) { $0 + $1.bytes }
-        if reclaimable != total { reclaimable = total }
+        let total = Reclaim.total(verdicts.safe.map(\.reclaim))
+        if safeReclaim != total { safeReclaim = total }
         autoCleanDue = verdicts.due
         pruneItemCache()
     }
@@ -1262,7 +1284,7 @@ final class AppModel {
     }
 
     var readyItems: [PlanItem] { plan.filter(\.isReady) }
-    var readyBytes: Int64 { readyItems.reduce(0) { $0 + $1.bytes } }
+    var readyReclaim: Reclaim { .total(readyItems.map(\.reclaim)) }
 
     /// Cleans every ready item (scoped to `reviewedIDs` when provided so
     /// newly eligible items never sneak past confirmation), then remeasures
@@ -1354,11 +1376,15 @@ final class AppModel {
         let freed = max(freeBytes - freeBefore, 0) + driveFreed
         cleanupLog = cleaned.log
         putBackReport = nil
+        sharingStale = .now
+        if outcomes.contains(where: { $0.succeeded && $0.item.action == .command("brew cleanup -s --prune=all") }) {
+            Homebrew.forgetPreviews()
+        }
         lastClean = CleanReport(outcomes: outcomes, freed: freed, movedToTrash: trashed, record: cleaned.record)
         let succeeded = outcomes.filter(\.succeeded)
         if !succeeded.isEmpty {
             telemetry.record(.cleanupCompleted(items: CountBucket(succeeded.count),
-                                               freed: SizeBucket(bytes: succeeded.reduce(0) { $0 + $1.item.bytes }),
+                                               freed: SizeBucket(bytes: Reclaim.total(succeeded.map(\.item.reclaim)).most),
                                                method: permanently ? .delete : .trash, source: .manual))
         }
         if !cleaned.measured {
@@ -2423,6 +2449,7 @@ final class AppModel {
             Task { await loadInstallers() }
             Task { await loadAppCaches() }
             Task { await loadMedia() }
+            measureSharing()
         }
 
         if selectedDisk == .startup {
@@ -2493,6 +2520,66 @@ final class AppModel {
         guard statfs(Paths.volumeRoot, &info) == 0 else { return nil }
         let block = Int64(info.f_bsize)
         return (Int64(info.f_bavail) * block, Int64(info.f_blocks) * block)
+    }
+
+    // MARK: Shared storage
+
+    @ObservationIgnored private var sharing: Task<Void, Never>?
+    @ObservationIgnored private var sharingCancel = CancelFlag()
+    /// Figures from before this are measured again: a cleanup makes more
+    /// of what's left unshared.
+    @ObservationIgnored private var sharingStale = Date.distantPast
+
+    /// Works out how much of each suggestion and list item nothing else
+    /// shares, in the background, then shows it everywhere at once. What
+    /// was measured in the last hour is left alone.
+    private func measureSharing() {
+        guard hasIndex else { return }
+        let cutoff = max(sharingStale, Date.now.addingTimeInterval(-3_600))
+        var due: [UnsharedStorage.Request] = []
+        func want(_ path: String, _ action: CleanAction, excluding: [String] = []) {
+            guard case .all = action.reach, UnsharedStore.shared.entry(path, action).map({ $0.date < cutoff }) ?? true else { return }
+            if case .vacuum = action { return }
+            due.append(.init(path: path, action: action, excluding: excluding))
+        }
+        for item in plan { want(item.path, item.action) }
+        for result in cleanup {
+            guard let action = result.target.action else { continue }
+            want(result.target.path, action, excluding: result.excluding)
+        }
+        sharingCancel.set()
+        sharing?.cancel()
+        guard !due.isEmpty else { return }
+        let cancel = CancelFlag()
+        sharingCancel = cancel
+        sharing = Task {
+            // Lets a burst of changes settle.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) { [due] in
+                for request in Set(due) {
+                    if cancel.isSet { break }
+                    guard let bytes = UnsharedStorage.measure(request, cancel: cancel) else { continue }
+                    UnsharedStore.shared.set(bytes, for: request.path, request.action)
+                }
+                UnsharedStore.shared.save()
+            }.value
+            guard !Task.isCancelled else { return }
+            takeMeasurements()
+        }
+    }
+
+    private func takeMeasurements() {
+        func taken(_ results: [ScanResult]) -> [ScanResult] {
+            results.map { var result = $0; result.takeMeasurement(); return result }
+        }
+        setCleanup(startup: taken(startupCleanup), drives: taken(driveCleanup))
+        safeSuggestions = taken(safeSuggestions)
+        safeReclaim = .total(safeSuggestions.map(\.reclaim))
+        for path in itemCache.keys { itemCache[path]?.takeMeasurement() }
+        let next = plan.map { var item = $0; item.takeMeasurement(); return item }
+        if next != plan { plan = next }
+        saveSnapshot()
     }
 
     // MARK: Files

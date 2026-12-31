@@ -613,6 +613,16 @@ enum Homebrew {
         return cache
     }
 
+    /// After a cleanup from outside the Homebrew page: what it said would
+    /// go is gone, and only Homebrew can say what's left.
+    static func forgetPreviews(at path: String = extrasCacheFile) {
+        guard let data = FileManager.default.contents(atPath: path),
+              var cache = try? JSONDecoder().decode(ExtrasCache.self, from: data) else { return }
+        cache.oldVersions = nil
+        cache.fullCleanup = nil
+        saveExtras(cache, to: path)
+    }
+
     static func saveExtras(_ cache: ExtrasCache, to path: String = extrasCacheFile) {
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)

@@ -193,19 +193,22 @@ struct CleanupListView: View {
         return "Put Back returns everything from Cleanup History until you empty the Trash."
     }
 
+    /// " (up to 2.3 GB)", or nothing when only the tools know.
+    private var readySize: String { model.readyReclaim.phrase.map { " (\($0))" } ?? "" }
+
     private var confirmTitle: String {
         let count = model.readyItems.count
         let noun = count == 1 ? "item" : "items"
         if isMixedRun {
-            return "Clean \(count) \(noun) (\(model.readyBytes.bytes))?"
+            return "Clean \(count) \(noun)\(readySize)?"
         }
         if isIrreversibleRun {
             return "Delete \(count) \(noun) (\(permanentDeleteBytes.bytes)) permanently?"
         }
         if inPlaceItemsCount > 0 {
-            return "Run maintenance on \(count) \(noun) (\(model.readyBytes.bytes))?"
+            return "Run maintenance on \(count) \(noun)\(readySize)?"
         }
-        return "Move \(count) \(noun) (\(model.readyBytes.bytes)) to the Trash?"
+        return "Move \(count) \(noun)\(readySize) to the Trash?"
     }
 
     private var confirmButtonTitle: String {
@@ -256,9 +259,9 @@ struct CleanupListView: View {
                     .accessibilityLabel("More")
                 }
             }
-            if phase == .list && model.readyBytes > 0 {
+            if phase == .list && model.readyReclaim.most > 0 {
                 VStack(alignment: .leading, spacing: 0) {
-                    Sounding(bytes: model.readyBytes, font: Theme.hero(34))
+                    ReclaimFigure(reclaim: model.readyReclaim, font: Theme.hero(34))
                     Text("ready to clean")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -276,7 +279,7 @@ struct CleanupListView: View {
         }
         let count = model.plan.count
         let waiting = count - model.readyItems.count
-        let items = "\(count) item\(count == 1 ? "" : "s") · \(model.planBytes.bytes)"
+        let items = "\(count) item\(count == 1 ? "" : "s") · \(model.planReclaim.phrase ?? "size not known")"
         return waiting > 0 ? "\(items) · \(waiting) awaiting review" : items
     }
 
@@ -454,10 +457,10 @@ struct CleanupListView: View {
 
     private func primaryActionTitle(ready: [PlanItem]) -> String {
         guard !ready.isEmpty else { return "Nothing Ready to Clean" }
-        if isMixedRun { return "Clean Up \(model.readyBytes.bytes)…" }
+        if isMixedRun { return "Clean Up\(readySize)…" }
         if isIrreversibleRun { return "Delete \(permanentDeleteBytes.bytes) Permanently…" }
-        if inPlaceItemsCount > 0 { return "Run Maintenance (\(model.readyBytes.bytes))…" }
-        return "Move \(model.readyBytes.bytes) to Trash…"
+        if inPlaceItemsCount > 0 { return "Run Maintenance\(readySize)…" }
+        return "Move to Trash\(readySize)…"
     }
 
     // MARK: Working & result

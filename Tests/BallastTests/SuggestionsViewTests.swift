@@ -28,8 +28,9 @@ private enum Fake {
     ]
 
     static func result(_ name: String, _ path: String, _ bytes: Int64, _ category: Ballast.Category,
-                       action: CleanAction? = .remove, newest: Int64 = 0) -> ScanResult {
-        ScanResult(target: Target(name: name, path: path, category: category, action: action), bytes: bytes, newest: newest)
+                       action: CleanAction? = .remove, newest: Int64 = 0, measured: Reclaim? = nil) -> ScanResult {
+        ScanResult(target: Target(name: name, path: path, category: category, action: action), bytes: bytes, newest: newest,
+                   measured: measured ?? (action == .remove || action == .contents ? .exactly(bytes) : nil))
     }
 
     static let appCaches: [AppCacheBreakdown] = [
@@ -145,9 +146,11 @@ private enum Fake {
             Fake.result("User caches", Fake.home + "/Library/Caches", 6_400_000_000, .caches, action: .contents),
             Fake.result("npm cache", Fake.home + "/.npm", 2_100_000_000, .caches, action: .command("npm cache clean --force")),
             Fake.result("Xcode DerivedData", Fake.home + "/Library/Developer/Xcode/DerivedData", 11_200_000_000, .caches),
+            Fake.result("site/node_modules", Fake.home + "/projects/site/node_modules", 2_280_000_000, .caches, measured: Reclaim(atLeast: 0, upTo: 2_280_000_000)),
+            Fake.result("Homebrew", "/opt/homebrew", 16_600_000_000, .caches, action: .command("brew cleanup -s --prune=all")),
         ]
         let board = VStack(alignment: .leading, spacing: Theme.Space.section) {
-            SuggestionsSummary(reclaimable: 19_700_000_000, appCaches: 2_720_000_000, media: 4_200_000_000, canAddAll: true)
+            SuggestionsSummary(reclaim: Reclaim(atLeast: 19_700_000_000, upTo: 29_000_000_000), appCaches: 2_720_000_000, media: 4_200_000_000, canAddAll: true)
             ChartSection(title: "Caches", note: Ballast.Category.caches.advice, total: 19_700_000_000, padded: false) {
                 VStack(spacing: 0) {
                     ForEach(Array(catalog.enumerated()), id: \.element.id) { index, result in

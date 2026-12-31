@@ -205,7 +205,7 @@ import Testing
 
     @Test func dockerNotRunningIsExplained() {
         let output = "Cannot connect to the Docker daemon at unix:///Users/me/.orbstack/run/docker.sock. Is the docker daemon running?"
-        #expect(Cleaner.failure(Catalog.dockerPrune, status: 1, output: output) == "Docker isn't running. Open Docker Desktop or OrbStack, then try again.")
+        #expect(Cleaner.failure(Catalog.dockerPrune, status: 1, output: output) == "Docker isn't running, so nothing was cleaned. Open Docker Desktop or OrbStack, then try again.")
     }
 
     @Test func otherFailuresKeepTheToolsLastLine() {

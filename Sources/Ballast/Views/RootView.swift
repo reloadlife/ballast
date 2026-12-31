@@ -437,7 +437,7 @@ private struct DockHost: View {
     var body: some View {
         ZStack {
             if isShown {
-                BallastDock(count: model.plan.count, bytes: model.planBytes,
+                BallastDock(count: model.plan.count, bytes: model.planReclaim.most,
                             needsYou: model.plan.count(where: { !$0.isReady }), measuring: model.measuring) {
                     model.isListShown = true
                 }

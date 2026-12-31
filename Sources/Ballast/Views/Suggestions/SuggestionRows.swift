@@ -85,9 +85,13 @@ struct SuggestionRow: View {
                 AgeLabel(newest: result.newest)
                     .frame(width: 76, alignment: .trailing)
             }
-            SuggestionShareBar(fraction: largest > 0 ? Double(result.bytes) / Double(largest) : 0)
+            SuggestionShareBar(fraction: largest > 0 ? Double(result.reclaim.most) / Double(largest) : 0)
             WhatIsThisButton(path: result.target.path, level: item?.safety.level)
-            ByteColumn(bytes: result.bytes)
+            if item != nil {
+                ReclaimColumn(reclaim: result.reclaim, onDisk: result.bytes)
+            } else {
+                ByteColumn(bytes: result.bytes)
+            }
         }
         .padding(.vertical, Theme.Space.rowY)
         .contentShape(Rectangle())
@@ -152,7 +156,7 @@ struct CleanerGroup: Identifiable, Sendable {
 
         var bytes: Int64 {
             switch self {
-            case .single(let r): r.bytes
+            case .single(let r): r.reclaim.most
             case .group(let g): g.bytes
             }
         }
@@ -224,8 +228,8 @@ struct CleanerGroup: Identifiable, Sendable {
         var result: [Entry] = singles.map { .single($0) }
         for (id, bucket) in buckets {
             if bucket.rows.count >= 2 {
-                let sorted = bucket.rows.sorted { $0.bytes > $1.bytes }
-                let total = sorted.reduce(0) { $0 + $1.bytes }
+                let sorted = bucket.rows.sorted { $0.reclaim.most > $1.reclaim.most }
+                let total = Reclaim.total(sorted.map(\.reclaim)).most
                 result.append(.group(CleanerGroup(id: id, title: bucket.title, symbol: bucket.symbol,
                                                  rows: sorted, bytes: total)))
             } else if let only = bucket.rows.first {

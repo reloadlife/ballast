@@ -67,7 +67,7 @@ struct PlanGroup: Identifiable, Equatable {
         let grouped = Dictionary(grouping: plan, by: kind(of:))
         return Kind.allCases.compactMap { kind in
             guard let items = grouped[kind], !items.isEmpty else { return nil }
-            return PlanGroup(kind: kind, items: items, bytes: items.reduce(0) { $0 + $1.bytes },
+            return PlanGroup(kind: kind, items: items, bytes: Reclaim.total(items.map(\.reclaim)).most,
                              waiting: items.filter { !$0.isReady }.count)
         }
     }
@@ -134,7 +134,7 @@ struct PlanRow: View {
             // The figure ends on the list's one byte edge, the same edge
             // as the group totals; the row's tools sit under it.
             VStack(alignment: .trailing, spacing: 6) {
-                ByteColumn(bytes: item.bytes, width: 74, font: Theme.soundingSmall, dimmed: !item.isReady)
+                ReclaimColumn(reclaim: item.reclaim, onDisk: item.bytes, width: 74, font: Theme.soundingSmall, dimmed: !item.isReady)
                 HStack(spacing: 6) {
                     WhatIsThisButton(path: item.path, level: item.safety.level)
                     Button(action: actions.remove) {
@@ -426,7 +426,13 @@ struct CleanResultView: View {
             }
         }.reduce(0) { $0 + $1.item.bytes }
     }
-    private var notes: [CleanOutcome] { report.outcomes.filter { $0.note != nil } }
+    /// What's worth knowing, each thing once however many items say it.
+    private var notes: [String] {
+        var seen = Set<String>()
+        var notes = report.outcomes.compactMap(\.note).filter { seen.insert($0).inserted }
+        if let shortfall = report.shortfall { notes.append(shortfall) }
+        return notes
+    }
 
     var body: some View {
         Group {
@@ -458,8 +464,8 @@ struct CleanResultView: View {
                 }
                 if !notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(notes) { outcome in
-                            Label(outcome.note ?? "", systemImage: "info.circle")
+                        ForEach(notes, id: \.self) { note in
+                            Label(note, systemImage: "info.circle")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

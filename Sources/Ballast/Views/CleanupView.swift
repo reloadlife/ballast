@@ -124,7 +124,7 @@ struct CleanupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
                 if !isSearching {
-                    SuggestionsSummary(reclaimable: model.reclaimable, appCaches: model.appCachesUncoveredBytes,
+                    SuggestionsSummary(reclaim: model.safeReclaim, appCaches: model.appCachesUncoveredBytes,
                                        media: model.mediaUncoveredBytes, canAddAll: model.hasUnplannedSafeSuggestions,
                                        loading: model.isLoadingSuggestions) {
                         Motion.with(Motion.feedback) { model.addAllSafeSuggestions() }
@@ -416,7 +416,7 @@ struct CleanupView: View {
         let rows = filteredCleanup(in: category)
         let entries = category == .stale ? rows.map(CleanerGroup.Entry.single) : CleanerGroup.entries(from: rows)
         let largest = entries.first?.bytes ?? 0
-        let total = isSearching ? rows.reduce(0) { $0 + $1.bytes } : model.total(in: category)
+        let total = isSearching ? Reclaim.total(rows.map(\.reclaim)).most : model.total(in: category)
         return ChartSection(title: section.title(staleMonths: model.preferences.staleMonths), note: category.advice,
                             total: total, padded: false) {
             EmptyView()
@@ -447,9 +447,9 @@ struct CleanupView: View {
         for row in group.rows {
             guard let item = model.listItem(for: row) else { continue }
             switch item.safety.level {
-            case .safe: safeBytes += row.bytes
-            case .caution: reviewBytes += row.bytes
-            case .quitFirst: quitBytes += row.bytes
+            case .safe: safeBytes += row.reclaim.most
+            case .caution: reviewBytes += row.reclaim.most
+            case .quitFirst: quitBytes += row.reclaim.most
             case .blocked: break
             }
         }
@@ -469,7 +469,7 @@ struct CleanupView: View {
             ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, result in
                 VStack(spacing: 0) {
                     Hairline(leading: 34)
-                    SuggestionRow(result: result, largest: group.rows.first?.bytes ?? 0,
+                    SuggestionRow(result: result, largest: group.rows.first?.reclaim.most ?? 0,
                                   item: model.listItem(for: result), planned: model.isPlannedOrCovered(result.target.path),
                                   explanation: explanations[result.target.path], showsAge: showsAge,
                                   toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
@@ -536,7 +536,7 @@ struct CleanupView: View {
                 VStack(spacing: 0) {
                     Hairline(leading: 34)
                     // Age leads here: "Add Ones Older Than 3 Months" goes by it.
-                    SuggestionRow(result: result, largest: group.rows.first?.bytes ?? 0,
+                    SuggestionRow(result: result, largest: group.rows.first?.reclaim.most ?? 0,
                                   item: model.listItem(for: result), planned: model.isPlannedOrCovered(result.target.path),
                                   showsAge: true,
                                   toggle: { Motion.with(Motion.feedback) { model.toggle(result) } },
@@ -765,7 +765,7 @@ struct ArtifactGroup: Identifiable {
     init(kind: ArtifactKind, rows: [ScanResult]) {
         self.kind = kind
         self.rows = rows
-        bytes = rows.reduce(0) { $0 + $1.bytes }
+        bytes = Reclaim.total(rows.map(\.reclaim)).most
     }
 }
 

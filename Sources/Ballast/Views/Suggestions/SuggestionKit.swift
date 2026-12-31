@@ -41,6 +41,54 @@ struct ByteColumn: View {
     }
 }
 
+/// A row's figure when cleaning it may not give back its whole size: the
+/// most it can be, and under it what's certain.
+struct ReclaimColumn: View {
+    let reclaim: Reclaim
+    let onDisk: Int64
+    var width: CGFloat = 86
+    var font: Font = Theme.sounding
+    var dimmed = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            if let bytes = reclaim.upTo {
+                Sounding(bytes: bytes, font: font, style: dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+            } else {
+                Text("Not known").font(.callout).foregroundStyle(.secondary)
+            }
+            if let note = reclaim.note(onDisk: onDisk) {
+                Text(note)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .frame(minWidth: width, alignment: .trailing)
+        .help(reclaim.explanation ?? "")
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A screen's figure for a total: what's certain, then what it could be.
+struct ReclaimFigure: View {
+    let reclaim: Reclaim
+    var font: Font
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !reclaim.isExact {
+                Text(reclaim.atLeast == nil ? "up to" : "at least").font(.callout).foregroundStyle(.secondary)
+            }
+            Sounding(bytes: reclaim.atLeast ?? reclaim.most, font: font)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// "3 mo. ago": when something last changed, without warning colors
 /// (age is information here, not a hazard).
 struct AgeLabel: View {

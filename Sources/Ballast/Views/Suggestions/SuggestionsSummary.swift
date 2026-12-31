@@ -4,8 +4,8 @@ import SwiftUI
 /// upright hero figure, what App caches and Music & media add on top, and
 /// the screen's one primary action.
 struct SuggestionsSummary: View {
-    let reclaimable: Int64
-    /// What App caches and Music & media add, not counted in `reclaimable`.
+    let reclaim: Reclaim
+    /// What App caches and Music & media add, not counted in `reclaim`.
     let appCaches: Int64
     let media: Int64
     let canAddAll: Bool
@@ -28,11 +28,16 @@ struct SuggestionsSummary: View {
 
     private var figure: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Sounding(bytes: reclaimable, font: Theme.hero(40))
+            HStack(alignment: .lastTextBaseline, spacing: 10) {
+                ReclaimFigure(reclaim: reclaim, font: Theme.hero(40))
                     .loadingShimmer(loading)
                 Text("safe to clean")
                     .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+            if let atLeast = reclaim.atLeast, atLeast < reclaim.most {
+                Text("Up to \(reclaim.most.bytes) if every folder that shares files goes too.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
             if let extra {

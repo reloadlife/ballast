@@ -87,7 +87,7 @@ extension StatusSnapshot {
             totalBytes: volume.total,
             freeBytes: volume.free,
             segments: segments(overview: overview, cleanup: cleanup, used: max(volume.total - volume.free, 0)),
-            safeToClean: safe.reduce(0) { $0 + $1.bytes },
+            safeToClean: Reclaim.total(safe.map(\.reclaim)).certain,
             freedLastWeek: History.freed(in: History.load()),
             scannedAt: overview.scannedAt
         ).publish()

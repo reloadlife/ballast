@@ -139,7 +139,23 @@ struct ScanResult: Identifiable, Sendable {
     /// For build folders: what kind, and when its project last changed.
     var kind: ArtifactKind?
     var projectNewest: Int64 = 0
+    /// What cleaning it gives back, when that isn't simply worked out from
+    /// `bytes` (a tool's own preview, a measured share); see `reclaim`.
+    var measured: Reclaim?
+    /// Folders inside that `bytes` leaves out: they have rows of their own.
+    var excluding: [String] = []
     var id: String { target.id }
+
+    var reclaim: Reclaim {
+        measured ?? target.action.map { Reclaim.of(target.path, bytes: bytes, action: $0, store: UnsharedStore.none) }
+            ?? Reclaim(atLeast: nil, upTo: bytes)
+    }
+
+    /// Takes the latest measurement. A tool's own figure stays.
+    mutating func takeMeasurement(from store: UnsharedStore = .shared) {
+        guard let action = target.action, case .all = action.reach else { return }
+        measured = Reclaim.of(target.path, bytes: bytes, action: action, store: store)
+    }
 }
 
 enum Catalog {
