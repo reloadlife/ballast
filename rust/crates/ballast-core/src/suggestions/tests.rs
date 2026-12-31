@@ -45,26 +45,30 @@ const MB: usize = 1 << 20;
 
 #[test]
 fn lists_known_places_and_build_folders_once() {
+    let (system, tool) =
+        if cfg!(windows) { (System::Windows, "AppData/Local/pip/cache") } else { (System::Linux, ".cache/uv") };
+    let cached = format!("{tool}/a");
     let disk = Disk::new(&[
         ("projects/app/package.json", 10),
         ("projects/app/node_modules/x/a", 3 * MB),
         ("projects/app/node_modules/x/node_modules/a", MB),
-        (".cache/uv/a", 2 * MB),
+        (&cached, 2 * MB),
         (".cache/other/a", 2 * MB),
         ("Documents/letter", 4 * MB),
     ]);
-    let list = disk.list(System::Linux);
+    let list = disk.list(system);
     let row = |path: &str| list.iter().find(|s| s.item.path == paths::join(&disk.root, path));
     let build = row("projects/app/node_modules").expect("the build folder is listed");
-    assert_eq!((build.item.name.as_str(), build.can_clean()), ("app/node_modules", true));
+    assert_eq!((build.item.name.as_str(), build.can_clean()), ("app/node_modules", true), "{:?}", build.item.safety);
     assert!(row("projects/app/node_modules/x/node_modules").is_none() && row("Documents").is_none());
-    assert!(row(".cache/uv").is_some());
+    assert!(row(tool).is_some(), "{:?}", list.iter().map(|s| &s.item.path).collect::<Vec<_>>());
     if let Some(cache) = row(".cache") {
         assert!(cache.item.bytes < 3 * MB as i64, "uv's cache has its own row");
     }
-    let catalog = Catalog::new(System::Linux, &disk.root);
-    let total: i64 = safe(&list, &catalog).iter().map(|s| s.item.bytes).sum();
-    assert!((8 * MB as i64..9 * MB as i64).contains(&total), "{total}");
+    // Each byte once, whether or not the rest of .cache is known here.
+    let total: i64 = safe(&list, &Catalog::new(system, &disk.root)).iter().map(|s| s.item.bytes).sum();
+    let expected = if row(".cache").is_some() { 8 } else { 6 } * MB as i64;
+    assert!((expected..expected + MB as i64).contains(&total), "{total}");
 }
 
 #[test]
