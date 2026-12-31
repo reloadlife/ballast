@@ -159,13 +159,13 @@ import Testing
     /// Both read the system's own change log, one after the other. With other
     /// tests busy on the same disk macOS sometimes drops events in between,
     /// which only one of them then sees: start over with a new folder.
-    @Test func updatesStoreTheSame() throws {
-        for _ in 0..<8 where try compareUpdates() { return }
+    @Test func updatesStoreTheSame() async throws {
+        for _ in 0..<8 where try await compareUpdates() { return }
         Issue.record("The change log never held long enough to compare the engines")
     }
 
     /// False when the log lost track of the changes.
-    private func compareUpdates() throws -> Bool {
+    private func compareUpdates() async throws -> Bool {
         let drive = try Drive()
         defer { drive.remove() }
         try populate(drive)
@@ -189,7 +189,7 @@ import Testing
                     && rows["/projects/p2/src"]?.ownFiles == 13 && rows["/videos"]?.ownFiles == 1
             }
             if arrived || Date.now > deadline { break }
-            usleep(500_000)
+            try await Task.sleep(for: .milliseconds(500))
         }
         try expectEqual(drive, "update")
         return true

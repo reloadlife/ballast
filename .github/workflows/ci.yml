@@ -51,12 +51,14 @@ jobs:
           BALLAST_RUST: all
           BALLAST_DISAGREEMENTS: ${{ runner.temp }}/disagreements.txt
         run: |
-          swift test --skip-build
+          status=0
+          swift test --skip-build || status=$?
           if [ -s "$BALLAST_DISAGREEMENTS" ]; then
             sort -u "$BALLAST_DISAGREEMENTS"
             echo "::error::The Swift and Rust engines disagree about $(sort -u "$BALLAST_DISAGREEMENTS" | wc -l) verdicts"
             exit 1
           fi
+          exit $status
 
       - name: Build app bundle
         run: |

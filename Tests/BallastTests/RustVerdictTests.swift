@@ -29,16 +29,26 @@ import Testing
         ("all installed", AppInventory(running: [], installed: busy.map { InstalledApp(name: $0.name, bundleID: $0.bundleID) })),
     ]
 
+    /// Tens of thousands of verdicts, on one thread behind everything else:
+    /// tests with a time limit run beside these.
+    private static let queue = DispatchQueue(label: "ballast.compare", qos: .utility)
+
     private func compare(_ paths: some Collection<String>, isDirectory: Bool = true, protected: [String] = []) async {
+        let paths = Array(paths)
+        let differences = await withCheckedContinuation { (done: CheckedContinuation<[String], Never>) in
+            Self.queue.async { done.resume(returning: Self.differences(paths, isDirectory: isDirectory, protected: protected)) }
+        }
+        for difference in differences { Issue.record("\(difference)") }
+    }
+
+    private static func differences(_ paths: [String], isDirectory: Bool, protected: [String]) -> [String] {
         let temporary = TemporarySuggestions.userTemporaryDirectory
-        for (when, apps) in Self.inventories {
+        return inventories.flatMap { when, apps in
             let rules = RustEngine.Rules.of(apps: apps, protected: protected, temporaryDirectory: temporary)
-            for path in paths {
-                // Thousands of them: other tests need the threads too.
-                await Task.yield()
+            return paths.compactMap { path in
                 let swift = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected, engine: .swift)
                 let rust = rules.assess(path, isDirectory: isDirectory)
-                if let difference = RustEngine.difference(swift, rust) { Issue.record("\(path), \(when): \(difference)") }
+                return RustEngine.difference(swift, rust).map { "\(path), \(when): \($0)" }
             }
         }
     }
