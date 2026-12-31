@@ -62,6 +62,8 @@ pub(super) struct Registry {
     pub starts: Vec<String>,
     /// This account's packages.
     pub packages: Vec<Package>,
+    /// The families of packages that a Linux system of WSL came with.
+    pub distros: Vec<String>,
     /// Folders by the environment variable that names them.
     pub folders: HashMap<&'static str, String>,
 }
@@ -124,6 +126,8 @@ mod system {
         "Publisher",
     ];
     const NUMBERS: [&str; 4] = ["EstimatedSize", "SystemComponent", "NoRemove", "WindowsInstaller"];
+
+    const DISTROS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
 
     const SCOPES: [(&str, HKEY, u32); 3] = [
         ("computer", HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
@@ -273,6 +277,10 @@ mod system {
             registry.opened.extend(known.filter_map(|(name, _, bytes)| windows::decode_opened(name, bytes)));
         }
         registry.packages = packages();
+        let distros = Key::open(HKEY_CURRENT_USER, DISTROS, 0).map(|k| k.keys()).unwrap_or_default();
+        let family =
+            |id: String| Key::open(HKEY_CURRENT_USER, &format!(r"{DISTROS}\{id}"), 0)?.text("PackageFamilyName");
+        registry.distros = distros.into_iter().filter_map(family).filter(|f| !f.is_empty()).collect();
         for name in
             ["ProgramW6432", "ProgramFiles(x86)", "SystemRoot", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "ProgramData"]
         {

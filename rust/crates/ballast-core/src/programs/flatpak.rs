@@ -23,11 +23,13 @@ pub(super) fn is_installed(id: &str, home: &str, root: &str) -> bool {
     let mut folders: Vec<String> = own.iter().map(|d| join(d, "flatpak")).collect();
     folders.push(format!("{root}/var/lib/flatpak"));
     folders.extend(["FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR"].iter().filter_map(|v| std::env::var(v).ok()));
-    // An administrator can put more of them elsewhere: "Path=/mnt/flatpak".
+    // An administrator can put more of them elsewhere: "Path=/mnt/flatpak",
+    // also with spaces around the "=".
     let more = format!("{root}/etc/flatpak/installations.d");
     for file in paths::names_in(&more) {
         let text = std::fs::read_to_string(join(&more, &file)).unwrap_or_default();
-        folders.extend(text.lines().filter_map(|l| Some(l.trim().strip_prefix("Path=")?.trim().to_owned())));
+        let settings = text.lines().filter_map(|l| l.split_once('='));
+        folders.extend(settings.filter(|(key, _)| key.trim() == "Path").map(|(_, folder)| folder.trim().to_owned()));
     }
     folders.iter().any(|f| std::fs::symlink_metadata(join(&join(f, "app"), id)).is_ok())
 }

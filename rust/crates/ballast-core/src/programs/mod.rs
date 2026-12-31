@@ -357,7 +357,13 @@ impl Programs {
                 let said = crate::text::plain(&output.tail().replace('\n', " "));
                 let name = &preview.program.name;
                 let by_hand = &preview.by_hand;
-                Err(Error::other(format!("{name} wasn't uninstalled. {said}\nBy hand it's: {by_hand}")))
+                // dpkg goes on with the others when it refuses one.
+                let is_dpkg = preview.program.source == Source::Dpkg;
+                let is_gone = |a: &&Also| is_dpkg && !self.is_installed(&Program::new(Source::Dpkg, &a.package));
+                let gone: Vec<&str> = preview.also.iter().filter(is_gone).map(|a| a.package.as_str()).collect();
+                let but =
+                    if gone.is_empty() { String::new() } else { format!(", but {} went", crate::text::list(&gone)) };
+                Err(Error::other(format!("{name} wasn't uninstalled{but}. {said}\nBy hand it's: {by_hand}")))
             }
         }
     }

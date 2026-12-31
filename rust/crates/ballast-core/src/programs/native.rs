@@ -12,7 +12,7 @@ use super::*;
 const SESSIONS: [&str; 2] = ["/usr/share/xsessions", "/usr/share/wayland-sessions"];
 
 const DPKG_FIELDS: &str = "${Package}\\t${Architecture}\\t${db:Status-Status}\\t${Essential}\\t${Protected}\\t\
-    ${Priority}\\t${Section}\\t${Installed-Size}\\t${db-fsys:Last-Modified}\\t${Version}\\n";
+    ${Priority}\\t${Section}\\t${Installed-Size}\\t${db-fsys:Last-Modified}\\t${Version}\\t${db:Status-Want}\\n";
 const RPM_FIELDS: &str = "P\\t%{NAME}\\t%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\t%{VERSION}-%{RELEASE}\\t%{LONGSIZE}\\t\
     %{INSTALLTIME}\\n[F\\t%{FILENAMES}\\n]";
 
@@ -24,6 +24,8 @@ pub(super) struct Dpkg {
     /// With its architecture when that isn't this computer's.
     pub name: String,
     pub is_needed: bool,
+    /// Someone told apt to leave it as it is.
+    pub is_held: bool,
     pub bytes: Option<i64>,
     pub installed: Option<i64>,
     pub version: String,
@@ -32,7 +34,8 @@ pub(super) struct Dpkg {
 pub(super) fn parse_dpkg(text: &str, architecture: &str) -> Vec<Dpkg> {
     let one = |line: &str| {
         let fields: Vec<&str> = line.split('\t').collect();
-        let [name, own, "installed", essential, protected, priority, section, size, installed, version] = fields[..]
+        let [name, own, "installed", essential, protected, priority, section, size, installed, version, want] =
+            fields[..]
         else {
             return None;
         };
@@ -44,6 +47,7 @@ pub(super) fn parse_dpkg(text: &str, architecture: &str) -> Vec<Dpkg> {
                 || matches!(priority, "required" | "important")
                 || matches!(section, "metapackages" | "tasks" | "kernel")
                 || is_needed(&name),
+            is_held: want == "hold",
             // In kilobytes of 1024.
             bytes: size.parse::<i64>().ok().map(|kb| kb * 1024),
             installed: installed.parse().ok(),
@@ -70,8 +74,10 @@ pub(super) fn parse_apt(text: &str) -> std::result::Result<Vec<String>, String> 
     for line in text.lines() {
         let mut words = line.split_whitespace();
         match (words.next(), words.next()) {
-            (Some("Remv" | "Purg"), Some(package)) => removed.push(package.to_owned()),
+            (Some("Remv"), Some(package)) => removed.push(package.to_owned()),
             (Some("Inst"), Some(package)) => return Err(package.to_owned()),
+            // Its settings in /etc too, which nobody asked for: no answer.
+            (Some("Purg"), _) => return Ok(Vec::new()),
             _ => {}
         }
     }
@@ -279,7 +285,8 @@ impl Programs {
         let (removes, line, by_hand) = match program.source {
             Source::Dpkg => {
                 let apt = self.tool("apt-get").ok_or_else(|| missing("apt-get"))?;
-                let output = self.ask(&apt, &["-s", "--no-auto-remove", "remove", &program.target]);
+                let dpkg = self.tool("dpkg").ok_or_else(|| missing("dpkg"))?;
+                let output = self.ask(&apt, &["-s", "--no-purge", "--no-auto-remove", "remove", &program.target]);
                 let output = output.map_err(|e| Error::other(e.to_string()))?;
                 if !output.succeeded() {
                     return Err(Error::other(format!("apt can't remove {name}: {}", output.tail())));
@@ -289,8 +296,11 @@ impl Programs {
                         "Without {name}, apt would install {other} in its place. That's for you to do by hand: sudo apt-get remove {name}"
                     ))
                 })?;
-                let line = [&apt, "remove", "--yes", "--no-auto-remove", &program.target].map(str::to_owned);
-                (removes, line.to_vec(), format!("sudo apt-get remove {name}"))
+                // apt would work out anew what goes, after the password was
+                // typed. dpkg takes these, and refuses what others need.
+                let line = [vec![dpkg, "--remove".into()], removes.clone()].concat();
+                let by_hand = format!("sudo dpkg --remove {}", removes.join(" "));
+                (removes, line, by_hand)
             }
             Source::Rpm => {
                 let rpm = self.tool("rpm").ok_or_else(|| missing("rpm"))?;
@@ -311,10 +321,16 @@ impl Programs {
                 (removes, line.to_vec(), format!("sudo pacman -R {name}"))
             }
         };
-        if !removes.contains(name) {
+        if !removes.contains(name) || !removes.iter().all(|r| is_name(r)) {
             return Err(Error::other(format!("It isn't clear what removing {name} would do, so Ballast leaves it.")));
         }
         self.check_rest(program, &removes)?;
+        if program.source == Source::Dpkg {
+            // As root it would note even this in its log.
+            let names = removes.iter().map(String::as_str);
+            let arguments: Vec<&str> = ["--log=/dev/null", "--simulate", "--remove"].into_iter().chain(names).collect();
+            self.dry_run(&line[0], &arguments, program, listing)?;
+        }
         let also: Vec<Also> = removes
             .iter()
             .filter(|r| *r != name)
@@ -359,31 +375,32 @@ impl Programs {
         let names: Vec<&str> = removes.iter().map(String::as_str).collect();
         let mut needed: Vec<String> = removes.iter().filter(|r| is_needed(r)).cloned().collect();
         let sessions = self.session_files();
-        let mut files = String::new();
-        match program.source {
+        let ask = |tool: &str, arguments: &[&str]| {
+            let path = self.tool(tool).ok_or_else(|| Error::other(format!("{tool} is missing.")))?;
+            let output = self.ask(&path, arguments).map_err(|e| Error::other(e.to_string()))?;
+            // Without its files nobody knows whether it's open.
+            let unknown = || Error::other(format!("{tool} doesn't say which files would go: {}", output.tail()));
+            if output.succeeded() { Ok(output.text()) } else { Err(unknown()) }
+        };
+        let files = match program.source {
             Source::Dpkg => {
                 let tool = self.tool("dpkg-query").ok_or_else(|| Error::other("dpkg-query is missing."))?;
-                let ask = |arguments: &[&str]| self.ask(&tool, arguments).map_err(|e| Error::other(e.to_string()));
                 let native = self.architecture();
                 let known = self.dpkg(&tool, &names, &native).map_err(|e| Error::other(e.to_string()))?;
                 if known.len() < names.len() {
                     return Err(Error::other("dpkg doesn't know everything that would go, so Ballast leaves it."));
                 }
+                if let Some(Dpkg { name, .. }) = known.iter().find(|p| p.is_held) {
+                    return Err(Error::other(format!(
+                        "apt was told to leave {name} as it is. `sudo apt-mark unhold {name}` takes that back."
+                    )));
+                }
                 needed.extend(known.into_iter().filter(|p| p.is_needed).map(|p| p.name));
-                files = ask(&[&["-L"], names.as_slice()].concat())?.text();
+                ask("dpkg-query", &[&["-L"], names.as_slice()].concat())?
             }
-            Source::Rpm => {
-                if let Some(rpm) = self.tool("rpm") {
-                    files = self.ask(&rpm, &["-ql", "--", &program.target]).map_or(files, |o| o.text());
-                }
-            }
-            _ => {
-                if let Some(pacman) = self.tool("pacman") {
-                    let list = self.ask(&pacman, &[&["-Qlq", "--"], names.as_slice()].concat());
-                    files = list.map_or(files, |o| o.text());
-                }
-            }
-        }
+            Source::Rpm => ask("rpm", &["-ql", "--", &program.target])?,
+            _ => ask("pacman", &[&["-Qlq", "--"], names.as_slice()].concat())?,
+        };
         // dpkg puts an empty line between packages, and a program whose path
         // can't be read has an empty one.
         let files: HashSet<String> =

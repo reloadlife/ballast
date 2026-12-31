@@ -19,21 +19,23 @@ fn reads_what_dpkg_and_apt_say() {
     let packages: Vec<String> = native::parse_dpkg_owners(owners).into_iter().map(|(p, _)| p).collect();
     assert_eq!(packages, ["xterm", "openjdk-21-jre:amd64"]);
 
-    let text = "openjdk-21-jre\tamd64\tinstalled\tno\tno\toptional\tjava\t724\t1797688651\t21.0.13.1+2-1~24.04.1\n\
-        steam\ti386\tinstalled\tno\tno\toptional\tmultiverse/games\t10\t1797688651\t1\n\
-        bash\tamd64\tinstalled\tyes\tno\trequired\tshells\t1900\t1797688651\t5.2\n\
-        old\tamd64\tconfig-files\tno\tno\toptional\tx11\t10\t1797688651\t1\n\
-        studio-desktop\tall\tinstalled\tno\tno\toptional\tuniverse/metapackages\t10\t\t1\n";
+    let text = "openjdk-21-jre\tamd64\tinstalled\tno\tno\toptional\tjava\t724\t1797688651\t21.0.13.1+2-1~24.04.1\tinstall\n\
+        steam\ti386\tinstalled\tno\tno\toptional\tmultiverse/games\t10\t1797688651\t1\tinstall\n\
+        bash\tamd64\tinstalled\tyes\tno\trequired\tshells\t1900\t1797688651\t5.2\thold\n\
+        old\tamd64\tconfig-files\tno\tno\toptional\tx11\t10\t1797688651\t1\tinstall\n\
+        studio-desktop\tall\tinstalled\tno\tno\toptional\tuniverse/metapackages\t10\t\t1\tinstall\n";
     let known = native::parse_dpkg(text, "amd64");
     let names: Vec<(&str, bool)> = known.iter().map(|p| (p.name.as_str(), p.is_needed)).collect();
     assert_eq!(names, [("openjdk-21-jre", false), ("steam:i386", false), ("bash", true), ("studio-desktop", true)]);
     assert_eq!((known[0].bytes, known[0].installed), (Some(724 << 10), Some(1_797_688_651)));
     assert_eq!(known[3].installed, None);
+    assert_eq!(known.iter().filter(|p| p.is_held).map(|p| p.name.as_str()).collect::<Vec<_>>(), ["bash"]);
 
     let text = "Reading package lists...\nThe following packages will be REMOVED:\n  xterm\n\
         Remv libreoffice-common [4:24.2.7] [libreoffice-core:amd64 libreoffice-draw:amd64 ]\nRemv steam:i386 [1]\n";
     assert_eq!(native::parse_apt(text), Ok(vec!["libreoffice-common".into(), "steam:i386".into()]));
     assert_eq!(native::parse_apt("Remv exim4 [4]\nInst postfix (3 x)\n"), Err("postfix".into()));
+    assert_eq!(native::parse_apt("Remv a [1]\nPurg xterm [1]\n"), Ok(Vec::new()), "settings weren't asked about");
 }
 
 #[test]
@@ -166,10 +168,33 @@ fn an_uninstall_command_is_the_apps_own_program() {
             Some(vec!["C:/Windows/System32/msiexec.exe", "/X{23170F69-40C1-2702-2408-000001000000}"]),
         ),
         ("MsiExec.exe /I nothing", None),
+        (
+            r#"msiexec /qb /uninstall "{23170F69-40C1-2702-2408-000001000000}""#,
+            Some(vec!["C:/Windows/System32/msiexec.exe", "/X{23170F69-40C1-2702-2408-000001000000}"]),
+        ),
+        (
+            r#"MsiExec.exe/X{23170F69-40C1-2702-2408-000001000000} /l "{23170F69-40C1-2702-2408-000001000000}.log""#,
+            Some(vec!["C:/Windows/System32/msiexec.exe", "/X{23170F69-40C1-2702-2408-000001000000}"]),
+        ),
+        // Patches, which name the product that stays.
+        (
+            "msiexec.exe /package {23170F69-40C1-2702-2408-000001000000} /uninstall {11111111-2222-3333-4444-555555555555} /qb+",
+            None,
+        ),
+        ("msiexec /I{23170F69-40C1-2702-2408-000001000000} MSIPATCHREMOVE=C:\\x.msp", None),
+        (r"msiexec /p C:\x.msp REINSTALL=ALL {23170F69-40C1-2702-2408-000001000000}", None),
+        ("msiexec /l*v {23170F69-40C1-2702-2408-000001000000}", None),
     ] {
         let expected = expected.map(|e| e.into_iter().map(str::to_owned).collect::<Vec<_>>());
         assert_eq!(command(line), expected, "{line}");
     }
+    // By its key, when that's a product's and not one of its patches'.
+    let by_key = |key: &str| {
+        let entry = entry(key, &[("WindowsInstaller", "1"), ("UninstallString", "")]);
+        windows::uninstall_command(&entry, "C:/Windows/System32", &|_| false).map(|c| c[1].clone())
+    };
+    let code = "{23170F69-40C1-2702-2408-000001000000}";
+    assert_eq!((by_key(code), by_key(&format!("{code}.KB1"))), (Some(format!("/X{code}")), None));
 }
 
 #[test]
@@ -329,7 +354,18 @@ mod runs {
         computer.app("handmade", "Nobody's");
         computer.app("shell", "Shell");
         computer.write("/usr/share/xsessions/made-up.desktop", "");
-        computer.tool("dpkg", "echo amd64");
+        // Like the real one, it goes on when another package needs one.
+        computer.tool(
+            "dpkg",
+            r#"case "$1" in
+--print-architecture) echo amd64;;
+--log=/dev/null) [ "$2" = --simulate ] || exit 9; [ -e "$R/held-back" ] && { echo "no such thing" >&2; exit 1; }; true;;
+--remove) shift; status=0
+  for p in "$@"; do
+    if [ $p = office ] && [ -e "$R/late" ]; then echo "late depends on office." >&2; status=1; else touch "$R/gone-$p"; fi
+  done; exit $status;;
+esac"#,
+        );
         computer.tool(
             "dpkg-query",
             r#"case "$1" in
@@ -340,17 +376,17 @@ mod runs {
 *)  form="$2"; shift 2
     if [ "$form" = '-f=${db:Status-Status}' ]; then [ -e "$R/gone-$1" ] && exit 1; printf installed; exit 0; fi
     for p in "$@"; do e=no; [ $p = core ] && e=yes
-      printf '%s\tamd64\tinstalled\t%s\tno\toptional\tx11\t2445\t1797688651\t1.0\n' $p $e; done;;
+      w=install; [ -e "$R/hold-$p" ] && w=hold
+      printf '%s\tamd64\tinstalled\t%s\tno\toptional\tx11\t2445\t1797688651\t1.0\t%s\n' $p $e $w; done;;
 esac"#,
         );
         computer.tool(
             "apt-get",
-            r#"if [ "$1" = -s ]; then
-  case "$4" in
+            r#"[ "$1" = -s ] && [ "$2" = --no-purge ] || exit 9
+case "$5" in
     office) echo "Remv office-writer [1]"; echo "Remv office [1]"; [ -e "$R/worse" ] && echo "Remv core [1]"; true;;
-    *) echo "Remv $4 [1]";;
-  esac
-else touch "$R/gone-$4"; fi"#,
+    *) echo "Remv $5 [1]";;
+esac"#,
         );
         computer.tool("pkexec", r#"[ -e "$R/refuse" ] && exit 126; exec "$@""#);
         computer
@@ -391,10 +427,10 @@ else touch "$R/gone-$4"; fi"#,
         let listing = programs.list(None);
         let xterm = named(&listing, "XTerm");
         let preview = programs.preview(&xterm, &listing, &rules).unwrap();
-        assert!(!computer.calls().contains("--yes"), "a preview changes nothing");
+        assert!(!computer.calls().contains("dpkg --remove"), "a preview changes nothing");
         assert_eq!((preview.confirmation.as_str(), preview.also.len()), ("xterm", 0));
         let command = preview.command.clone().unwrap().join(" ").replace(&computer.root, "");
-        assert_eq!(command, "/tools/pkexec /tools/apt-get remove --yes --no-auto-remove xterm");
+        assert_eq!(command, "/tools/pkexec /tools/dpkg --remove xterm");
 
         computer.write("/refuse", "");
         assert!(matches!(programs.uninstall(&preview, &listing, &rules), Err(Error::Cancelled)));
@@ -402,7 +438,7 @@ else touch "$R/gone-$4"; fi"#,
         computer.calls();
         let removed = programs.uninstall(&preview, &listing, &rules).unwrap();
         assert!(removed.is_gone, "{removed:?}");
-        assert!(computer.calls().contains("apt-get remove --yes --no-auto-remove xterm\n"));
+        assert!(computer.calls().contains("\ndpkg --remove xterm\n"));
         assert!(programs.preview(&xterm, &listing, &rules).is_err(), "it's gone");
     }
 
@@ -422,12 +458,75 @@ else touch "$R/gone-$4"; fi"#,
         computer.calls();
         let error = programs.uninstall(&preview, &listing, &rules).unwrap_err().to_string();
         assert!(error.contains("core would go with it"), "{error}");
-        assert!(!computer.calls().contains("--yes"));
+        assert!(!computer.calls().contains("dpkg --remove"));
         let error = programs.preview(&named(&listing, "Shell"), &listing, &rules).unwrap_err().to_string();
         assert!(error.contains("your desktop needs it"), "{error}");
         // Found out again even when the list didn't know.
         let shell = Program { refusal: None, ..named(&listing, "Shell") };
         assert!(programs.preview(&shell, &listing, &rules).is_err());
+    }
+
+    #[test]
+    fn what_comes_to_need_it_after_the_last_look_stays() {
+        let computer = debian();
+        let (programs, rules) = (computer.programs(false), computer.rules());
+        let listing = programs.list(None);
+        let office = named(&listing, "Office");
+        let preview = programs.preview(&office, &listing, &rules).unwrap();
+        assert_eq!(preview.by_hand, "sudo dpkg --remove office-writer office");
+        // Something is installed while the password is typed. apt would now
+        // take the core too.
+        computer.tool("pkexec", r#"touch "$R/late" "$R/worse"; exec "$@""#);
+        let error = programs.uninstall(&preview, &listing, &rules).unwrap_err().to_string();
+        assert!(
+            error.starts_with("Office wasn't uninstalled, but office-writer went. late depends on office."),
+            "{error}"
+        );
+        assert!(computer.calls().contains("\ndpkg --remove office-writer office\n"));
+        assert!(!paths::exists(&format!("{}/gone-core", computer.root)));
+    }
+
+    #[test]
+    fn what_apt_or_dpkg_would_refuse_isnt_offered() {
+        let computer = debian();
+        let (programs, rules) = (computer.programs(true), computer.rules());
+        let listing = programs.list(None);
+        let why = |name: &str| programs.preview(&named(&listing, name), &listing, &rules).unwrap_err().to_string();
+        computer.write("/hold-office-writer", "");
+        assert!(why("Office").contains("apt-mark unhold office-writer"), "{}", why("Office"));
+        computer.write("/held-back", "");
+        assert!(why("XTerm").contains("dpkg can't remove xterm: no such thing"), "{}", why("XTerm"));
+    }
+
+    /// What's open is known by the package's files.
+    #[test]
+    fn a_package_whose_files_arent_known_stays() {
+        let fedora = Computer::new();
+        fedora.app("made", "Made Up");
+        fedora.tool(
+            "rpm",
+            r#"case "$1" in
+-qf) printf 'P\tmade\tmade-1-1.x86_64\t1-1\t100\t1700000000\nF\t/usr/share/applications/made.desktop\n';;
+-ql) echo "database is locked" >&2; exit 1;;
+esac"#,
+        );
+        let arch = Computer::new();
+        arch.app("made", "Made Up");
+        arch.write("/var/lib/pacman/local/made-1-1/desc", "");
+        arch.tool(
+            "pacman",
+            r#"case "$1" in
+-Qo) echo "$R/usr/share/applications/made.desktop is owned by made 1-1";;
+-Rp) echo made;;
+-Qlq) echo "database is locked" >&2; exit 1;;
+esac"#,
+        );
+        for computer in [fedora, arch] {
+            let (programs, rules) = (computer.programs(true), computer.rules());
+            let listing = programs.list(None);
+            let error = programs.preview(&named(&listing, "Made Up"), &listing, &rules).unwrap_err().to_string();
+            assert!(error.contains("which files would go: database is locked"), "{error}");
+        }
     }
 
     #[test]
@@ -438,9 +537,9 @@ else touch "$R/gone-$4"; fi"#,
         let listing = programs.list(None);
         let xterm = named(&listing, "XTerm");
         let preview = programs.preview(&xterm, &listing, &computer.rules()).unwrap();
-        assert_eq!((&preview.command, preview.by_hand.as_str()), (&None, "sudo apt-get remove xterm"));
+        assert_eq!((&preview.command, preview.by_hand.as_str()), (&None, "sudo dpkg --remove xterm"));
         let error = programs.uninstall(&preview, &listing, &computer.rules()).unwrap_err().to_string();
-        assert!(error.contains("Run it yourself: sudo apt-get remove xterm"), "{error}");
+        assert!(error.contains("Run it yourself: sudo dpkg --remove xterm"), "{error}");
 
         programs.open = || vec![RunningApp { name: "xterm".into(), id: "xterm".into(), pid: 9, path: String::new() }];
         assert!(named(&programs.list(None), "XTerm").is_open);
@@ -570,6 +669,12 @@ esac"#,
         assert_eq!(level(&rules, &link, "dev.mamad.Link"), Level::Blocked);
         computer.write(&format!("/home/.local/share/flatpak/app/{id}/x"), "");
         assert_eq!(level(&rules, &path, id), Level::Blocked, "it's installed again");
+        // Also in a place of an administrator's own.
+        let settings = format!("[Installation \"more\"]\nPath = {}/more\n", computer.root);
+        computer.write("/etc/flatpak/installations.d/more.conf", &settings);
+        computer.write("/more/app/dev.mamad.Elsewhere/x", "");
+        assert!(flatpak::is_installed("dev.mamad.Elsewhere", &home, &computer.root));
+        assert!(!flatpak::is_installed("dev.mamad.Gone", &home, &computer.root));
         // Nowhere else does its name make it anyone's to take.
         assert_eq!(rules.assess(&path, true).level, Level::Blocked);
     }
@@ -603,6 +708,7 @@ esac"#,
                         apps: if name == "Part" { Vec::new() } else { vec![name.to_owned()] },
                     })
                     .into(),
+                distros: Vec::new(),
                 folders: folders(),
             }
         }
@@ -639,6 +745,19 @@ esac"#,
         let protected =
             Rules::new(System::Windows, "C:/Users/me", Inventory::default(), &["C:/Program Files/Foo".into()]);
         assert!(programs.preview(&foo, &listing, &protected).is_err());
+
+        // A Linux system in an app's data, made since the list was.
+        std::fs::remove_file(format!("{}/part", computer.root)).unwrap();
+        let disk = "/home/AppData/Local/Packages/Example.Notes_8wekyb3d8bbwe/LocalState/ext4.vhdx";
+        let disk = computer.write(disk, "");
+        let error = programs.preview(&named(&listing, "Notes"), &listing, &rules).unwrap_err().to_string();
+        assert!(error.contains("whole Linux system"), "{error}");
+        assert_eq!(named(&programs.list(None), "Notes").refusal, Some(error));
+        std::fs::remove_file(disk).unwrap();
+        assert_eq!(named(&programs.list(None), "Notes").refusal, None);
+        // Or one that's kept elsewhere.
+        programs.registry = || Registry { distros: vec!["Example.Notes_8wekyb3d8bbwe".into()], ..made_up() };
+        assert!(named(&programs.list(None), "Notes").refusal.is_some());
     }
 }
 

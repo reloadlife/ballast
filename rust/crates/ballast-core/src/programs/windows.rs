@@ -217,12 +217,38 @@ const RUNNERS: [&str; 9] = [
     "msiexec.exe",
 ];
 
-/// "{…}" in a Windows Installer command or key.
-fn product_code(text: &str) -> Option<&str> {
-    let start = text.find('{')?;
-    let code = text.get(start..start + 38)?;
-    let is_code = code.ends_with('}') && code[1..37].chars().all(|c| c.is_ascii_hexdigit() || c == '-');
-    is_code.then_some(code)
+/// Every "{…}" in a Windows Installer command or key, and what's before it.
+fn codes(text: &str) -> Vec<(&str, &str)> {
+    let one = |(start, _)| {
+        let code = text.get(start..start + 38)?;
+        let is_code = code.ends_with('}') && code[1..37].chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        is_code.then_some((&text[..start], code))
+    };
+    text.match_indices('{').filter_map(one).collect()
+}
+
+/// The product that a Windows Installer command or its key is about. None for
+/// a patch: the command names its product too, which stays.
+fn product<'a>(line: &'a str, key: &'a str) -> Option<&'a str> {
+    let lower = line.to_lowercase();
+    let is_patch = lower.contains("msipatchremove")
+        || lower.split_whitespace().filter_map(|w| w.strip_prefix(['/', '-'])).any(|option| {
+            let option = option.trim_end_matches('"');
+            option == "p" || ["p{", "p\"", "package", "update"].iter().any(|p| option.starts_with(p))
+        });
+    let found = if lower.contains("msiexec") { codes(line) } else { Vec::new() };
+    match found[..] {
+        _ if is_patch => None,
+        // Without one in the command, the key is the product's.
+        [] => codes(key).first().map(|(_, code)| *code).filter(|code| *code == key),
+        [(before, code), ref more @ ..] if more.iter().all(|(_, other)| *other == code) => {
+            let before = before.trim_end_matches([' ', '"']).to_lowercase();
+            let names =
+                |option: &str| before.ends_with(&format!("/{option}")) || before.ends_with(&format!("-{option}"));
+            ["i", "x", "uninstall"].into_iter().any(names).then_some(code)
+        }
+        _ => None,
+    }
 }
 
 /// The program and its arguments in an uninstall key, as Windows would read
@@ -231,7 +257,7 @@ pub(super) fn uninstall_command(entry: &Entry, system: &str, exists: &dyn Fn(&st
     let line = entry.text("UninstallString").trim();
     let is_msi = entry.number("WindowsInstaller") == Some(1) || line.to_lowercase().contains("msiexec");
     if is_msi {
-        let code = product_code(line).or_else(|| product_code(&entry.key))?;
+        let code = product(line, &entry.key)?;
         return Some(vec![format!("{}/msiexec.exe", system.trim_end_matches('/')), format!("/X{code}")]);
     }
     let (program, rest) = if let Some(quoted) = line.strip_prefix('"') {
@@ -345,8 +371,8 @@ impl Programs {
         let windows = self.windows_tools(registry);
         program.refusal = if is_store(name) {
             Some("Windows installs and updates other apps with it.".into())
-        } else if name.starts_with("CanonicalGroupLimited.") {
-            Some("It may hold a whole Linux system with your files. `wsl --unregister` removes that.".into())
+        } else if DISTROS.iter().any(|d| name.contains(d)) || self.holds_linux(&family, registry) {
+            Some(LINUX.into())
         } else if name == "Microsoft.SecHealthUI" {
             Some("It's how Windows shows its virus and firewall protection.".into())
         } else if is_shared(first) || is_shared(&name.replace('.', " ")) {
@@ -358,6 +384,15 @@ impl Programs {
         };
         program.id = family;
         Some(program)
+    }
+
+    /// Whether a Linux system of WSL is in this package's data, or came with
+    /// it. It would go too, with everything in it.
+    fn holds_linux(&self, family: &str, registry: &Registry) -> bool {
+        let is_disk = |name: &String| name.to_lowercase().ends_with(".vhdx") || name.eq_ignore_ascii_case("rootfs");
+        let data = data_folder(family, &self.home, System::Windows).map(|d| join(&d, "LocalState"));
+        registry.distros.iter().any(|d| d.eq_ignore_ascii_case(family))
+            || data.is_some_and(|d| paths::names_in(&d).iter().any(is_disk))
     }
 
     /// Whether Windows lets this package go: only PowerShell says, and it
@@ -413,6 +448,10 @@ impl Programs {
             if !registry.packages.iter().any(|p| p.full == program.target) {
                 return Err(changed());
             }
+            // Its first start makes the disk, which may have been just now.
+            if self.holds_linux(&program.id, &registry) {
+                return Err(Error::other(LINUX));
+            }
             let tool =
                 self.tool("powershell").ok_or_else(|| Error::other("PowerShell isn't where Windows keeps it."))?;
             self.check_removable(&tool, program)?;
@@ -445,6 +484,19 @@ impl Programs {
         })
     }
 }
+
+/// WSL's systems in the Store, by what's in their packages' names.
+const DISTROS: [&str; 7] = [
+    "CanonicalGroupLimited.",
+    "TheDebianProject.",
+    "KaliLinux.",
+    "OracleAmericaInc.OracleLinux",
+    "SUSE.openSUSE",
+    "SUSE.SUSELinux",
+    "AlmaLinuxOSFoundation.",
+];
+
+const LINUX: &str = "It may hold a whole Linux system with your files. `wsl --unregister` removes that.";
 
 /// What other apps are installed and updated with.
 fn is_store(name: &str) -> bool {

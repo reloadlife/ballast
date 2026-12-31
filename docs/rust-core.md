@@ -89,7 +89,7 @@ Rules for changing it:
 
 | From | Listed with | What it would do | Removed with | Who asks |
 |---|---|---|---|---|
-| dpkg | `dpkg-query -S`, `-W` | `apt-get -s remove` | `apt-get remove` | pkexec |
+| dpkg | `dpkg-query -S`, `-W` | `apt-get -s remove`, then `dpkg --simulate` with what that says | `dpkg --remove` with exactly those | pkexec |
 | rpm | `rpm -qf` | `rpm -e --test` | `rpm -e` | pkexec |
 | pacman | `pacman -Qo` and its records | `pacman -Rp` | `pacman -R` | pkexec |
 | Flatpak | `flatpak list` | `flatpak uninstall`, which shows its list and takes no for an answer without a terminal | `flatpak uninstall -y` | Flatpak itself |
@@ -97,10 +97,10 @@ Rules for changing it:
 | Windows installer | The registry, both views, computer and account | Only its uninstaller knows, and it says so | The program its key names, or `msiexec /X` | UAC |
 | Windows package | The registry and the package's manifest | The one package, if `Get-AppxPackage` says it can go | `Remove-AppxPackage` | Nobody has to |
 
-- **It's gone for good**, so the package's name is typed at a terminal, and every other package that goes with it too. Right before it runs, the preview is made again; if it says anything else, nothing happens.
-- **What stays:** packages marked essential, protected or important, metapackages, whatever starts the desktop or the log-in screen, dnf's protected and pacman's held packages, and a list of names in `programs/needed.rs`. On Windows, parts of Windows and runtimes other programs share. If any of these would go along, the app stays. So does one that's open, one that another package needs (rpm, pacman, Snap), and one apt would replace with something else.
+- **It's gone for good**, so the package's name is typed at a terminal, and every other package that goes with it too. Right before it runs, the preview is made again; if it says anything else, nothing happens. What comes to need the app while the password is typed stays too: dpkg, rpm and pacman refuse then, where apt would take more along.
+- **What stays:** packages marked essential, protected or important, metapackages, whatever starts the desktop or the log-in screen, dnf's protected and apt's and pacman's held packages, and a list of names in `programs/needed.rs`. On Windows, parts of Windows, runtimes other programs share, and apps that hold a Linux system of WSL. If any of these would go along, the app stays. So does one that's open, one that another package needs (rpm, pacman, Snap), one apt would replace with something else, and one whose files the package manager can't list.
 - **Without pkexec** the command to type is shown. Ballast never runs sudo here.
-- **A removal has no deadline** and can't be cancelled from Ballast: a package manager stopped halfway leaves a broken system.
+- **A removal has no deadline** and can't be cancelled from Ballast, nor with Control-C: a package manager stopped halfway leaves a broken system.
 - **"Unused" takes a record.** On Linux that's GNOME's `application_state`, which has the apps whose windows were used, Flatpak and Snap ones included. Flatpak keeps no such record itself. On Windows it's UserAssist: what was started from Start, the taskbar or a folder. Access times don't count.
 - **A record has to be one that would know.** An app isn't called unused when the record lacks one of the apps in its package, when it runs in a terminal, starts with the session or is open now, or when GNOME hasn't saved its file for a week. `--all` still shows the date. A program a script or another program starts is in neither record.
 - **"Installed" is when it was last updated**, where that's all a package manager keeps.
