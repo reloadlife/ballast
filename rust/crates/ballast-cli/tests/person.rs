@@ -2,6 +2,8 @@
 //! pseudo-terminal, in a home folder of its own.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
@@ -104,6 +106,7 @@ fn what_cannot_be_undone_takes_its_name() {
     home.write("projects/app/package.json", b"{}");
     let file = home.write("projects/app/node_modules/a", &vec![7; 2 << 20]);
     let folder = Path::new(&file).parent().unwrap().to_str().unwrap();
+    common::scan_only(Path::new(&home.path));
     assert!(home.command(&["--json", "scan"]).output().unwrap().status.success());
     let line = ["clean", "--review", "--permanently", folder];
     for wrong in ["y", "yes", "", "node_module", "Node_Modules"] {
@@ -155,4 +158,31 @@ fn macos_only_commands_say_so_or_need_a_person() {
         let shown = home.answer(&["thin-snapshots"], "y");
         assert!(shown.contains("Nothing was changed.") || shown.contains("keeps no local snapshots"), "{shown}");
     }
+}
+
+#[test]
+fn a_worktree_goes_once_its_name_is_typed() {
+    let home = Home::new();
+    let main = home.write("code/app/file", b"x");
+    let main = Path::new(&main).parent().unwrap().to_str().unwrap();
+    let side = format!("{}/code/side", home.path);
+    let git = |line: &[&str]| {
+        let mut command = Command::new("git");
+        command
+            .args(["-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(line);
+        assert!(command.env("HOME", &home.path).output().unwrap().status.success(), "{line:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "x"]);
+    git(&["worktree", "add", "-q", "-b", "side", &side]);
+    for not_it in ["", "y", "app"] {
+        let shown = home.answer(&["worktrees", "remove", &side], not_it);
+        assert!(shown.contains("aren't on any remote") || shown.contains("isn't on any remote"), "{shown}");
+        assert!(shown.contains("Nothing was changed") && Path::new(&side).exists(), "{shown}");
+    }
+    let shown = home.answer(&["worktrees", "remove", &side], "side");
+    assert!(shown.contains("Worktree removed") && !Path::new(&side).exists(), "{shown}");
+    git(&["rev-parse", "--verify", "side"]);
 }

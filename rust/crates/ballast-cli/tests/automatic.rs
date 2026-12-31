@@ -3,6 +3,8 @@
 //! `clean.rs`. Nothing is scheduled: `BALLAST_DATA_DIR` makes it a trial.
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -35,12 +37,7 @@ impl Home {
         let home = Self(tempfile::tempdir().unwrap(), alone);
         // These rules are real: nothing on this computer but the home folder
         // made here is even looked at.
-        let real = home.0.path().canonicalize().unwrap();
-        let mut others = Vec::new();
-        for folder in real.ancestors().skip(1) {
-            let entries = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path());
-            others.extend(entries.filter(|p| p.is_dir() && !real.starts_with(p)));
-        }
+        let others = common::everything_but(home.0.path());
         let settings = serde_json::json!({"excludedFolders": others, "menuBarShowsCPU": false});
         std::fs::create_dir(home.0.path().join("data")).unwrap();
         std::fs::write(home.0.path().join("data/settings.json"), settings.to_string()).unwrap();

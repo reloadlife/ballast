@@ -1,11 +1,12 @@
 //! monitor-history.sqlite: a sample every 15 seconds for a week, and what
 //! slowed the computer down for two. The Mac app keeps the same file.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::{Row, params};
 
-use super::groups::Severity;
+use super::alerts::{Heavy, HeavyApp, SustainedLoad};
+use super::groups::{Kind, Severity};
 use super::snapshot::{Pressure, Snapshot};
 use super::thermal::ThermalLevel;
 use crate::index::{IndexDb, Mode};
@@ -307,6 +308,36 @@ impl History {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Load that goes on right now and has for a while, from what a monitor
+    /// saved up to moments ago. Without one running, nothing: old load isn't
+    /// news.
+    pub fn lasting(&self, now: i64) -> Result<Heavy> {
+        let points = self.points(Range::Minutes15, usize::MAX, now)?;
+        // Samples are written together, so the newest can be that old.
+        let fresh = |p: &&Point| (0..=(BATCH + 2.0 * INTERVAL) as i64).contains(&(now - p.at));
+        let Some(newest) = points.last().filter(fresh) else { return Ok(Heavy::default()) };
+        // One missed sample doesn't end a stretch.
+        let starved = points.iter().rev().take_while(|p| p.pressure == Pressure::Critical).map(|p| p.at);
+        let memory_is_critical = lasts(starved, newest.at, 2 * INTERVAL as i64 + 1);
+
+        let mut seen: BTreeMap<String, Vec<Event>> = BTreeMap::new();
+        for event in self.events(Range::Minutes15, usize::MAX >> 1, now)? {
+            seen.entry(event.app.clone()).or_default().push(event);
+        }
+        let apps = seen.into_iter().filter_map(|(name, events)| {
+            // An app over the line is noted once a minute, so these follow
+            // each other for as long as it stays there.
+            let critical = events.iter().take_while(|e| e.severity == Severity::Critical).map(|e| e.at);
+            let what = strain(&events[0].summary, newest)?;
+            lasts(critical, newest.at, (EVENT_PAUSE + 2.0 * INTERVAL) as i64).then(|| HeavyApp {
+                id: name.clone(),
+                name,
+                what,
+            })
+        });
+        Ok(Heavy { apps: apps.collect(), memory_is_critical })
+    }
+
     fn reader(&self) -> Result<Option<IndexDb>> {
         if !paths::native(&self.path).exists() {
             return Ok(None);
@@ -325,6 +356,38 @@ impl History {
         }
         Ok(())
     }
+}
+
+/// Whether times, newest first, reach from `until` far enough back with no
+/// gap over `gap` seconds.
+fn lasts(times: impl Iterator<Item = i64>, until: i64, gap: i64) -> bool {
+    let mut since = until;
+    for time in times {
+        if since - time > gap {
+            break;
+        }
+        since = since.min(time);
+    }
+    until - since >= SustainedLoad::SECONDS as i64
+}
+
+/// How an app wore the computer down, from what was noted: "145% CPU",
+/// "145% · 9.2 GB" or "9.2 GB (28%)". None for memory while none is short,
+/// which hurts nobody.
+fn strain(summary: &str, at: &Point) -> Option<&'static str> {
+    let kind = if summary.contains(" · ") {
+        Kind::CpuAndMemory
+    } else if !summary.ends_with("% CPU") {
+        if at.pressure == Pressure::Normal {
+            return None;
+        }
+        Kind::MemoryPressure
+    } else if at.thermal >= ThermalLevel::Serious {
+        Kind::Heat
+    } else {
+        Kind::Cpu
+    };
+    Some(kind.strain())
 }
 
 fn open(path: &str) -> Result<IndexDb> {
@@ -540,5 +603,38 @@ mod tests {
         history.record(&snapshot(60.0, 0.5, false)).unwrap();
         history.flush().unwrap();
         assert_eq!(history.points(Range::Hour, 140, START as i64 + 60).unwrap().len(), 2);
+    }
+
+    fn heavy(at: f64, kind: Kind, summary: &str, pressure: Pressure) -> Snapshot {
+        let mut snapshot = snapshot(at, 0.9, true);
+        snapshot.memory.pressure = pressure;
+        for culprit in &mut snapshot.culprits {
+            (culprit.kind, culprit.summary) = (kind, summary.into());
+        }
+        snapshot
+    }
+
+    #[test]
+    fn load_that_lasts_is_read_back_and_a_spike_is_not() {
+        let after = |seconds: i32, gap: std::ops::Range<i32>, summary: &str, pressure| {
+            let (_dir, path) = store();
+            let mut history = History::at(&path);
+            for second in (0..=seconds).step_by(5).filter(|s| !gap.contains(s)) {
+                history.record(&heavy(f64::from(second), Kind::Cpu, summary, pressure)).unwrap();
+            }
+            history.flush().unwrap();
+            let end = START as i64 + i64::from(seconds);
+            (history.lasting(end + 60).unwrap(), history.lasting(end + 600).unwrap())
+        };
+        let (now, later) = after(300, 0..0, "145% CPU", Pressure::Normal);
+        assert_eq!((now.apps.len(), now.apps[0].name.as_str()), (1, "Xcode"));
+        assert_eq!((now.apps[0].what, now.memory_is_critical), ("used a lot of processor time", false));
+        assert_eq!(later, Heavy::default(), "no monitor runs any more");
+        assert_eq!(after(60, 0..0, "145% CPU", Pressure::Critical).0, Heavy::default(), "a spike");
+        assert_eq!(after(300, 50..240, "145% CPU", Pressure::Critical).0, Heavy::default(), "a break starts over");
+        assert_eq!(after(300, 0..0, "9.2 GB (40%)", Pressure::Normal).0, Heavy::default(), "none is short");
+        let (starved, _) = after(300, 0..0, "9.2 GB (40%)", Pressure::Critical);
+        assert!(starved.memory_is_critical && starved.apps[0].what == "used most of the memory");
+        assert_eq!(History::at("/no/such/history").lasting(0).unwrap(), Heavy::default());
     }
 }
