@@ -252,11 +252,20 @@ impl History {
                 ])?;
             }
             let mut insert = db.connection().prepare_cached(
-                "INSERT INTO events(ts, app_name, summary, severity, cpu_pct, mem_bytes) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO events(ts, app_name, summary, severity, cpu_pct, mem_bytes) SELECT ?1, ?2, ?3, ?4, ?5, ?6 \
+                 WHERE NOT EXISTS (SELECT 1 FROM events WHERE app_name = ?2 AND ts > ?1 - ?7 AND ts < ?1 + ?7)",
             )?;
             for e in &self.events {
                 let cpu = format!("{:.1}", e.cpu);
-                insert.execute(params![e.at, e.app, e.summary, e.severity as i64, cpu, e.memory])?;
+                insert.execute(params![
+                    e.at,
+                    e.app,
+                    e.summary,
+                    e.severity as i64,
+                    cpu,
+                    e.memory,
+                    EVENT_PAUSE as i64
+                ])?;
             }
             if prune {
                 for (table, kept) in [("samples", SAMPLES_KEPT), ("events", EVENTS_KEPT)] {
@@ -585,6 +594,20 @@ mod tests {
         let all: i64 =
             open(&path).unwrap().connection().query_row("SELECT count(*) FROM samples", [], |r| r.get(0)).unwrap();
         assert_eq!(all, 2, "nothing older than a week");
+    }
+
+    #[test]
+    fn two_watchers_note_an_app_once() {
+        let (_dir, path) = store();
+        let (mut one, mut other) = (History::at(&path), History::at(&path));
+        for second in 0..=120 {
+            one.record(&snapshot(f64::from(second), 0.5, true)).unwrap();
+            other.record(&snapshot(f64::from(second) + 0.4, 0.5, true)).unwrap();
+        }
+        one.flush().unwrap();
+        other.flush().unwrap();
+        let events = one.events(Range::Hour, 40, START as i64 + 130).unwrap();
+        assert_eq!(events.iter().map(|e| e.at - START as i64).collect::<Vec<_>>(), [120, 60, 0]);
     }
 
     #[test]

@@ -145,20 +145,31 @@ impl<W: Wire> FanControl for Smc<W> {
         self.write(&target, &encode(kind, rpm as f64))
     }
 
-    fn release(&mut self) -> Result<()> {
-        let count = self.byte("FNum").unwrap_or(0);
+    fn release(&mut self, only: Option<&[usize]>) -> Result<()> {
+        let count = usize::from(self.byte("FNum").unwrap_or(0));
+        let fans: Vec<usize> = (0..count).filter(|i| only.is_none_or(|only| only.contains(i))).collect();
         let mut result = Ok(());
-        let modes = (0..count).map(|i| (format!("F{i}Md"), &[0][..]));
-        let all = [(UNLOCK.to_owned(), &[0][..]), (HELD.to_owned(), &[0, 0][..])].into_iter().chain(modes);
-        for (key, zero) in all.filter(|_| count > 0) {
+        let mask = only.map_or(0, |_| fans.iter().fold(self.held_mask(), |mask, i| mask & !(1 << i))).to_be_bytes();
+        let modes = fans.iter().map(|i| (format!("F{i}Md"), &[0][..]));
+        let all = [(UNLOCK.to_owned(), &[0][..]), (HELD.to_owned(), &mask[..])].into_iter().chain(modes);
+        for (key, value) in all.filter(|_| !fans.is_empty()) {
             if self.info(&key).is_some() {
-                let written = self.write(&key, zero);
+                let written = self.write(&key, value);
                 if key != UNLOCK {
                     result = result.and(written);
                 }
             }
         }
         result
+    }
+
+    /// Automatic is one thing here, so the number is all there is to know.
+    fn note(&self, index: usize) -> String {
+        index.to_string()
+    }
+
+    fn recall(&mut self, note: &str) -> Option<usize> {
+        note.parse().ok()
     }
 }
 
@@ -358,7 +369,7 @@ mod tests {
         // One that can't be given back doesn't keep the next one held.
         let mut fake = Fake { refuses: Some("F0Md"), ..apple_silicon() };
         fake.keys.get_mut(&code("F1Md")).unwrap().1 = vec![1];
-        assert!(Smc::new(&mut fake).release().is_err());
+        assert!(Smc::new(&mut fake).release(None).is_err());
         assert_eq!(fake.keys[&code("F1Md")].1, [0]);
     }
 

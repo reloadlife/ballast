@@ -9,6 +9,7 @@
 pub mod alerts;
 pub mod groups;
 pub mod history;
+pub mod hold_lock;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

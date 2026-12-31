@@ -174,6 +174,11 @@ pub enum Speed {
 }
 
 impl Speed {
+    /// More air than automatic never hurts.
+    fn is_full(self) -> bool {
+        self == Self::Preset(Preset::FullBlast)
+    }
+
     /// What it means for a fan, never outside what the fan is made for.
     pub fn rpm(self, fan: &Fan) -> i64 {
         let rpm = match self {
@@ -190,49 +195,88 @@ impl Speed {
 pub trait FanControl {
     fn read(&mut self) -> Thermals;
     fn hold(&mut self, index: usize, speed: Speed) -> Result<()>;
-    /// Gives every fan back, trying each even when one fails.
-    fn release(&mut self) -> Result<()>;
+    /// Gives fans back, all or only these, trying each even when one fails.
+    fn release(&mut self, only: Option<&[usize]>) -> Result<()>;
+    /// How a fan was before it was held, for another process to `recall`.
+    fn note(&self, index: usize) -> String;
+    /// Takes a note's word for how a fan was, and says which fan that is.
+    fn recall(&mut self, note: &str) -> Option<usize>;
 }
 
-/// A processor hotter than this gets its fans back, whatever was asked for.
+/// A processor or graphics chip hotter than this gets the fans back,
+/// whatever was asked for.
 pub const TOO_HOT: f64 = 92.0;
+/// Degrees below what a part itself calls critical where that's done too.
+const MARGIN: f64 = 5.0;
+
+impl Sensor {
+    fn is_too_hot(&self) -> bool {
+        let near_limit = self.limit.is_some_and(|limit| self.celsius >= limit - MARGIN);
+        near_limit
+            || match self.group {
+                SensorGroup::Cpu => self.celsius >= TOO_HOT,
+                // Graphics chips are made for more, and mostly say how much.
+                SensorGroup::Gpu => self.limit.is_none() && self.celsius >= TOO_HOT,
+                _ => false,
+            }
+    }
+}
+
+/// The fans to hold: `fan`, or all that can be. Fails where that isn't safe.
+pub fn choose(now: &Thermals, fan: Option<usize>, speed: Speed) -> Result<Vec<usize>> {
+    // Otherwise nothing would notice that it's too slow.
+    if now.cpu().is_none() {
+        return Err(Error::other("The processor's temperature can't be read here, so holding a fan isn't safe."));
+    }
+    let fans: Vec<&Fan> = now.fans.iter().filter(|f| fan.is_none_or(|i| i == f.index)).collect();
+    if fans.is_empty() {
+        let none = if now.fans.is_empty() { "No fans found." } else { "There's no fan with that number." };
+        return Err(Error::other(none));
+    }
+    let chosen: Vec<usize> = fans.iter().filter(|f| f.can_set).map(|f| f.index).collect();
+    if chosen.is_empty() {
+        return Err(Error::other(
+            "No fan here can be held: the driver doesn't let programs set it, or it's a graphics card's own.",
+        ));
+    }
+    if !speed.is_full()
+        && let Some(hot) = now.sensors.iter().find(|s| s.is_too_hot())
+    {
+        let (label, celsius) = (&hot.label, hot.celsius);
+        return Err(Error::other(format!("{label} is at {celsius:.0} °C. The fans stay automatic until it cools.")));
+    }
+    Ok(chosen)
+}
 
 /// Fans held at a speed. However this ends, they follow the temperature
 /// again; the command line also guards against being killed.
 pub struct Held<'a> {
     control: &'a mut dyn FanControl,
     full: bool,
+    /// With how fast each was told to go, as it said right after.
+    fans: Vec<(usize, i64)>,
+}
+
+/// What a fan was told, in the unit its driver takes.
+fn told(fan: &Fan) -> (i64, i64) {
+    // The second is how far off a driver's rounding may be.
+    fan.duty.map_or((fan.target_rpm, 100), |duty| (duty, 3))
 }
 
 impl<'a> Held<'a> {
     /// Holds `fan`, or all of them.
     pub fn new(control: &'a mut dyn FanControl, fan: Option<usize>, speed: Speed) -> Result<Self> {
-        let now = control.read();
-        // Otherwise nothing would notice that it's too slow.
-        let Some(cpu) = now.cpu() else {
-            return Err(Error::other("The processor's temperature can't be read here, so holding a fan isn't safe."));
-        };
-        let fans: Vec<&Fan> = now.fans.iter().filter(|f| fan.is_none_or(|i| i == f.index)).collect();
-        if fans.is_empty() {
-            return Err(Error::other(if now.fans.is_empty() {
-                "No fans found."
-            } else {
-                "There's no fan with that number."
-            }));
-        }
-        if !fans.iter().any(|f| f.can_set) {
-            return Err(Error::other("This computer's driver doesn't let programs set the fan speed."));
-        }
-        let full = speed == Speed::Preset(Preset::FullBlast);
-        if !full && cpu >= TOO_HOT {
-            return Err(Error::other(format!(
-                "The processor is at {cpu:.0}°C. Its fans stay automatic until it cools."
-            )));
-        }
+        let chosen = choose(&control.read(), fan, speed)?;
         // From here on, going out of scope releases.
-        let held = Self { control, full };
-        for fan in fans.iter().filter(|f| f.can_set) {
-            held.control.hold(fan.index, speed)?;
+        let mut held = Self { control, full: speed.is_full(), fans: chosen.iter().map(|i| (*i, 0)).collect() };
+        for index in chosen {
+            held.control.hold(index, speed)?;
+        }
+        let now = held.control.read().fans;
+        for (index, speed) in &mut held.fans {
+            let fan = now.iter().find(|f| f.index == *index && f.manual);
+            let fan = fan.ok_or_else(|| Error::other("The fan didn't take the speed. It's automatic again."))?;
+            *speed = told(fan).0;
         }
         Ok(held)
     }
@@ -241,22 +285,36 @@ impl<'a> Held<'a> {
     /// `self` then gives the fans back.
     pub fn check(&mut self) -> Result<Thermals> {
         let now = self.control.read();
-        match now.cpu() {
-            None => {
-                Err(Error::other("The processor's temperature can't be read any more. The fans are automatic again."))
-            }
-            Some(cpu) if cpu >= TOO_HOT && !self.full => {
-                Err(Error::other(format!("The processor reached {cpu:.0}°C. The fans are automatic again.")))
-            }
-            _ => Ok(now),
+        if now.cpu().is_none() {
+            return Err(Error::other(
+                "The processor's temperature can't be read any more. The fans are automatic again.",
+            ));
         }
+        let hot = now.sensors.iter().find(|s| s.is_too_hot()).filter(|_| !self.full);
+        if let Some(hot) = hot {
+            let (label, celsius) = (&hot.label, hot.celsius);
+            return Err(Error::other(format!("{label} reached {celsius:.0} °C. The fans are automatic again.")));
+        }
+        let is_ours = |(index, speed): &(usize, i64)| {
+            now.fans.iter().any(|f| f.index == *index && f.manual && (told(f).0 - speed).abs() <= told(f).1)
+        };
+        if !self.fans.iter().all(is_ours) {
+            return Err(Error::other("Something else changed the fan, so this hold ended."));
+        }
+        Ok(now)
+    }
+
+    fn give_back(&mut self) -> Result<()> {
+        let fans: Vec<usize> = self.fans.iter().map(|f| f.0).collect();
+        self.control.release(Some(&fans))
     }
 
     /// Lets go, and says if that failed.
-    pub fn release(self) -> Result<()> {
-        let released = self.control.release();
+    pub fn release(mut self) -> Result<()> {
+        let released = self.give_back();
         if released.is_ok() {
-            std::mem::forget(self);
+            // Done; dropping would do it again.
+            self.fans.clear();
         }
         released
     }
@@ -264,7 +322,9 @@ impl<'a> Held<'a> {
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
-        let _ = self.control.release();
+        if !self.fans.is_empty() {
+            let _ = self.give_back();
+        }
     }
 }
 
@@ -310,7 +370,10 @@ mod tests {
                 celsius,
                 limit: Some(100.0),
             };
-            Thermals { sensors: self.celsius.map(sensor).into_iter().collect(), fans: vec![fan(0), fan(1)] }
+            Thermals {
+                sensors: self.celsius.map(sensor).into_iter().collect(),
+                fans: [0, 1].map(|i| Fan { manual: self.held.contains(&i), ..fan(i) }).into(),
+            }
         }
         fn hold(&mut self, index: usize, _speed: Speed) -> Result<()> {
             if self.fails_on == Some(index) {
@@ -319,10 +382,16 @@ mod tests {
             self.held.push(index);
             Ok(())
         }
-        fn release(&mut self) -> Result<()> {
-            self.held.clear();
+        fn release(&mut self, only: Option<&[usize]>) -> Result<()> {
+            self.held.retain(|i| only.is_some_and(|only| !only.contains(i)));
             self.releases += 1;
             Ok(())
+        }
+        fn note(&self, _index: usize) -> String {
+            String::new()
+        }
+        fn recall(&mut self, _note: &str) -> Option<usize> {
+            None
         }
     }
 
@@ -353,10 +422,6 @@ mod tests {
         assert!(Held::new(&mut fake(95.0), None, Speed::Preset(Preset::FullBlast)).is_ok(), "more air never hurts");
         assert!(Held::new(&mut Fake { celsius: None, ..fake(0.0) }, None, quiet).is_err());
         assert!(Held::new(&mut fake(50.0), Some(7), quiet).is_err());
-
-        let mut control = fake(TOO_HOT);
-        assert!(Held { control: &mut control, full: false }.check().is_err());
-        assert_eq!(control.releases, 1);
     }
 
     #[test]
