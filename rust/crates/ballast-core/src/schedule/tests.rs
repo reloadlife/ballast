@@ -28,6 +28,7 @@ impl Fake {
             program: program.into(),
             environment: vec![("XDG_DATA_HOME".into(), "/data/50% \"x\"".into())],
             user: 501,
+            suffix: "",
             tool: Box::new(move |line| {
                 let line = line.join(" ");
                 self.told.borrow_mut().push(line.clone());
@@ -41,7 +42,7 @@ impl Fake {
     }
 
     fn agent(&self, task: Task) -> plist::Dictionary {
-        let path = self.at(&format!("agents/{}.plist", task.label()));
+        let path = self.at(&format!("agents/dev.mamad.Ballast.{}.plist", task.short_name()));
         plist::Value::from_file(path).unwrap().into_dictionary().unwrap()
     }
 }
@@ -154,4 +155,117 @@ fn a_windows_task_opens_no_window() {
     scheduler.install(Task::SpaceCheck).unwrap();
     let told = fake.told();
     assert!(told[0].starts_with("schtasks /Create /F /TN Ballast spacecheck /XML "), "{told:?}");
+}
+
+/// The real scheduler and the real program, on a machine that's thrown away
+/// afterwards. `BALLAST_TEST_REAL_SCHEDULER` is the program's path, and only
+/// the workflow sets it.
+fn only_on_ci() -> Option<String> {
+    let program = std::env::var("BALLAST_TEST_REAL_SCHEDULER").ok()?;
+    let is_ci = std::env::var("GITHUB_ACTIONS").is_ok_and(|v| v == "true");
+    is_ci.then(|| paths::normalize_separators(&program).into_owned())
+}
+
+/// Takes the job away however the test ends.
+struct Installed(Scheduler<'static>);
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.uninstall(Task::SpaceCheck) {
+            eprintln!("left behind: {error}");
+        }
+    }
+}
+
+/// Starts Ballast with its files in `folder`, and writes down how it went.
+fn wrapper(folder: &str, program: &str) -> String {
+    let at = |name: &str| join(folder, name);
+    if cfg!(windows) {
+        let native = |path: &str| path.replace('/', "\\");
+        let window = "Add-Type -Name W -Namespace B -MemberDefinition \
+            '[DllImport(\"\"kernel32\"\")] public static extern System.IntPtr GetConsoleWindow(); \
+            [DllImport(\"\"user32\"\")] public static extern bool IsWindowVisible(System.IntPtr w);'; \
+            [B.W]::IsWindowVisible([B.W]::GetConsoleWindow())";
+        let window = window.replace("\"\"", "\\\"");
+        let text = format!(
+            "@echo off\r\nset \"BALLAST_DATA_DIR={}\"\r\n\"{}\" %* >\"{}\" 2>&1\r\nset code=%errorlevel%\r\n\
+             powershell -NoProfile -Command \"{window}\" >\"{}\" 2>&1\r\n>\"{}\" echo %code%\r\n",
+            native(folder),
+            native(program),
+            native(&at("said")),
+            native(&at("window")),
+            native(&at("code")),
+        );
+        std::fs::write(paths::native(&at("run.cmd")), text).unwrap();
+        return at("run.cmd");
+    }
+    let text = format!(
+        "#!/bin/sh\nBALLAST_DATA_DIR='{folder}' '{program}' \"$@\" >'{folder}/said' 2>&1\necho $? >'{folder}/code'\n"
+    );
+    std::fs::write(at("run"), text).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(at("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    at("run")
+}
+
+#[test]
+#[ignore = "schedules a real job: only for CI's temporary machines"]
+fn the_real_scheduler_takes_it_runs_it_and_lets_it_go() {
+    let Some(program) = only_on_ci() else { return eprintln!("not on CI, so nothing was scheduled") };
+    if System::CURRENT == System::Linux && run(&["systemctl", "--user", "show-environment"]).is_err() {
+        return eprintln!("NOT TESTED: this machine runs no systemd for its user");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let at = |name: &str| join(&root, name);
+    // Never a notification, whatever the disk looks like.
+    std::fs::write(paths::native(&at("settings.json")), r#"{"lowSpaceAlert": false}"#).unwrap();
+    let task = Task::SpaceCheck;
+    let job = Installed(Scheduler {
+        system: System::CURRENT,
+        folder: folder(),
+        logs: at("logs"),
+        program: wrapper(&root, &program),
+        environment: Vec::new(),
+        user: platform::user_id(),
+        suffix: "-ci-test",
+        tool: Box::new(run),
+    });
+    assert!(!job.0.is_installed(task));
+    job.0.install(task).unwrap();
+    assert!(job.0.is_installed(task));
+    job.0.install(task).unwrap();
+
+    let (service, unit, name) = (job.0.service(task), job.0.unit(task, "service"), job.0.task_name(task));
+    let (listed, start): (Vec<&str>, Vec<&str>) = match System::CURRENT {
+        System::Mac => (vec!["/bin/launchctl", "print", &service], vec!["/bin/launchctl", "kickstart", &service]),
+        System::Linux => {
+            (vec!["systemctl", "--user", "list-timers", "--all"], vec!["systemctl", "--user", "start", &unit])
+        }
+        System::Windows => {
+            (vec!["schtasks", "/Query", "/V", "/FO", "LIST", "/TN", &name], vec!["schtasks", "/Run", "/TN", &name])
+        }
+    };
+    let listing = run(&listed).unwrap();
+    assert!(listing.contains("-ci-test"), "{listing}");
+    run(&start).unwrap();
+    let read = |name: &str| std::fs::read_to_string(paths::native(&at(name))).unwrap_or_default();
+    for _ in 0..600 {
+        if !read("code").trim().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    eprintln!("said {:?}, code {:?}, window {:?}", read("said"), read("code"), read("window"));
+    assert_eq!(read("code").trim(), "0", "{}", run(&listed).unwrap_or_default());
+    assert_eq!(read("said"), "", "quiet when nothing happened");
+    assert!(read("status.json").contains("freeBytes"), "it looked at free space");
+    if cfg!(windows) {
+        assert_eq!(read("window").trim(), "False", "no window over what someone is doing");
+    }
+
+    job.0.uninstall(task).unwrap();
+    assert!(!job.0.is_installed(task));
+    let after = run(&listed).unwrap_or_default();
+    assert!(!after.contains("-ci-test"), "{after}");
 }
