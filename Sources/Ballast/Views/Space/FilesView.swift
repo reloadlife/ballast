@@ -14,18 +14,21 @@ struct FilesView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
-                    if !model.hotspots.isEmpty {
-                        LargestFoldersSection(model: model, spots: model.hotspots, open: open)
+                    PageColumns {
+                        if !model.hotspots.isEmpty {
+                            LargestFoldersSection(model: model, spots: model.hotspots, open: open)
+                        }
+                        LargestFilesSection(model: model, list: model.largeFiles,
+                                            locked: (model.overview?.lockedByPermissions ?? 0) + (model.overview?.lockedByPrivacy ?? 0),
+                                            rescan: { Task { await model.fullScan() } },
+                                            canRescan: !model.isBusyWithUserWork)
+                    } trailing: {
+                        DuplicatesSection(model: model).id(SuggestionSectionID.duplicates).counted(.duplicates, model)
+                        installers.id(SuggestionSectionID.installers).counted(.installers, model)
+                        unusedApps.id(SuggestionSectionID.unusedApps).counted(.unusedApps, model)
                     }
-                    LargestFilesSection(model: model, list: model.largeFiles,
-                                        locked: (model.overview?.lockedByPermissions ?? 0) + (model.overview?.lockedByPrivacy ?? 0),
-                                        rescan: { Task { await model.fullScan() } },
-                                        canRescan: !model.isBusyWithUserWork)
-                    DuplicatesSection(model: model).id(SuggestionSectionID.duplicates).counted(.duplicates, model)
-                    installers.id(SuggestionSectionID.installers).counted(.installers, model)
-                    unusedApps.id(SuggestionSectionID.unusedApps).counted(.unusedApps, model)
                 }
-                .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+                .frame(maxWidth: Theme.Space.pageMax, alignment: .leading)
                 .padding(.horizontal, Theme.Space.pageX)
                 .padding(.vertical, 24)
                 .frame(maxWidth: .infinity)

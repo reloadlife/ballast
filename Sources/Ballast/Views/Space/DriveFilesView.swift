@@ -38,7 +38,7 @@ struct DriveFilesView: View {
 
                     DiskContents(model: model, disk: disk, open: open)
                 }
-                .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+                .frame(maxWidth: Theme.Space.columnMax, alignment: .leading)
                 .padding(.horizontal, Theme.Space.pageX)
                 .padding(.vertical, Theme.Space.section)
                 .frame(maxWidth: .infinity)

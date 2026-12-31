@@ -224,6 +224,8 @@ struct CleanupFold<Rows: View>: View {
     let symbol: String
     let summary: String
     let bytes: Reclaim
+    /// The rows' size on disk, shown when no tool can say what comes back.
+    let onDisk: Int64
     /// The rows' checkboxes; empty where each needs its own decision.
     var ticks: [Binding<Bool>] = []
     /// The one app everything in it waits for.
@@ -284,7 +286,7 @@ struct CleanupFold<Rows: View>: View {
                         .foregroundStyle(Theme.sea)
                         .help(rule.help)
                 }
-                ReclaimColumn(reclaim: bytes, onDisk: bytes.most)
+                ReclaimColumn(reclaim: bytes, onDisk: onDisk)
             }
             .padding(.vertical, Theme.Space.rowY)
             .rowHover()

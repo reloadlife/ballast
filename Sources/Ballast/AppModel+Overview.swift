@@ -50,7 +50,7 @@ extension AppModel {
         return title.hasPrefix("Cleaning") || title.hasPrefix("Emptying")
     }
 
-    /// Each Cleanup List item's band, for the drop moment. Read when a
+    /// Each Cleanup page item's band, for the drop moment. Read when a
     /// cleanup starts, while the suggestions still list what it cleans.
     func depthCategories(of items: [PlanItem]) -> [String: DepthBar.Category] {
         guard !items.isEmpty else { return [:] }

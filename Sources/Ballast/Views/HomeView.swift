@@ -61,7 +61,7 @@ struct HomeView: View {
                         .transition(.opacity.animation(Motion.exit))
                 }
             }
-            .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+            .frame(maxWidth: Theme.Space.columnMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)

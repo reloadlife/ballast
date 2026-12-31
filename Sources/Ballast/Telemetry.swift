@@ -170,7 +170,7 @@ enum CleanMethod: String, TelemetryToken {
 }
 
 enum CleanSource: String, TelemetryToken {
-    /// The Cleanup List.
+    /// The Cleanup page.
     case manual
     /// Auto-clean rules: the daily background run or Clean Now in Settings.
     case autoClean = "auto_clean"

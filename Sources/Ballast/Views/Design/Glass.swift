@@ -17,7 +17,7 @@ import SwiftUI
 // Surfaces (this file)
 //   .chartGlass()                  Floating content tools: callouts, filter
 //       bars, the "can be cleaned safely" panel. Never on stock chrome
-//       (sidebar, toolbar, inspector) and never glass on glass.
+//       (sidebar, toolbar) and never glass on glass.
 //   .chartCapsule()                Small floating glass chips and controls.
 //   .chartSurface()                Grouped rows sitting on the water. No
 //       border, never nested. ChartSection wraps it with a ChartHeader.
@@ -70,7 +70,7 @@ import SwiftUI
 //
 // Shell (RootView.swift + BallastDock.swift + BallastDrop.swift)
 //   BallastDock                    The floating glass dock showing the
-//       Cleanup List; RootView places it, screens don't.
+//       Cleanup page; RootView places it, screens don't.
 //   BallastDrop / @Environment(\.ballastDrop)  Fires after a cleanup frees
 //       space: `latest` (a DepthBar.Drain) feeds DepthBar. RootView fires it;
 //       screens only read it.
@@ -192,7 +192,7 @@ struct InkButtonStyle: ButtonStyle {
     }
 }
 
-/// Irreversible destructive action button: unmistakable system-red solid
+/// Irreversible destructive action button: unmistakable solid red
 /// capsule with white semibold label, so permanent deletion can never be
 /// mistaken for a recoverable Move to Trash action.
 struct DestructiveInkButtonStyle: ButtonStyle {

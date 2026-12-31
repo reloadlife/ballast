@@ -9,7 +9,7 @@ struct WorktreeRow: View {
     let state: DeveloperToolsModel.WorktreeState
     /// Build folders are being looked for in some worktree.
     var isFindingBuildFiles = false
-    /// Work the user started (a scan or cleanup) holds the Cleanup List.
+    /// Work the user started (a scan or cleanup) holds the Cleanup page.
     var isBusy = false
     var clean: () -> Void = {}
     var remove: () -> Void = {}

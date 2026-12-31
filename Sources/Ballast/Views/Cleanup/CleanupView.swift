@@ -99,13 +99,22 @@ struct CleanupView: View {
 
     private var choosing: some View {
         let shown = shownLines
+        let yourCall = shown[.yourCall, default: []]
+        let other = [CleanupGroup.ready, .quitFirst].filter { !shown[$0, default: []].isEmpty }
+        // One group alone keeps to one readable column.
+        let maxWidth = yourCall.isEmpty || other.isEmpty ? Theme.Space.columnMax : Theme.Space.pageMax
         return ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
-                if CleanupGroup.allCases.allSatisfy({ shown[$0, default: []].isEmpty }) {
+                if yourCall.isEmpty, other.isEmpty {
                     nothing
+                } else if yourCall.isEmpty || other.isEmpty {
+                    ForEach(other) { section($0, shown[$0, default: []]) }
+                    if !yourCall.isEmpty { section(.yourCall, yourCall) }
                 } else {
-                    ForEach(CleanupGroup.allCases) { group in
-                        if let rows = shown[group], !rows.isEmpty { section(group, rows) }
+                    PageColumns {
+                        ForEach(other) { section($0, shown[$0, default: []]) }
+                    } trailing: {
+                        section(.yourCall, yourCall)
                     }
                 }
                 if model.measuring > 0 {
@@ -114,7 +123,7 @@ struct CleanupView: View {
                     }
                 }
             }
-            .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+            .frame(maxWidth: maxWidth, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.top, 18)
             .padding(.bottom, Theme.Space.section)
@@ -124,7 +133,8 @@ struct CleanupView: View {
         .safeAreaInset(edge: .top, spacing: 0) { filterStrip }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             CleanupFooter(ready: model.readyItems, waiting: model.plan.count - model.readyItems.count,
-                          permanently: $permanently, busy: model.isBusyWithUserWork, progress: model.scanProgress) {
+                          permanently: $permanently, maxWidth: maxWidth, busy: model.isBusyWithUserWork,
+                          progress: model.scanProgress) {
                 confirmed = model.readyItems
                 confirming = true
             }
@@ -369,7 +379,7 @@ struct CleanupView: View {
             row(result, canTick: line.canTick)
         case .group(let title, let symbol, let kind, let rows):
             CleanupFold(title: title, symbol: symbol, summary: summary(rows, kind: kind),
-                        bytes: .total(rows.map(\.reclaim)),
+                        bytes: .total(rows.map(\.reclaim)), onDisk: rows.reduce(0) { $0 + $1.bytes },
                         // Your call is a decision per row, never per fold.
                         ticks: group == .yourCall ? [] : rows.map(model.tick),
                         waitsFor: group == .quitFirst ? onlyApp(rows) : nil, quit: { model.quit($0, toClean: rows) },
@@ -382,7 +392,7 @@ struct CleanupView: View {
         case .parts(let result, let inside):
             CleanupFold(title: result.target.name, symbol: "archivebox",
                         summary: "\(homeRelative(result.target.path)) · \(inside.count) app\(inside.count == 1 ? "" : "s") can be cleaned on \(inside.count == 1 ? "its" : "their") own",
-                        bytes: result.reclaim, ticks: line.canTick && group != .yourCall ? [model.tick(result)] : [],
+                        bytes: result.reclaim, onDisk: result.bytes, ticks: line.canTick && group != .yourCall ? [model.tick(result)] : [],
                         forceExpanded: isSearching) {
                 ForEach(inside) { part in
                     Hairline()
@@ -481,6 +491,8 @@ struct CleanupFooter: View {
     /// Ticked, but still waiting on an open app or a look.
     let waiting: Int
     @Binding var permanently: Bool
+    /// The list's own width, so both keep the same edges.
+    var maxWidth = Theme.Space.columnMax
     var busy = false
     var progress: ScanProgressModel?
     var clean: () -> Void = {}
@@ -501,7 +513,7 @@ struct CleanupFooter: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: Theme.Space.contentMax)
+            .frame(maxWidth: maxWidth)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.vertical, 14)
         }
@@ -525,7 +537,7 @@ struct CleanupFooter: View {
                     }
                 }
                 Text(consequences.summary)
-                    .foregroundStyle(consequences.isIrreversible ? AnyShapeStyle(Theme.destructive) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(consequences.isIrreversible ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .monospacedDigit()
             }
             if waiting > 0 {

@@ -34,7 +34,7 @@ enum SystemDataAdvice {
         }
     }
 
-    /// The path a part opens in Explorer, for "What is this?".
+    /// The path a part opens in Map, for "What is this?".
     static func path(of item: SystemDataItem) -> String? {
         if case .explore(let path) = item.action, path != "/" { return path }
         return nil

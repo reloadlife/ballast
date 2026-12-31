@@ -129,14 +129,17 @@ struct SystemMonitorView: View {
                     culpritsSection
                 }
                 vitalsHeroStrip
-                cpuSection
-                memorySection
-                ioAndPowerGrid
-                historySection
-                activitySection
-                thermalsAndFansSection
+                PageColumns {
+                    cpuSection
+                    memorySection
+                    ioAndPowerGrid
+                } trailing: {
+                    historySection
+                    activitySection
+                    thermalsAndFansSection
+                }
             }
-            .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+            .frame(maxWidth: Theme.Space.pageMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
@@ -375,7 +378,7 @@ struct SystemMonitorView: View {
                                 .controlSize(.small)
                             Button("Force Quit") { pendingForceQuitGroup = culprit.group }
                                 .buttonStyle(.bordered)
-                                .tint(Theme.destructive)
+                                .tint(.red)
                                 .controlSize(.small)
                         }
                     }
@@ -1945,7 +1948,7 @@ private struct ProcessInspectorSheet: View {
                         .buttonStyle(.bordered)
                     Button("Force Quit", role: .destructive, action: onForceQuit)
                         .buttonStyle(.borderedProminent)
-                        .tint(Theme.destructive)
+                        .tint(.red)
                 } else {
                     Text("System process (read-only)")
                         .font(.caption)

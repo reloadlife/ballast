@@ -48,7 +48,7 @@ enum TreemapLayout {
     }
 }
 
-/// One tile in the Explorer's map.
+/// One tile of the map.
 struct TreemapTile: Identifiable, Hashable {
     /// `file` is a large file shown on its own; `files` is the rest of
     /// the folder's loose files; `rest` folds the smallest folders.

@@ -197,7 +197,7 @@ private enum Fake {
             row(catalog[2], safe)
             Hairline(leading: 34)
             CleanupFold(title: "Node packages", symbol: "shippingbox", summary: "2 folders · back with npm install",
-                        bytes: Reclaim(atLeast: 310_000_000, upTo: 2_280_000_000), ticks: [.constant(true), .constant(false)],
+                        bytes: Reclaim(atLeast: 310_000_000, upTo: 2_280_000_000), onDisk: 2_280_000_000, ticks: [.constant(true), .constant(false)],
                         rule: ("Auto-clean…", "", {}), forceExpanded: true) {
                 Hairline()
                 row(catalog[3], safe, newest: 1_700_000_000)
@@ -207,7 +207,7 @@ private enum Fake {
             Hairline(leading: 34)
             row(catalog[4], safe)
         }
-        let quit = CleanupFold(title: "Slack", symbol: "macwindow", summary: "2 items", bytes: .exactly(1_060_000_000),
+        let quit = CleanupFold(title: "Slack", symbol: "macwindow", summary: "2 items", bytes: .exactly(1_060_000_000), onDisk: 1_060_000_000,
                                ticks: [.constant(false)], waitsFor: Fake.slack) { EmptyView() }
         let yours = VStack(spacing: 0) {
             row(Fake.result("Old exports", Fake.home + "/Movies/Old exports", 14_000_000_000, .stale),

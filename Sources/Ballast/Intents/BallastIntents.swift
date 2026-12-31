@@ -5,7 +5,7 @@ import Foundation
 // Shortcuts, Siri and Spotlight actions. They run in the app's process: the
 // system launches Ballast if it isn't running. Each is a thin layer over
 // what the app already does, with the same safety checks; nothing here
-// cleans more than the Cleanup List or your auto-clean rules would.
+// cleans more than the Cleanup page or your auto-clean rules would.
 //
 // scripts/bundle.sh extracts their metadata (Metadata.appintents) from the
 // compiler's const values, the way Xcode does; without it the system never

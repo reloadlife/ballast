@@ -11,7 +11,7 @@ struct Refusal: Identifiable {
     let reason: String
 }
 
-/// What a finished cleanup did, shown in the Cleanup List.
+/// What a finished cleanup did, shown in the Cleanup page.
 struct CleanReport: Sendable {
     let outcomes: [CleanOutcome]
     /// Measured change in free space.
@@ -213,7 +213,7 @@ struct Verdicts: Sendable {
     /// The apps snapshot these verdicts were worked out with.
     var generation = 0
     var items: [String: PlanItem] = [:]
-    /// New verdicts for Cleanup List items, by path.
+    /// New verdicts for Cleanup page items, by path.
     var plan: [String: Safety] = [:]
     var canRemove: [String: Bool] = [:]
     var safe: [ScanResult] = []
@@ -343,7 +343,7 @@ final class AppModel {
     private(set) var folderFiles: [LargeFile]?
 
 
-    /// The Cleanup List, in the order items were added.
+    /// The Cleanup page, in the order items were added.
     private(set) var plan: [PlanItem] = [] {
         didSet { plannedPaths = Set(plan.map(\.path)) }
     }
@@ -551,7 +551,7 @@ final class AppModel {
     /// question about usage data waits for a launch after the first scan.
     private(set) var hadIndexAtLaunch = false
 
-    /// The one-time question on the Overview: only in a build that can send,
+    /// The one-time question on Home: only in a build that can send,
     /// only before the user has answered, never on the launch that ran the
     /// first scan.
     var asksAboutUsageData: Bool {
@@ -1074,7 +1074,7 @@ final class AppModel {
                         action: action, isDirectory: result.target.isDirectory, measured: result.measured)
     }
 
-    /// List item for a folder shown in the Explorer (possibly blocked).
+    /// List item for a folder shown in Map (possibly blocked).
     func listItem(for row: DirRow) -> PlanItem? {
         guard let path = displayPath(of: row) else { return nil }
         return makeItem(name: row.name, path: path, bytes: row.total, action: .remove, isDirectory: true)
@@ -1089,7 +1089,7 @@ final class AppModel {
         makeItem(name: name, path: path, bytes: bytes, action: .remove, isDirectory: true)
     }
 
-    /// List item for a folder found via disk-wide search in Explorer.
+    /// List item for a folder found via disk-wide search in Map.
     func listItem(for hit: SearchHit) -> PlanItem {
         makeItem(name: hit.row.name, path: hit.path, bytes: hit.row.total, action: .remove, isDirectory: true)
     }
@@ -1362,7 +1362,7 @@ final class AppModel {
     }
 
     /// Follow-up for a Trash cleanup: empties the Trash for real. The
-    /// Cleanup List isn't touched, so items added meanwhile stay.
+    /// Cleanup page isn't touched, so items added meanwhile stay.
     func emptyTrash() async {
         guard let ticket = await acquire(.user, "Emptying the Trash", purpose: .clean) else { return }
         let bytes = max(trashBytes, lastClean?.movedToTrash ?? 0)
@@ -1852,7 +1852,7 @@ final class AppModel {
         duplicateKeep[group.id] ?? group.suggestedKeep
     }
 
-    /// Picks the copy to keep. It comes off the Cleanup List if it was on
+    /// Picks the copy to keep. It comes off the Cleanup page if it was on
     /// it, so the list never holds every copy.
     func keep(_ path: String, in group: DuplicateGroup) {
         duplicateKeep[group.id] = path
@@ -1963,7 +1963,7 @@ final class AppModel {
 
     /// Folder sizes compared with an earlier day, for the Overview.
     private(set) var growth: GrowthSummary = .empty
-    /// The period picked on the Overview; nil picks the first with data.
+    /// The period picked in Grew; nil picks the first with data.
     var growthPeriod: GrowthPeriod? {
         didSet {
             guard growthPeriod != oldValue else { return }
@@ -2025,7 +2025,7 @@ final class AppModel {
 
     // MARK: Explorer
 
-    /// Opens a folder in the Explorer. The latest request wins, so a slow
+    /// Opens a folder in Map. The latest request wins, so a slow
     /// load can't overwrite a newer one.
     func open(_ id: Int64) {
         exploreRequest += 1
@@ -2051,7 +2051,7 @@ final class AppModel {
         if let id = await explorerReader?.deepest(volumePath) { open(id) }
     }
 
-    /// Opens a folder in the Explorer from another screen, e.g. the Cleanup List.
+    /// Opens a folder in Map from another screen, e.g. the Cleanup page.
     func showInExplorer(_ path: String) {
         Task { await open(path: path) }
         requestedPane = .explorer
@@ -2069,7 +2069,7 @@ final class AppModel {
         return children.compactMap { row in displayPath(of: row).map { ExportRow(path: $0, row: row, of: whole) } }
     }
 
-    /// Largest folders on the disk on screen, for File › Export… on the Overview.
+    /// Largest folders on the disk on screen, for File › Export….
     var hotspotExport: [ExportRow] {
         let whole = activeOverview?.root.total ?? 0
         return activeHotspots.map { ExportRow(path: $0.path, row: $0.row, of: whole) }
@@ -2127,7 +2127,7 @@ final class AppModel {
     private(set) var disks: [Disk] = []
     /// Connected volumes Ballast can't index (network drives), with why.
     private(set) var unsupportedDisks: [UnsupportedVolume] = []
-    /// The disk Overview and Explorer show.
+    /// The disk Space shows.
     private(set) var selectedDisk: DiskID = .startup
     /// The selected other disk's index, when it has one.
     private(set) var diskOverview: Overview?
@@ -2155,12 +2155,12 @@ final class AppModel {
         disks.filter { preferences.showRemovableDrives || !$0.isRemovable || selectedDisk == .volume($0.uuid) }
     }
 
-    /// The selected disk's index as Overview and Explorer read it.
+    /// The selected disk's index as Space reads it.
     var activeOverview: Overview? {
         selectedDisk == .startup ? overview : diskOverview
     }
 
-    /// Build folders found on a drive, as Suggestions lists them.
+    /// Build folders found on a drive, as Cleanup lists them.
     func buildBytes(on disk: Disk) -> Int64 {
         driveCleanup.filter { $0.target.path.hasPrefix(disk.path + "/") }.reduce(0) { $0 + $1.bytes }
     }
@@ -2193,7 +2193,7 @@ final class AppModel {
         return holder.map { .volume($0.uuid) } ?? .startup
     }
 
-    /// Switches Overview and Explorer to another disk.
+    /// Switches Space to another disk.
     func selectDisk(_ disk: DiskID) async {
         guard disk != selectedDisk else { return }
         selectedDisk = disk

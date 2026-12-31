@@ -45,8 +45,9 @@ enum Theme {
     /// need a decision, findings needing attention). Never decoration.
     static var hazard: Color { ChartPalette.hazard }
 
-    /// System destructive red for irreversible deletion actions.
-    static var destructive: Color { Color(nsColor: .systemRed) }
+    /// The fill of irreversible delete buttons. Darker than the system red,
+    /// whose white labels only reach 3.5:1; this one gives them 5.7:1.
+    static let destructive = Color(red: 0.769, green: 0.153, blue: 0.106)
 
     // MARK: Verdicts & labels
 
@@ -80,8 +81,8 @@ enum Theme {
     /// calm, readable, and aligned to one trailing column edge.
     static let sounding = Font.body.weight(.medium).monospacedDigit()
     static let soundingSmall = Font.callout.monospacedDigit()
-    /// The one figure that owns a screen (free space on Overview, a
-    /// folder's size in Explorer, reclaimable bytes on Suggestions / List).
+    /// The one figure that owns a screen (free space on Home, a
+    /// folder's size in Map, what cleaning frees on Cleanup).
     static func hero(_ size: CGFloat = 40) -> Font {
         .system(size: size, weight: .semibold, design: .default).monospacedDigit()
     }
@@ -102,6 +103,12 @@ enum Theme {
         static let inset: CGFloat = 16
         static let section: CGFloat = 26
         static let pageX: CGFloat = 32
-        static let contentMax: CGFloat = 860
+        /// The widest one column of rows gets: past this a name and its
+        /// figure are too far apart to read as one row.
+        static let columnMax: CGFloat = 960
+        /// From here a page puts its sections in two columns.
+        static let twoColumns: CGFloat = 1060
+        /// Two full columns and the space between.
+        static let pageMax: CGFloat = columnMax * 2 + section
     }
 }

@@ -257,7 +257,7 @@ extension Safety.Level {
     }
 }
 
-/// ⊕ / ✓ / ⛔ button that adds an item to the Cleanup List.
+/// ⊕ / ✓ / ⛔ button that adds an item to the Cleanup page.
 struct ListToggle: View {
     let item: PlanItem?
     let isOn: Bool

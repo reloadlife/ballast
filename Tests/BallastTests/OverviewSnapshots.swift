@@ -44,7 +44,7 @@ import Testing
                 ChartNote(symbol: "calendar", text: "Ballast needs a few days of history to show what grew.")
             }
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(.horizontal, Theme.Space.pageX)
         .padding(.vertical, Theme.Space.section)
         .background(Theme.water)
@@ -112,7 +112,7 @@ import Testing
                 Button {} label: { Image(systemName: "plus.circle") }.buttonStyle(.borderless)
             }
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(24)
         .background(Theme.water)
         try Self.both(board, name: "overview-panel-controls")
@@ -127,7 +127,7 @@ import Testing
             HistorySection(points: Self.historyPoints)
             Self.stalledIndex
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(.horizontal, Theme.Space.pageX)
         .padding(.vertical, Theme.Space.section)
         .background(Theme.water)

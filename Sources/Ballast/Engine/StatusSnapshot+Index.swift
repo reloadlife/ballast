@@ -7,7 +7,7 @@ import WidgetKit
 extension StatusSnapshot {
     /// The Overview storage bar: Applications, the home folder split into
     /// caches, build files and the rest, and System Data as everything else
-    /// that's used. `cleanup` is the Suggestions list.
+    /// that's used. `cleanup` is what Cleanup lists.
     ///
     /// Trash (`.emptyTrash`) is excluded from `caches` so it stays in `yourFiles`
     /// until `DepthBar.segments(_:trash:)` carves it into its own hatched band

@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Something on the Cleanup List.
+/// Something on the Cleanup page.
 struct PlanItem: Identifiable, Hashable, Sendable {
     let name: String
     /// Display path, e.g. "/Users/me/projects/app/node_modules".
@@ -500,7 +500,7 @@ enum Cleaner {
         return findMarker(in: path, live: true)
     }
 
-    /// A checkout whose repository record is gone: Git Worktrees can't list
+    /// A checkout whose repository record is gone: Projects can't list
     /// it and Git can't check it for uncommitted work. Its repository may
     /// also sit on a drive that isn't connected.
     static func orphanedCheckout(in path: String) -> String? {

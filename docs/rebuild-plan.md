@@ -212,4 +212,5 @@ Not planned: more sensors or fan controls, malware scanning, an AI chat box, a c
 | 2. Home | Done |
 | 3. Cleaning flow | Done |
 | 4. Projects and Tools | Done |
-| 5. Space and Activity | Done | | 6. Visual pass and docs | Next |
+| 5. Space and Activity | Done |
+| 6. Visual pass and docs | Next |

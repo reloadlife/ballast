@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Whether a row can go on the Cleanup List, and if it's on it.
+/// Whether a row can go on the Cleanup page, and if it's on it.
 enum RowAddState: Equatable {
     /// Its verdict is still being worked out (off the main thread).
     case pending
@@ -79,7 +79,7 @@ struct ChartRow<Content: View, Menu: View>: View {
     }
 }
 
-/// ⊕ / ✓: adds a row to the Cleanup List, or takes it off. The symbol
+/// ⊕ / ✓: adds a row to the Cleanup page, or takes it off. The symbol
 /// swaps and bounces once on each change (not under Reduce Motion).
 struct AddToggle: View {
     let name: String

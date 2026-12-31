@@ -58,7 +58,7 @@ struct HomeSkeleton: View {
 
                 SkeletonRows(count: 4).padding(.horizontal, Theme.Space.inset).chartSurface()
             }
-            .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+            .frame(maxWidth: Theme.Space.columnMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.vertical, Theme.Space.section)
             .frame(maxWidth: .infinity)

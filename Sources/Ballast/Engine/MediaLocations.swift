@@ -4,7 +4,7 @@ import Foundation
 /// A place a music, audio, photo or video app keeps something big, from
 /// the knowledge base: Apple Music downloads, Spotify's cache, GarageBand
 /// and Logic Pro sound libraries, Final Cut Pro render files, Photos
-/// previews, Podcasts downloads. Some can go on the Cleanup List; the
+/// previews, Podcasts downloads. Some can go on the Cleanup page; the
 /// rest (`canAddToPlan` false) say how to clean them in their app.
 struct MediaLocation: Identifiable, Sendable, Hashable {
     /// The knowledge entry's id and the path it matched: "spotify.cache|/Users/…".
@@ -21,9 +21,9 @@ struct MediaLocation: Identifiable, Sendable, Hashable {
     /// sorted by and what a section total adds up.
     let ownBytes: Int64
     /// The safety verdict when the list loaded, with the apps open then.
-    /// Adding it to the Cleanup List checks again.
+    /// Adding it to the Cleanup page checks again.
     let level: Safety.Level
-    /// The verdict's reason, in the Cleanup List's words.
+    /// The verdict's reason, in the Cleanup page's words.
     let reason: String
     let kind: KnowledgeEntry.Kind
     /// What happens when it's removed, and how it comes back.
@@ -44,7 +44,7 @@ struct MediaLocation: Identifiable, Sendable, Hashable {
     /// guidance only.
     var canAddToPlan: Bool { level != .blocked && action != nil }
 
-    /// The Cleanup List entry, when it can have one.
+    /// The Cleanup entry, when it can have one.
     var planCandidate: PlanCandidate? {
         guard canAddToPlan, let action else { return nil }
         return PlanCandidate(name: name, path: path, bytes: bytes, action: action)

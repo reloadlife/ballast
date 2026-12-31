@@ -33,22 +33,12 @@ struct ToolsView: View {
     private var prefix: String? { Homebrew.executable.map(Homebrew.prefix(for:)) }
 
     var body: some View {
-        ToolPage {
-            toolchains
-            if Homebrew.executable == nil {
-                EmptyChart(symbol: "shippingbox", title: "Homebrew isn't installed",
-                           message: "Ballast looks for brew in /opt/homebrew and /usr/local. Install it from brew.sh, then open this screen again.") {
-                    Link("Open brew.sh", destination: URL(string: "https://brew.sh")!)
-                }
+        let groups = ToolGroup.make(model.cleanup)
+        ToolPage(maxWidth: groups.isEmpty ? Theme.Space.columnMax : Theme.Space.pageMax) {
+            if groups.isEmpty {
+                homebrew
             } else {
-                HomebrewExtrasPanel(figures: figures, state: extrasActivity,
-                                    refresh: { Task { await tools.loadExtras(force: true) } },
-                                    cancel: { tools.cancelExtras() },
-                                    cleanUp: { confirmingCleanup = true },
-                                    removeOrphans: { confirmingOrphans = true })
-                ToolOutcomeLine(message: tools.extras.message, failure: tools.extras.failure,
-                                command: tools.extras.command, dismiss: { tools.dismissExtrasFeedback() })
-                packages
+                PageColumns { toolchains(groups) } trailing: { homebrew }
             }
         }
         .searchable(text: $query, prompt: "Search Packages")
@@ -110,26 +100,43 @@ struct ToolsView: View {
 
     // MARK: Toolchains
 
-    @ViewBuilder private var toolchains: some View {
-        let groups = ToolGroup.make(model.cleanup)
-        if !groups.isEmpty {
-            ChartSection(title: "Tools and models", note: "Tick what you don't need any more. It gathers in Cleanup, where nothing goes before you say so.",
-                         padded: false) {
-                VStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        if group.id != groups.first?.id { Hairline(leading: 34) }
-                        CleanupFold(title: group.title, symbol: group.symbol,
-                                    summary: "\(group.rows.count) item\(group.rows.count == 1 ? "" : "s")",
-                                    bytes: .total(group.rows.map(\.reclaim))) {
-                            ForEach(group.rows) { result in
-                                Hairline()
-                                SuggestionRow(model: model, result: result, explore: explore)
-                            }
+    private func toolchains(_ groups: [ToolGroup]) -> some View {
+        ChartSection(title: "Tools and models", note: "Tick what you don't need any more. It gathers in Cleanup, where nothing goes before you say so.",
+                     padded: false) {
+            VStack(spacing: 0) {
+                ForEach(groups) { group in
+                    if group.id != groups.first?.id { Hairline(leading: 34) }
+                    CleanupFold(title: group.title, symbol: group.symbol,
+                                summary: "\(group.rows.count) item\(group.rows.count == 1 ? "" : "s")",
+                                bytes: .total(group.rows.map(\.reclaim)), onDisk: group.rows.reduce(0) { $0 + $1.bytes }) {
+                        ForEach(group.rows) { result in
+                            Hairline()
+                            SuggestionRow(model: model, result: result, explore: explore)
                         }
                     }
                 }
-                .padding(.horizontal, Theme.Space.inset)
             }
+            .padding(.horizontal, Theme.Space.inset)
+        }
+    }
+
+    // MARK: Homebrew
+
+    @ViewBuilder private var homebrew: some View {
+        if Homebrew.executable == nil {
+            EmptyChart(symbol: "shippingbox", title: "Homebrew isn't installed",
+                       message: "Ballast looks for brew in /opt/homebrew and /usr/local. Install it from brew.sh, then open this screen again.") {
+                Link("Open brew.sh", destination: URL(string: "https://brew.sh")!)
+            }
+        } else {
+            HomebrewExtrasPanel(figures: figures, state: extrasActivity,
+                                refresh: { Task { await tools.loadExtras(force: true) } },
+                                cancel: { tools.cancelExtras() },
+                                cleanUp: { confirmingCleanup = true },
+                                removeOrphans: { confirmingOrphans = true })
+            ToolOutcomeLine(message: tools.extras.message, failure: tools.extras.failure,
+                            command: tools.extras.command, dismiss: { tools.dismissExtrasFeedback() })
+            packages
         }
     }
 

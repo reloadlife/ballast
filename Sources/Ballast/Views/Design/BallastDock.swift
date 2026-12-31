@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Ballast dock: the Cleanup List gathered at the bottom of the detail
+/// The Ballast dock: the Cleanup page gathered at the bottom of the detail
 /// column as merging Liquid Glass capsules. Reading order: item count, total
 /// bytes, outstanding review count (magenta), and "Review List". At compact
 /// widths, outstanding decisions stay visible ahead of secondary detail.
