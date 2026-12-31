@@ -142,7 +142,7 @@ export default function Home() {
             <dl className="figures">
               <div>
                 <dt>as fast as Ballast’s earlier engine, for a whole disk</dt>
-                <dd>1.7 to 2.3×</dd>
+                <dd>1.4 to 2.3×</dd>
               </div>
               <div>
                 <dt>your processor’s cores at most, so you can keep working</dt>

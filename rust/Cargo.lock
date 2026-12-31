@@ -544,6 +544,7 @@ dependencies = [
 name = "ballast-core"
 version = "0.20.1"
 dependencies = [
+ "allocator-api2",
  "block2 0.6.2",
  "core-foundation",
  "core-foundation-sys",

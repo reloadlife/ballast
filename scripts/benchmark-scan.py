@@ -69,6 +69,10 @@ def table(title, runs):
             took = lambda key: median[engine][until + key] - (median[engine][before + key] if before else 0)
             cells.append(f"{took('seconds'):,.2f} s, {took('bytesWritten') / 1e6:,.1f} MB")
         print(f"| {name} | {cells[0]} | {cells[1]} |")
+    print("\n| Memory | Swift | Rust |\n|---|---:|---:|")
+    for name, key in [("Most while measuring", "walk.peakMemory"), ("Most until the rows are in", "rows.peakMemory"),
+                      ("Left when the indexes start", "rows.memory"), ("Most in all", "peakMemory")]:
+        print(f"| {name} | " + " | ".join(f"{median[e][key] / 1e6:,.1f} MB" for e in ENGINES) + " |")
     sizes = [f"{median[e]['indexSize'] / 1e6:,.1f} MB" for e in ENGINES]
     print(f"\nIndex: {sizes[0]} by Swift, {sizes[1]} by Rust. Swift writes rows while it measures.")
     spread = "; ".join(f"{e}: " + ", ".join(f"{r['seconds']:.2f}" for r in runs[e]) for e in ENGINES)

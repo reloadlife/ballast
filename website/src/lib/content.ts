@@ -9,7 +9,7 @@ export const faqs = [
   ],
   [
     "What does it mean that Ballast is written in Rust?",
-    "The engine that scans the disk, answers questions about it and cleans is written in Rust and shared by all three systems. The Mac app around it stays native SwiftUI. In three test runs the new engine scanned a whole disk 1.7 to 2.3 times as fast as Ballast’s earlier one.",
+    "The engine that scans the disk, answers questions about it and cleans is written in Rust and shared by all three systems. The Mac app around it stays native SwiftUI. In six test runs the new engine scanned a whole disk 1.4 to 2.3 times as fast as Ballast’s earlier one.",
   ],
   [
     "Is Ballast really free?",
@@ -213,7 +213,7 @@ export const guides: Guide[] = [
         title: "One engine in Rust, for three systems",
         paragraphs: [
           "The engine that scans, reads and cleans is written in Rust and is the same on macOS, Linux and Windows. The Mac app keeps its native SwiftUI interface, menu bar item, widgets and Shortcuts. Linux and Windows have an app of their own, also in Rust, and the ballast command.",
-          "In three runs on a virtual M1 Mac with 1.8 million files, it scanned the whole disk 1.7 to 2.3 times as fast as the earlier engine. On the Mac the earlier engine still checks every path before it goes, and if either says no, it stays.",
+          "In six runs on a virtual M1 Mac with 1.8 million files, it scanned the whole disk 1.4 to 2.3 times as fast as the earlier engine. On the Mac the earlier engine still checks every path before it goes, and if either says no, it stays.",
         ],
       },
       {

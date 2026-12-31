@@ -15,7 +15,7 @@ enum ScanBenchmark {
         let seconds, processorSeconds: Double
         let peakMemory, bytesWritten: UInt64
         let indexSize: Int64
-        /// Seconds and bytes written by the last report of folders being
+        /// Seconds, bytes written and memory by the last report of folders being
         /// measured, and by when every row was in. Rust measures first and
         /// writes the rows after; Swift does both at once. The rest is
         /// indexes, the checkpoint and reaching the disk.
@@ -25,6 +25,9 @@ enum ScanBenchmark {
     private struct Mark: Encodable, Sendable {
         var seconds = 0.0
         var bytesWritten: UInt64 = 0
+        /// Memory at that moment, and the most until then.
+        var memory: UInt64 = 0
+        var peakMemory: UInt64 = 0
     }
 
     private static func usage() -> rusage_info_v4 {
@@ -53,7 +56,10 @@ enum ScanBenchmark {
             let start = ContinuousClock.now
             let marks = OSAllocatedUnfairLock(initialState: (walk: Mark(), rows: Mark()))
             let report: StatusHandler = { status in
-                let mark = Mark(seconds: (ContinuousClock.now - start) / .seconds(1), bytesWritten: usage().ri_diskio_byteswritten)
+                let used = usage()
+                let mark = Mark(
+                    seconds: (ContinuousClock.now - start) / .seconds(1), bytesWritten: used.ri_diskio_byteswritten,
+                    memory: used.ri_phys_footprint, peakMemory: used.ri_lifetime_max_phys_footprint)
                 marks.withLock { if status.walk == nil { $0.rows = mark } else { $0.walk = mark } }
             }
             let folders = try ScanEngine.fullScan(target, report: report, cancel: CancelFlag(), engine: engine)

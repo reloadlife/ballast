@@ -37,6 +37,7 @@ pub use links::HardLinks;
 
 use crate::exclusions::Exclusions;
 use crate::files::{LARGE_FILE_THRESHOLD, WalkFile};
+use crate::pages::{Pages, Table};
 use crate::sharing::Identity;
 use crate::sync::{Throttle, unix_now};
 use crate::{Error, Result, paths, platform};
@@ -194,16 +195,22 @@ fn seconds(time: i64) -> u32 {
 /// Folders one thread found one after another. Blocks stay where they were
 /// filled: a table that grows, or is put together from several, is in memory
 /// twice while it's copied.
-#[derive(Default)]
 struct Block {
-    names: String,
-    records: Vec<Record>,
+    names: Table<u8>,
+    records: Table<Record>,
     /// The few that couldn't be read, by place, and why.
     errors: Vec<(u32, i32)>,
 }
 
+impl Default for Block {
+    fn default() -> Self {
+        Self { names: Table::new_in(Pages), records: Table::new_in(Pages), errors: Vec::new() }
+    }
+}
+
 impl Block {
-    fn name(&self, place: usize) -> &str {
+    /// As bytes, which sort like the text they are.
+    fn name(&self, place: usize) -> &[u8] {
         let end = self.records.get(place + 1).map_or(self.names.len(), |next| next.name_at as usize);
         &self.names[self.records[place].name_at as usize..end]
     }
@@ -226,7 +233,7 @@ impl Folders {
     fn get_mut(&mut self, id: u32) -> &mut Record {
         &mut self.0[id as usize / BLOCK].records[id as usize % BLOCK]
     }
-    fn name(&self, id: u32) -> &str {
+    fn name(&self, id: u32) -> &[u8] {
         self.0[id as usize / BLOCK].name(id as usize % BLOCK)
     }
     fn error(&self, id: u32) -> i32 {
@@ -260,17 +267,22 @@ struct LinkRun {
 }
 
 /// Linked names one thread found. In pieces, for the same reason as [`Block`].
-#[derive(Default)]
 struct Links {
-    pieces: Vec<Vec<Link>>,
-    runs: Vec<LinkRun>,
+    pieces: Vec<Table<Link>>,
+    runs: Table<LinkRun>,
     devices: Vec<u64>,
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        Self { pieces: Vec::new(), runs: Table::new_in(Pages), devices: Vec::new() }
+    }
 }
 
 impl Links {
     fn push(&mut self, dir: u32, device: u64, link: Link) {
         if self.pieces.last().is_none_or(|piece| piece.len() == BLOCK) {
-            self.pieces.push(Vec::new());
+            self.pieces.push(Table::new_in(Pages));
         }
         let start = ((self.pieces.len() - 1) * BLOCK + self.pieces[self.pieces.len() - 1].len()) as u32;
         self.pieces.last_mut().expect("just made").push(link);
@@ -391,7 +403,7 @@ impl<'a> Walk<'a> {
         let id = *number * BLOCK as u32 + block.records.len() as u32;
         let name = folder.path.file_name().unwrap_or(folder.path.as_os_str()).to_string_lossy();
         let name_at = block.names.len() as u32;
-        block.names.push_str(&name);
+        block.names.extend_from_slice(name.as_bytes());
         let mut record = Record { own: 0, parent: folder.parent, files: 0, newest: 0, name_at };
         let (mut files, mut bytes) = (0u64, 0i64);
         let options = self.options;
@@ -599,7 +611,8 @@ fn assemble(
     let ids = folders.0.len() * BLOCK;
 
     // Folders by parent, then by name.
-    let mut order: Vec<u32> = folders.ids().collect();
+    let mut order: Table<u32> = Table::new_in(Pages);
+    order.extend(folders.ids());
     if order.is_empty() {
         return Err(Error::Cancelled);
     }
@@ -615,7 +628,8 @@ fn assemble(
     }
     // Where each folder's subfolders start in `order`; once a folder has its
     // place in `sequence`, that instead.
-    let mut local = vec![u32::MAX; ids];
+    let mut local: Table<u32> = Table::new_in(Pages);
+    local.resize(ids, u32::MAX);
     for (at, &id) in order.iter().enumerate() {
         let parent = folders.get(id).parent;
         if parent != NO_PARENT && local[parent as usize] == u32::MAX {
@@ -624,7 +638,7 @@ fn assemble(
     }
 
     // Path order: `sequence[local] = id`, `local[id]` the other way.
-    let mut sequence: Vec<u32> = Vec::with_capacity(order.len());
+    let mut sequence: Table<u32> = Table::with_capacity_in(order.len(), Pages);
     let mut stack = vec![order[0]];
     while let Some(id) = stack.pop() {
         let start = std::mem::replace(&mut local[id as usize], sequence.len() as u32);
@@ -689,8 +703,10 @@ fn assemble(
     drop(local);
 
     // Backwards, every folder comes after all those inside it.
-    let mut totals = vec![0i64; sequence.len()];
-    let mut counts = vec![0u32; sequence.len()];
+    let mut totals: Table<i64> = Table::new_in(Pages);
+    totals.resize(sequence.len(), 0);
+    let mut counts: Table<u32> = Table::new_in(Pages);
+    counts.resize(sequence.len(), 0);
     for (at, &id) in sequence.iter().enumerate().rev() {
         let record = folders.get(id);
         let (parent, newest) = (record.parent, record.newest);
@@ -715,7 +731,7 @@ fn assemble(
         emit(WalkNode {
             local: at as i64,
             parent: if record.parent == NO_PARENT { -1 } else { record.parent as i64 },
-            name: if at == 0 { path.to_owned() } else { folders.name(id).to_owned() },
+            name: if at == 0 { path.to_owned() } else { String::from_utf8_lossy(folders.name(id)).into_owned() },
             own: record.own,
             own_files: record.files as i64,
             total: totals[at],

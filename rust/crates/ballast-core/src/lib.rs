@@ -37,6 +37,7 @@ pub mod media;
 pub mod monitor;
 pub mod notify;
 pub mod open_deleted;
+mod pages;
 pub mod paths;
 pub mod phone;
 pub mod platform;
