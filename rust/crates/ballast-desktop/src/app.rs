@@ -163,6 +163,10 @@ impl Root {
     }
 
     fn go(&mut self, id: PageId, window: &mut Window, cx: &mut Context<Self>) {
+        // A question is about the page under it.
+        if self.asked.is_some() {
+            return;
+        }
         if self.current != id {
             self.current = id;
             self.model.update(cx, |model, cx| {
