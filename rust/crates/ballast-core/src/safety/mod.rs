@@ -138,10 +138,27 @@ const DRIVE_HOUSEKEEPING: [&str; 21] = [
     "Program Files (x86)",
 ];
 
-pub const INSTALLER_EXTENSIONS: [&str; 10] = ["dmg", "pkg", "mpkg", "xip", "msi", "msix", "appx", "deb", "rpm", "iso"];
+/// What installs programs. On a Mac an .iso or .msi was kept for something
+/// else, a virtual machine perhaps.
+const MAC_INSTALLERS: [&str; 4] = ["dmg", "pkg", "mpkg", "xip"];
+const OTHER_INSTALLERS: [&str; 6] = ["msi", "msix", "appx", "deb", "rpm", "iso"];
 
-const VIRTUAL_MACHINE_EXTENSIONS: [&str; 11] =
-    ["utm", "pvm", "vmwarevm", "vmdk", "vdi", "vhd", "vhdx", "hdd", "qcow2", "qcow", "vbox"];
+/// Virtual disks, the memory and state files kept beside them, and the
+/// bundles that hold both.
+const VIRTUAL_MACHINE_EXTENSIONS: [&str; 17] = [
+    "utm", "pvm", "vmwarevm", "avd", "vmdk", "vdi", "vhd", "vhdx", "hdd", "hds", "qcow2", "qcow", "vbox", "vmem",
+    "vmsn", "vmss", "sav",
+];
+/// Folders holding a virtual machine's or container engine's disks, whatever
+/// the files in them are called.
+const VIRTUAL_MACHINE_FOLDERS: [&str; 6] = [".orbstack", ".lima", ".colima", ".tart", "com.docker.docker", "podman"];
+
+/// A virtual machine, or part of one.
+fn is_virtual_machine(path: &str) -> bool {
+    path.split('/').any(|part| VIRTUAL_MACHINE_EXTENSIONS.contains(&paths::extension(part).as_str()))
+        || paths::name(path) == "Docker.raw"
+        || path.rsplit('/').skip(1).any(|folder| VIRTUAL_MACHINE_FOLDERS.contains(&folder))
+}
 
 /// Apps that run virtual machines or containers from disk images.
 const VM_APPS: [&str; 14] = [
@@ -393,8 +410,7 @@ impl<'a> Rules<'a> {
             return Safety::quit(app, "files in here");
         }
         // A virtual machine's disk while the app that runs it is open.
-        let is_machine =
-            resolved.split('/').any(|part| VIRTUAL_MACHINE_EXTENSIONS.contains(&paths::extension(part).as_str()));
+        let is_machine = is_virtual_machine(&resolved);
         let runs_machines = |app: &&RunningApp| {
             VM_APPS.iter().any(|a| a.eq_ignore_ascii_case(&app.id) || a.eq_ignore_ascii_case(&app.name))
         };
@@ -597,7 +613,9 @@ impl<'a> Rules<'a> {
         if let Some(bundle) = library_bundle(path) {
             return Some(Safety::caution(bundle.reason()));
         }
-        if INSTALLER_EXTENSIONS.contains(&paths::extension(path).as_str()) {
+        let extension = paths::extension(path);
+        let installs = |list: &[&str]| list.contains(&extension.as_str());
+        if installs(&MAC_INSTALLERS) || (self.system != System::Mac && installs(&OTHER_INSTALLERS)) {
             return Some(Safety::safe("An installer or disk image. You can download it again if you need it."));
         }
         let held = if is_directory { held_library_bundle(path) } else { None };
