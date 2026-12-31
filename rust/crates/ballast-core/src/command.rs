@@ -1,10 +1,11 @@
 //! Runs external tools without a shell: arguments are passed as given, stdin
-//! is closed (a password prompt fails instead of hanging), output is drained
+//! is closed (a password prompt fails instead of hanging) unless there's input
+//! to give, output is drained
 //! as it arrives, every run has a deadline, and stopping a run takes the
 //! tool's child processes with it.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -69,6 +70,7 @@ pub struct Run {
     arguments: Vec<String>,
     environment: Option<BTreeMap<String, String>>,
     directory: Option<String>,
+    input: Option<Vec<u8>>,
     timeout: Duration,
     limit: usize,
     cancel: CancelFlag,
@@ -83,6 +85,7 @@ impl Run {
             arguments: arguments.into_iter().map(Into::into).collect(),
             environment: None,
             directory: None,
+            input: None,
             timeout: Duration::from_secs(30),
             limit: 64 << 20,
             cancel: CancelFlag::new(),
@@ -109,6 +112,11 @@ impl Run {
     }
     pub fn directory(mut self, directory: impl Into<String>) -> Self {
         self.directory = Some(directory.into());
+        self
+    }
+    /// What the tool reads on stdin.
+    pub fn input(mut self, bytes: Vec<u8>) -> Self {
+        self.input = Some(bytes);
         self
     }
     /// Replaces the whole environment. Without it, `environment::tools()`.
@@ -150,7 +158,8 @@ impl Run {
         let mut command = Command::new(paths::native(&program));
         system::pass(&mut command, &self.arguments, self.is_shell);
         command.env_clear().envs(&environment);
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let stdin = if self.input.is_some() { Stdio::piped() } else { Stdio::null() };
+        command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(directory) = &self.directory {
             command.current_dir(paths::native(directory));
         }
@@ -158,6 +167,10 @@ impl Run {
         let mut child =
             command.spawn().map_err(|e| CommandError::Launch { tool: self.tool(), detail: e.to_string() })?;
 
+        if let (Some(mut pipe), Some(input)) = (child.stdin.take(), self.input.clone()) {
+            // Fails when the tool stops reading, which its status then says.
+            std::thread::spawn(move || pipe.write_all(&input));
+        }
         let room = Arc::new(Mutex::new((self.limit, false)));
         let stdout = drain(child.stdout.take(), &room);
         let stderr = drain(child.stderr.take(), &room);
@@ -511,6 +524,12 @@ mod tests {
         let output = sh("echo out; echo oops >&2; exit 3").output().unwrap();
         assert_eq!((output.status, output.text().as_str(), output.tail().as_str()), (3, "out\n", "oops"));
         assert!(!output.succeeded() && !output.truncated);
+    }
+
+    #[test]
+    fn input_is_read_to_its_end_and_need_not_be() {
+        assert_eq!(sh("wc -c").input(vec![b'x'; 300_000]).output().unwrap().text().trim(), "300000");
+        assert!(sh("true").input(vec![b'x'; 300_000]).output().unwrap().succeeded());
     }
 
     #[test]

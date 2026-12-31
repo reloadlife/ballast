@@ -26,6 +26,13 @@ pub fn to_iso(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", time / 3600, time / 60 % 60, time % 60)
 }
 
+/// "Dec 31, 2026".
+pub fn day(seconds: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let (year, month, day) = civil(seconds.div_euclid(86_400));
+    format!("{} {day}, {year}", MONTHS[month as usize - 1])
+}
+
 /// "2026-12-31T10:00:00Z", with fractions and offsets understood.
 pub fn from_iso(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
@@ -88,18 +95,31 @@ pub mod iso_option {
     }
 }
 
-/// Seconds between 1970 and 2001, which the app counts from in some files.
-const SINCE_2001: i64 = 978_307_200;
+/// Seconds between 1970 and 2001, where Swift's own dates start.
+pub const SINCE_2001: f64 = 978_307_200.0;
 
-/// For a date the app writes as a number: seconds since 2001.
+/// For files the app writes with Swift's plain date format: seconds since
+/// 2001, in and out.
 pub mod since_2001 {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(seconds: &i64, output: S) -> Result<S::Ok, S::Error> {
-        output.serialize_f64((*seconds - super::SINCE_2001) as f64)
+        output.serialize_f64(*seconds as f64 - super::SINCE_2001)
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<i64, D::Error> {
-        Ok(f64::deserialize(input)?.floor() as i64 + super::SINCE_2001)
+        Ok((f64::deserialize(input)? + super::SINCE_2001) as i64)
+    }
+}
+
+/// The same for a date that may be missing.
+pub mod since_2001_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(seconds: &Option<i64>, output: S) -> Result<S::Ok, S::Error> {
+        seconds.map(|s| s as f64 - super::SINCE_2001).serialize(output)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<i64>, D::Error> {
+        Ok(Option::<f64>::deserialize(input)?.map(|s| (s + super::SINCE_2001) as i64))
     }
 }
 

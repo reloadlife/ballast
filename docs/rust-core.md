@@ -38,6 +38,10 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
 | `snapshots`, `disk_images` | Time Machine's local snapshots and mounted images, on macOS |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
+| `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
+| `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
+| `findings` | What's worth doing now, from what the others return |
+| `phone` | Photos and videos on a phone connected by cable (macOS) |
 | `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
 | `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
@@ -104,6 +108,9 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
+- **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
+- **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
+- **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
 - **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.

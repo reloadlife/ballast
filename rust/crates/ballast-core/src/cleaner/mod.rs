@@ -448,7 +448,9 @@ impl<'a> Cleaner<'a> {
         {
             return Err("This repository's settings changed, or Git LFS did. Look at the list again.".into());
         }
-        commands::run(command, &self.cancel)
+        let result = commands::run(command, &self.cancel);
+        crate::homebrew::after_command(command);
+        result
     }
 
     fn vacuum(&self, item: &PlanItem, owners: &[String]) -> Attempt<String> {

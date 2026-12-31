@@ -29,7 +29,12 @@ rusqlite = "0.37"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSFileManager", "NSURL", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSFileManager", "NSURL", "NSError", "NSString", "NSArray", "NSDate", "NSDictionary", "NSProgress", "NSRunLoop", "NSValue", "NSEnumerator", "NSObjCRuntime", "NSObject"] }
+# Phones on a cable.
+block2 = "0.6"
+objc2-image-capture-core = { version = "0.3", default-features = false, features = [
+    "std", "block2", "libc", "objc2-core-graphics", "ICCameraDevice", "ICCameraFile", "ICCameraItem", "ICDevice", "ICDeviceBrowser",
+] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rusqlite = { version = "0.37", features = ["bundled"] }

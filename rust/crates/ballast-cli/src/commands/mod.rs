@@ -2,6 +2,7 @@ mod admin_scan;
 mod alerts;
 mod apps;
 mod auto_clean;
+mod brew;
 mod check_space;
 mod clean;
 mod disks;
@@ -13,6 +14,7 @@ mod export;
 mod fans;
 mod folder;
 mod grew;
+mod health;
 mod history;
 mod hotspots;
 mod installers;
@@ -22,9 +24,12 @@ mod mcp;
 mod measure;
 mod media;
 mod monitor;
+mod next;
 mod open_deleted;
 mod overview;
 mod person;
+mod phone;
+mod projects;
 mod put_back;
 mod scan;
 mod search;
@@ -36,6 +41,7 @@ mod thin_snapshots;
 mod top;
 mod undo;
 mod uninstall;
+mod worktrees;
 
 use ballast_core::apps::Inventory;
 use ballast_core::preferences::Preferences;
@@ -51,6 +57,8 @@ use crate::output::Output;
 pub enum Command {
     /// Free space, what's safe to clean, and how old the figures are
     Status,
+    /// What's worth doing now, most pressing first
+    Next(next::Options),
     /// What can be cleaned, largest first, with a verdict for each
     List(list::Options),
     /// What fills a folder
@@ -91,6 +99,16 @@ pub enum Command {
     Sensors,
     /// Fans, and holding them at a speed
     Fans(fans::Options),
+    /// Projects, with their build folders, worktrees and last change
+    Projects(projects::Options),
+    /// Git worktrees, and which can go without losing anything
+    Worktrees(worktrees::Options),
+    /// Homebrew: what's installed, updates, and what it can clean up
+    Brew(brew::Options),
+    /// Drives, encryption, firewall and updates; known vulnerabilities too, if asked
+    Health(health::Options),
+    /// Photos and videos on a phone connected by cable
+    Phone(phone::Options),
     /// Apps nobody has opened in a while (macOS)
     Apps(apps::Options),
     /// Move apps and their data to the Trash, at a terminal (macOS)
@@ -126,6 +144,7 @@ pub enum Command {
 pub fn run(command: Command, output: &Output) -> Result<()> {
     match command {
         Command::Status => status::run(output),
+        Command::Next(options) => next::run(&options, output),
         Command::List(options) => list::run(&options, output),
         Command::Folder(options) => folder::run(&options, output),
         Command::Overview(options) => overview::run(&options, output),
@@ -146,6 +165,11 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Alerts(options) => alerts::run(&options, output),
         Command::Sensors => sensors::run(output),
         Command::Fans(options) => fans::run(&options, output),
+        Command::Projects(options) => projects::run(&options, output),
+        Command::Worktrees(options) => worktrees::run(&options, output),
+        Command::Brew(options) => brew::run(&options, output),
+        Command::Health(options) => health::run(&options, output),
+        Command::Phone(options) => phone::run(&options, output),
         Command::Apps(options) => apps::run(&options, output),
         Command::Uninstall(options) => uninstall::run(&options),
         Command::Installers(options) => installers::run(&options, output),

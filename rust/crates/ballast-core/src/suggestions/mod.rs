@@ -24,11 +24,12 @@ use std::collections::HashSet;
 
 use crate::catalog::{Catalog, Category, CleanAction, Found, Target};
 use crate::cleaner::{PlanItem, can_remove};
+use crate::homebrew;
 use crate::index::DirRow;
 use crate::paths::{self, is_inside};
 use crate::preferences::Preferences;
 use crate::reader::Reader;
-use crate::reclaim::Reach;
+use crate::reclaim::{Reach, Reclaim};
 use crate::safety::{Level, Rules, library_bundle};
 use crate::sync::unix_now;
 use crate::system::System;
@@ -166,6 +167,15 @@ fn known(context: &Context, dynamic: &[Found]) -> Result<Vec<Found>> {
                 }
             }
         }
+        // Homebrew's own preview, once it has run, says what goes.
+        if target.name == "Homebrew"
+            && let Some(bytes) = homebrew::known_cleanup(&target.path)
+        {
+            if bytes < ARTIFACT_FLOOR {
+                continue;
+            }
+            result.measured = Some(Reclaim::new(None, Some(bytes)));
+        }
         if result.bytes > 0 {
             found.push(result);
         }
@@ -182,7 +192,7 @@ fn is_replaced(path: &str, home: &str, dynamic: &[Found]) -> bool {
 
 /// "app/node_modules" for projects in ~/projects, "~/…" elsewhere at home,
 /// the full path anywhere else.
-fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
+pub fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
     let projects = format!("{home}/projects/");
     let rows = reader.artifacts()?.iter().filter(|a| a.bytes >= ARTIFACT_FLOOR).map(|a| {
         let name = a.path.strip_prefix(&projects).map_or_else(|| short(&a.path, home), str::to_owned);
