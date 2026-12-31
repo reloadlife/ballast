@@ -92,6 +92,9 @@ impl Git {
         let arguments = [&["-C", folder], &INERT[..], arguments].concat();
         let run = Run::new(executable(), arguments).environment(environment).timeout(timeout).cancel(&self.cancel);
         let output = run.output().map_err(|e| Error::other(e.to_string()))?;
+        if output.truncated {
+            return Err(Error::other("Git listed too much to look through."));
+        }
         if output.succeeded() {
             return Ok(output.text());
         }
@@ -101,10 +104,22 @@ impl Git {
 
     /// The same with the filters `folder`'s repository defines turned off.
     fn run_unfiltered(&self, folder: &str, of: &str, arguments: &[&str], timeout: Duration) -> Result<String> {
-        let listing = self.run(of, &["config", "--list", "--show-scope", "--name-only", "-z"], CHECK)?;
-        let overrides = filter_overrides(&listing)?;
+        let overrides = self.settings(of)?;
         let arguments: Vec<&str> = overrides.iter().map(String::as_str).chain(arguments.iter().copied()).collect();
         self.run(folder, &arguments, timeout)
+    }
+
+    /// What turns off the filters a repository's own config defines. Fails
+    /// when that config would make a check mean something else.
+    fn settings(&self, of: &str) -> Result<Vec<String>> {
+        let listing = self.run(of, &["config", "--list", "--show-scope", "--name-only", "-z"], CHECK)?;
+        // The checks would look there, and the removal here.
+        if listing.split('\0').any(|name| name.eq_ignore_ascii_case("core.worktree")) {
+            return Err(Error::other(
+                "Its Git config points at another folder (core.worktree), so what's in this one can't be checked.",
+            ));
+        }
+        filter_overrides(&listing)
     }
 
     /// The main working tree first.
@@ -130,14 +145,55 @@ impl Git {
             "--ignore-submodules=dirty",
         ];
         let status = self.run_unfiltered(&worktree.path, &worktree.path, &status, CHECK)?;
-        let ignored = if status.is_empty() { self.ignored(&worktree.path, CHECK)? } else { String::new() };
+        if !status.is_empty() {
+            return Ok(Some(CHANGED.into()));
+        }
+        if let Some(reason) = self.unfinished(&worktree.path)? {
+            return Ok(Some(reason));
+        }
+        // Marked so that `status` doesn't look at them.
+        if let Some(name) = hidden_files(&self.run(&worktree.path, &["ls-files", "-v", "-z"], CHECK)?, &worktree.path) {
+            return Ok(Some(format!(
+                "Git is told not to look for changes in some files ({name}), so there may be some. Undo that with `git update-index --no-skip-worktree --no-assume-unchanged`, then check again."
+            )));
+        }
+        let ignored = self.ignored(&worktree.path, CHECK)?;
         let mut refs = None;
-        if status.is_empty() && worktree.branch.is_none() {
+        if worktree.branch.is_none() {
             let holding = ["for-each-ref", "--contains", "HEAD", "--format=%(refname)"];
             let kinds = ["refs/heads", "refs/remotes", "refs/tags"];
             refs = Some(self.run(&worktree.path, &[&holding[..], &kinds[..]].concat(), CHECK)?);
         }
-        Ok(verdict(worktree, &status, &ignored, refs.as_deref()))
+        Ok(verdict(worktree, &ignored, refs.as_deref()))
+    }
+
+    /// A rebase, merge or the like that stopped halfway keeps work only in
+    /// Git's folder for this worktree, which goes with it.
+    fn unfinished(&self, folder: &str) -> Result<Option<String>> {
+        const SIGNS: [&str; 8] = [
+            "rebase-merge",
+            "rebase-apply",
+            "MERGE_HEAD",
+            "MERGE_AUTOSTASH",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "BISECT_LOG",
+            "sequencer",
+        ];
+        let git = self.run(folder, &["rev-parse", "--absolute-git-dir"], CHECK)?;
+        let git = paths::normalize_separators(git.trim_end_matches(['\r', '\n'])).into_owned();
+        for sign in SIGNS {
+            match std::fs::symlink_metadata(paths::native(&join(&git, sign))) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => {
+                    return Ok(Some(
+                        "A rebase, merge, cherry-pick, revert or bisect hasn't finished here. Finish or abort it before removing this worktree.".into(),
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(None)
     }
 
     /// Nearly every worktree has build output, so ignored files are listed
@@ -180,6 +236,7 @@ impl Git {
         if worktree.is_locked || worktree.is_prunable {
             return Err(Error::other("Unlock or restore this worktree before cleaning its build files."));
         }
+        self.settings(&worktree.path)?;
         let root = paths::canonical(&worktree.path);
         let listing = self.ignored(&worktree.path, Duration::from_secs(60))?;
         let folders = listing.split('\0').filter_map(|entry| folder_in(&root, entry));
@@ -253,12 +310,25 @@ fn refusal(worktree: &Worktree, rules: &Rules) -> Option<String> {
     None
 }
 
-/// The decision, from Git's output. Changed and untracked files block
-/// removal; ignored ones only when they aren't build output.
-fn verdict(worktree: &Worktree, status: &str, ignored: &str, refs: Option<&str>) -> Option<String> {
-    if !status.is_empty() {
-        return Some("Contains changed or untracked files. Review them before removing this worktree.".into());
-    }
+const CHANGED: &str = "Contains changed or untracked files. Review them before removing this worktree.";
+
+/// A file whose changes Git doesn't report: assumed unchanged (a lowercase
+/// letter), or skipped (S) while it's there. `listing` is `ls-files -v`.
+fn hidden_files<'a>(listing: &'a str, root: &str) -> Option<&'a str> {
+    listing.split('\0').find_map(|line| {
+        let (tag, name) = line.split_once(' ')?;
+        let is_there = || !paths::is_exact(name) || !is_missing(&join(root, name));
+        (tag.starts_with(|c: char| c.is_ascii_lowercase()) || (tag == "S" && is_there())).then_some(name)
+    })
+}
+
+fn is_missing(path: &str) -> bool {
+    std::fs::symlink_metadata(paths::native(path)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The decision about a worktree with nothing changed in it. Ignored files
+/// block removal when they aren't build output, or hold someone's history.
+fn verdict(worktree: &Worktree, ignored: &str, refs: Option<&str>) -> Option<String> {
     let kept = ignored_keepers(ignored, &worktree.path);
     if !kept.is_empty() {
         let more = if kept.len() > 3 { ", …" } else { "" };
@@ -267,17 +337,65 @@ fn verdict(worktree: &Worktree, status: &str, ignored: &str, refs: Option<&str>)
             kept[..kept.len().min(3)].join(", ")
         ));
     }
+    // Shared by all of them, so the look as a whole has an end.
+    let mut left = MOST_ENTRIES;
+    for folder in ignored.split('\0').filter_map(|e| folder_in(&worktree.path, e)) {
+        let name = paths::name(&folder);
+        match holds_history(&folder, &mut left) {
+            Some(false) => {}
+            Some(true) => {
+                return Some(format!(
+                    "Its {name} folder holds a repository or another worktree. Look inside before removing this worktree."
+                ));
+            }
+            None => {
+                return Some(format!(
+                    "Its {name} folder is too big or locked to look through for repositories. Clean its build folders first, then check again."
+                ));
+            }
+        }
+    }
     if worktree.branch.is_none() && refs.is_none_or(|r| r.trim().is_empty()) {
         return Some("Detached commits have no branch or tag. Create a branch before removing this worktree.".into());
     }
     None
 }
 
+const MOST_ENTRIES: usize = 300_000;
+
+/// Whether a repository, a checkout or the like is in `folder`, itself
+/// included. Only names are read, up to `left` of them. None when that isn't
+/// enough to tell.
+fn holds_history(folder: &str, left: &mut usize) -> Option<bool> {
+    let mut folders = vec![paths::native(folder)];
+    while let Some(folder) = folders.pop() {
+        // What makes a folder a repository without a work tree.
+        let mut bare = 0;
+        for entry in std::fs::read_dir(folder).ok()? {
+            let entry = entry.ok()?;
+            *left = left.checked_sub(1)?;
+            let name = entry.file_name();
+            if [".git", ".hg", ".svn", ".jj"].iter().any(|h| name.eq_ignore_ascii_case(h)) {
+                return Some(true);
+            }
+            bare += usize::from(["HEAD", "objects", "refs"].iter().any(|part| name == *part));
+            // Links aren't followed: what they lead to stays.
+            if entry.file_type().ok()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+        if bare == 3 {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// Ignored entries worth keeping: anything but recognized build folders and
 /// Finder's .DS_Store.
 fn ignored_keepers<'a>(listing: &'a str, root: &str) -> Vec<&'a str> {
     let is_kept = |entry: &&str| {
-        entry.rsplit('/').find(|p| !p.is_empty()) != Some(".DS_Store")
+        entry.rsplit('/').next() != Some(".DS_Store")
             && !folder_in(root, entry).is_some_and(|f| artifacts::is_project_artifact(&f))
     };
     listing.split('\0').filter(|e| !e.is_empty()).filter(is_kept).collect()

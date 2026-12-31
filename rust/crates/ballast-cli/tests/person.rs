@@ -186,3 +186,24 @@ fn a_worktree_goes_once_its_name_is_typed() {
     assert!(shown.contains("Worktree removed") && !Path::new(&side).exists(), "{shown}");
     git(&["rev-parse", "--verify", "side"]);
 }
+
+/// Nothing goes online here: every answer is no, or nobody's.
+#[test]
+fn package_names_stay_here_until_someone_says_yes() {
+    let home = Home::new();
+    home.write("projects/app/requirements.txt", b"ballast-made-up==1.0\n");
+    let line = ["health", "--vulnerabilities", "--send-package-names"];
+    let alone = home.command(&line).env("HTTPS_PROXY", "http://127.0.0.1:9").stdin(Stdio::null()).output().unwrap();
+    assert!(!alone.status.success() && String::from_utf8_lossy(&alone.stderr).contains("a person's decision"));
+    let mut agent = home.command(&line);
+    agent.env("HTTPS_PROXY", "http://127.0.0.1:9").env("AI_AGENT", "1");
+    let agent = agent.stdin(Stdio::null()).output().unwrap();
+    assert!(!agent.status.success() && String::from_utf8_lossy(&agent.stderr).contains("AI agent"));
+    for answer in ["", "n", "all of them"] {
+        let shown = home.answer(&line, answer);
+        assert!(
+            shown.contains("PyPI") && shown.contains("to osv.dev?") && shown.contains("Nothing was sent"),
+            "{shown}"
+        );
+    }
+}

@@ -108,7 +108,9 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
-- **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
+- **Only clearly public packages are sent to OSV**, on purpose stricter than Swift, which sends every name it finds. What a private registry, a path, a repository, `GOPRIVATE`, a replaced module or an index of someone's own could explain is counted and left out, and so is a lockfile entry that doesn't say where it's from. It takes a person's yes at a terminal, each time.
+- **A worktree stays for more reasons**, on purpose stricter than Swift: a repository or worktree inside a build folder (or one too big to look through), files marked skip-worktree or assume-unchanged, a rebase or merge that hasn't finished, and a config that points Git's checks at another folder.
+- **Two photos copied to one file delete neither original**, and a file that was there before never counts as a copy.
 - **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
 - **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
 - **Auto-clean looks at each project on the disk** once, right before its first folder goes: the index only proposes. It leaves a project alone when nobody can tell when it last changed: something in it is dated more than a day ahead, can't be read or is on another disk. Changes in excluded folders count too. The Swift app goes by the index alone, where a date in the future counts as none and excluded folders are missing, so it can take a project in use for an old one.
