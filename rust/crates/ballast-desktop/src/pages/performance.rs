@@ -445,10 +445,16 @@ fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
             .gap_2()
             .px_1()
             .child(quiet("Fans follow the temperature. The ballast command can hold one for as long as it runs:", cx))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(command))
-            .child(Button::new("copy-hold", "Copy the Command").icon_only("copy").on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(command))
+                    .child(Button::new("copy-hold", "Copy the Command").icon_only("copy").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    })),
+            )
     });
     div().flex().flex_col().gap_2().child(section("Temperatures and fans", note, list, cx)).children(hold)
 }
