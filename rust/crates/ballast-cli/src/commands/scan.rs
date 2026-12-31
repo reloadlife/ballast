@@ -63,6 +63,11 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             full = true;
             scan::full_scan(&target, &job)
         }
+        // Nobody is waiting for a run in the background.
+        Err(Error::NeedsFullScan(_)) if options.background => {
+            full = true;
+            scan::full_scan(&target, &job)
+        }
         // Someone waiting for seconds shouldn't be left hanging for minutes.
         Err(Error::NeedsFullScan(reason)) => Err(Error::other(format!(
             "The whole disk has to be read again because {reason}. That can take minutes: run the same command with --full."

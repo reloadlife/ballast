@@ -269,3 +269,15 @@ impl Catalog {
             }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_disks_are_where_the_tools_keep_them() {
+        let catalog = Catalog::new(System::Mac, "/Users/me");
+        let has = |path: &str| catalog.targets.iter().any(|t| t.path == format!("/Users/me/{path}"));
+        assert!(has("Library/Group Containers/HUAQ24HBR6.dev.orbstack") && has(".colima") && !has(".orbstack"));
+    }
+}

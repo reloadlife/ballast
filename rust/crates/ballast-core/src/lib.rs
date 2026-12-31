@@ -4,8 +4,10 @@
 //! macOS both read and write the same files in the same formats, so either
 //! can pick up where the other left off.
 
+pub mod admin_scan;
 pub mod apps;
 pub mod artifacts;
+pub mod autoclean;
 pub mod catalog;
 pub mod changelog;
 pub mod cleaner;
@@ -26,7 +28,9 @@ pub mod index;
 pub mod installers;
 pub mod knowledge;
 pub mod locks;
+pub mod low_space;
 pub mod media;
+pub mod notify;
 pub mod open_deleted;
 pub mod paths;
 pub mod platform;
@@ -36,6 +40,7 @@ pub mod readings;
 pub mod reclaim;
 pub mod safety;
 pub mod scan;
+pub mod schedule;
 pub mod sharing;
 pub mod status;
 pub mod storage;

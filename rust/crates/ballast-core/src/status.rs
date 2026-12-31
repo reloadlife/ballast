@@ -187,4 +187,12 @@ mod tests {
         let after = status.updated(&Capacity { free: 30, total: 100 });
         assert_eq!((after.used(), after.segments[1].bytes), (70, 50));
     }
+
+    #[test]
+    fn a_disk_never_scanned_round_trips() {
+        let text = r#"{"date":"2026-12-31T10:00:00Z","freeBytes":40,"freedLastWeek":0,"safeToClean":0,"segments":[],"totalBytes":100,"volumeName":"Disk"}"#;
+        let status: Status = serde_json::from_str(text).unwrap();
+        assert_eq!((status.scanned_at, status.segments.len()), (None, 0));
+        assert!(!serde_json::to_string(&status).unwrap().contains("scannedAt"));
+    }
 }

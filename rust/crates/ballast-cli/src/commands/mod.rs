@@ -1,4 +1,7 @@
+mod admin_scan;
 mod apps;
+mod auto_clean;
+mod check_space;
 mod clean;
 mod disks;
 mod drive;
@@ -7,6 +10,7 @@ mod explain;
 mod export;
 mod folder;
 mod grew;
+mod history;
 mod hotspots;
 mod installers;
 mod large;
@@ -17,8 +21,10 @@ mod media;
 mod open_deleted;
 mod overview;
 mod person;
+mod put_back;
 mod scan;
 mod search;
+mod settings;
 mod status;
 mod system_data;
 mod undo;
@@ -82,6 +88,18 @@ pub enum Command {
     SystemData,
     /// Deleted files programs still have open, which keeps their space taken
     OpenDeleted,
+    /// The last cleanups, and which can be put back
+    History,
+    /// Put any cleanup back from the Trash; asks at a terminal
+    PutBack(put_back::Options),
+    /// Clean build folders of projects nobody touched for a while
+    AutoClean(auto_clean::Options),
+    /// Warn when free space runs low
+    CheckSpace(check_space::Options),
+    /// Show or change what Ballast protects, skips and warns about
+    Settings(settings::Options),
+    /// Measure folders locked by permissions; asks for an administrator's password
+    AdminScan,
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -110,6 +128,12 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Media(options) => media::run(&options, output),
         Command::SystemData => system_data::run(output),
         Command::OpenDeleted => open_deleted::run(output),
+        Command::History => history::run(output),
+        Command::PutBack(options) => put_back::run(&options),
+        Command::AutoClean(options) => auto_clean::run(&options, output),
+        Command::CheckSpace(options) => check_space::run(&options, output),
+        Command::Settings(options) => settings::run(&options, output),
+        Command::AdminScan => admin_scan::run(output),
         Command::Mcp => mcp::serve(),
     }
 }

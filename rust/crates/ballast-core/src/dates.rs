@@ -88,6 +88,21 @@ pub mod iso_option {
     }
 }
 
+/// Seconds between 1970 and 2001, which the app counts from in some files.
+const SINCE_2001: i64 = 978_307_200;
+
+/// For a date the app writes as a number: seconds since 2001.
+pub mod since_2001 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(seconds: &i64, output: S) -> Result<S::Ok, S::Error> {
+        output.serialize_f64((*seconds - super::SINCE_2001) as f64)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<i64, D::Error> {
+        Ok(f64::deserialize(input)?.floor() as i64 + super::SINCE_2001)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
