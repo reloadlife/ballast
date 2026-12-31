@@ -1,7 +1,7 @@
 use ballast_core::admin_scan;
 use ballast_core::reader::Reader;
 use ballast_core::scan::{IndexTarget, Job};
-use ballast_core::{Result, format};
+use ballast_core::{Result, format, platform};
 
 use super::{Session, person, scan::refresh_status};
 use crate::output::Output;
@@ -9,6 +9,7 @@ use crate::output::Output;
 /// Asks for an administrator's password, so only for a person.
 pub fn run(output: &Output) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let session = Session::new()?;
     let target = IndexTarget::startup(&session.preferences)?;
     let locked =

@@ -1,5 +1,5 @@
 use ballast_core::history::TrashLog;
-use ballast_core::{Error, Result};
+use ballast_core::{Error, Result, autoclean, platform};
 use serde::Serialize;
 
 use super::put_back::restore;
@@ -12,6 +12,11 @@ struct Answer {
 }
 
 pub fn run(output: &Output) -> Result<()> {
+    platform::check_account()?;
+    // Never while something is being cleaned and logged.
+    let Some(_lock) = autoclean::run_lock()? else {
+        return Err(Error::other("Ballast is cleaning right now. Try again in a moment."));
+    };
     let log = TrashLog::default();
     // Only what was cleaned here: a person's own cleanups are theirs to undo.
     let record = log.load().into_iter().rev().find(|r| r.agent && r.can_put_back());

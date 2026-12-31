@@ -41,6 +41,7 @@ struct Answer {
 }
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
+    platform::check_account()?;
     match options.action {
         Some(Action::On) => turn(true),
         Some(Action::Off) => turn(false),

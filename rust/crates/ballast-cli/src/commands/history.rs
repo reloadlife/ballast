@@ -108,7 +108,7 @@ mod tests {
         let mut record = CleanupRecord::new(false, Origin::Auto);
         assert_eq!((title(&record).as_str(), short(&record).len()), ("", 8));
         for path in ["/a/one", "/a/two", "/a/three", "/a/four", "/a/five"] {
-            let item = CleanedItem { name: String::new(), path: path.into(), bytes: 1, moves: Vec::new() };
+            let item: CleanedItem = serde_json::from_value(serde_json::json!({"path": path})).unwrap();
             record.items.push(item);
         }
         assert_eq!(title(&record), "one, two, three and 2 more");

@@ -29,6 +29,7 @@ fn find<'a>(records: &'a [CleanupRecord], id: Option<&str>) -> Result<&'a Cleanu
 /// Any cleanup, a person's own too, so a person says so.
 pub fn run(options: &Options) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let log = TrashLog::default();
     let records = log.load();
     let record = find(&records, options.id.as_deref())?;
@@ -61,10 +62,10 @@ pub fn run(options: &Options) -> Result<()> {
     Ok(())
 }
 
-/// Puts one cleanup back, and brings the log, index and figures up to date.
+/// Puts one cleanup back, for a caller holding the run lock, and brings the log, index and figures up to date.
 pub fn restore(log: &TrashLog, mut record: CleanupRecord) -> Result<(Vec<TrashMove>, Vec<String>)> {
     let (restored, problems) = record.put_back();
-    log.save(&record)?;
+    log.mark_restored(&record.id, &restored)?;
     if !restored.is_empty() {
         let session = Session::new()?;
         // The items themselves, not the folders around them: those may hold

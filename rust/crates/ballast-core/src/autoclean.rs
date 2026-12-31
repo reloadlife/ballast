@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -13,13 +13,13 @@ use crate::artifacts::{Artifact, ArtifactKind};
 use crate::catalog::CleanAction;
 use crate::cleaner::{Cleaner, PlanItem};
 use crate::error::FullScanReason;
-use crate::history::{CleanupRecord, Origin, TrashLog};
+use crate::history::{Origin, TrashLog};
 use crate::locks::FileLock;
 use crate::paths::{self, join};
 use crate::preferences::Preferences;
 use crate::reader::Reader;
 use crate::reclaim::Reclaim;
-use crate::safety::Level;
+use crate::safety::{Level, Safety};
 use crate::scan::{self, IndexTarget, Job, ScanStatus};
 use crate::sync::unix_now;
 use crate::walker::{WalkOptions, WalkProgress, walk};
@@ -243,7 +243,7 @@ pub fn run(dry_run: bool, preferences: &Preferences, job: &Job) -> Result<Run> {
     let reader = Reader::of(&target)?;
     let due = due(reader.artifacts()?, &settings, unix_now());
     let excluded = target.excluded.clone();
-    let mut cleaning = Cleaning {
+    let cleaning = Cleaning {
         cleaner: Cleaner::current(preferences),
         log: TrashLog::default(),
         dry_run,
@@ -326,80 +326,113 @@ struct Cleaning<'a> {
     last_change: LastChange<'a>,
 }
 
-impl Cleaning<'_> {
+const NOT_BUILD_OUTPUT: &str = "No longer looks like build output";
+const IN_USE: &str = "Its project changed since the last scan";
+const UNKNOWN: &str = "Its project can't be read, so nobody knows when it changed";
+
+/// Why a due folder has to stay, looking at the disk.
+fn objection(artifact: &Artifact, rule: &Rule, last_change: &LastChange) -> Option<&'static str> {
+    if ArtifactKind::detect(&artifact.path) != Some(artifact.kind) {
+        return Some(NOT_BUILD_OUTPUT);
+    }
+    match last_change(artifact.project()) {
+        Some(0) => Some(UNKNOWN),
+        Some(newest) if !is_stale(newest, rule, unix_now()) => Some(IN_USE),
+        _ => None,
+    }
+}
+
+impl Run {
+    fn add(&mut self, artifact: &Artifact, error: Option<String>) {
+        match error.as_deref() {
+            // Not due after all.
+            Some(IN_USE) => {}
+            Some(UNKNOWN) => self.skipped += 1,
+            _ => {
+                let Artifact { path, kind, bytes, .. } = artifact;
+                self.entries.push(Entry { path: path.clone(), kind: *kind, bytes: *bytes, error });
+            }
+        }
+    }
+}
+
+impl<'a> Cleaning<'a> {
     /// What happened, the display paths to measure again, and why it stopped
     /// early if it did.
-    fn clean(&mut self, due: &[(&Artifact, &Rule)]) -> (Run, Vec<String>, Option<Error>) {
+    fn clean(mut self, due: &'a [(&'a Artifact, &'a Rule)]) -> (Run, Vec<String>, Option<Error>) {
         let mut run = Run::new(self.dry_run);
-        let mut record = CleanupRecord::new(false, Origin::Auto);
-        let mut touched = Vec::new();
-        let mut trashed = false;
-        let mut problem = None;
-        // What macOS hides in a folder would be measured as gone.
-        let full = platform::has_full_disk_access();
+        let mut eligible = Vec::new();
         for (artifact, rule) in due {
             if self.job.cancel.is_set() {
                 break;
             }
-            let path = &artifact.path;
-            let safety = self.cleaner.rules.assess(path, true);
+            let safety = self.cleaner.rules.assess(&artifact.path, true);
             if safety.level != Level::Safe {
                 run.skipped += 1;
+            } else if self.dry_run {
+                run.add(artifact, objection(artifact, rule, &self.last_change).map(str::to_owned));
+            } else {
+                eligible.push((*artifact, *rule, safety));
+            }
+        }
+        let by_path: HashMap<&str, (&Artifact, &Rule)> =
+            eligible.iter().map(|(a, r, _)| (a.path.as_str(), (*a, *r))).collect();
+        let (looked_up, last_change) = (by_path.clone(), self.last_change);
+        // The verdict is checked again right before too, by the cleaner.
+        self.cleaner.last_look = Some(Box::new(move |item| {
+            let (artifact, rule) = looked_up.get(item.path.as_str())?;
+            objection(artifact, rule, &last_change).map(str::to_owned)
+        }));
+        self.cleaner.cancel = self.job.cancel.clone();
+
+        let mut touched = Vec::new();
+        // What macOS hides in a folder would be measured as gone.
+        let full = platform::has_full_disk_access();
+        // One record for what can be put back, and one for what can't.
+        for permanent in [false, true] {
+            let batch = eligible.iter().filter(|(_, rule, _)| rule.permanent == permanent);
+            let items: Vec<PlanItem> = batch.map(|(artifact, _, safety)| plan(artifact, safety)).collect();
+            if items.is_empty() {
                 continue;
             }
-            let mut entry = Entry { path: path.clone(), kind: artifact.kind, bytes: artifact.bytes, error: None };
-            if ArtifactKind::detect(path) != Some(artifact.kind) {
-                entry.error = Some("No longer looks like build output".into());
-                run.entries.push(entry);
-                continue;
-            }
-            match (self.last_change)(artifact.project()) {
-                Some(0) => {
-                    run.skipped += 1;
-                    continue;
-                }
-                Some(newest) if !is_stale(newest, rule, unix_now()) => continue,
-                _ => {}
-            }
-            if self.dry_run {
-                run.entries.push(entry);
-                continue;
-            }
-            let progress = WalkProgress { path: path.clone(), ..WalkProgress::default() };
-            (self.job.report)(ScanStatus { title: "Auto-cleaning".into(), walk: Some(progress) });
-            let action = CleanAction::Remove;
-            let item = PlanItem {
-                name: paths::name(path).to_owned(),
-                path: path.clone(),
-                bytes: artifact.bytes,
-                reclaim: Reclaim::unmeasured(artifact.bytes, &action),
-                action,
-                is_directory: true,
-                safety,
-                included: true,
+            self.cleaner.permanently = permanent;
+            let report = |item: &PlanItem| {
+                let walk = Some(WalkProgress { path: item.path.clone(), ..WalkProgress::default() });
+                (self.job.report)(ScanStatus { title: "Auto-cleaning".into(), walk });
             };
-            self.cleaner.permanently = rule.permanent;
-            let Some(outcome) = self.cleaner.clean(&[item], |_, _| {}).pop() else { continue };
-            entry.error = outcome.error.clone();
-            run.entries.push(entry);
-            if !record.add(&outcome) {
-                continue;
+            let (outcomes, problem) = self.cleaner.clean_logged(&items, Origin::Auto, &self.log, |item, outcome| {
+                if outcome.is_none() {
+                    report(item);
+                }
+            });
+            for outcome in &outcomes {
+                run.add(by_path[outcome.item.path.as_str()].0, outcome.error.clone());
+                let changed = outcome.succeeded() || !outcome.moves.is_empty();
+                if changed && (full || outcome.note.is_none()) {
+                    touched.push(outcome.item.path.clone());
+                }
             }
-            if full || outcome.note.is_none() {
-                touched.push(path.clone());
+            if full && outcomes.iter().any(|o| !o.moves.is_empty()) {
+                touched.push(trash::home());
             }
-            trashed |= !outcome.moves.is_empty();
-            record.permanent = !trashed;
-            // Logged after each folder, so a run stopped halfway can be put
-            // back. What can't be logged can't be, so it stops there.
-            if let Err(error) = self.log.save(&record) {
-                problem = Some(Error::other(format!("{path} was cleaned, but that couldn't be logged: {error}")));
-                break;
+            if let Some(problem) = problem {
+                return (run, touched, Some(Error::other(problem)));
             }
         }
-        if trashed && full {
-            touched.push(trash::home());
-        }
-        (run, touched, problem)
+        (run, touched, None)
+    }
+}
+
+fn plan(artifact: &Artifact, safety: &Safety) -> PlanItem {
+    let action = CleanAction::Remove;
+    PlanItem {
+        name: paths::name(&artifact.path).to_owned(),
+        path: artifact.path.clone(),
+        bytes: artifact.bytes,
+        reclaim: Reclaim::unmeasured(artifact.bytes, &action),
+        action,
+        is_directory: true,
+        safety: safety.clone(),
+        included: true,
     }
 }

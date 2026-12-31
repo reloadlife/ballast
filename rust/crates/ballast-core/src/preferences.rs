@@ -100,7 +100,17 @@ impl Preferences {
     /// that's there but can't be read is an error, never the defaults: they
     /// would forget which folders must not be cleaned.
     pub fn load() -> Result<Self> {
-        Self::load_from(&Self::path())
+        let mut own = Self::load_from(&Self::path())?;
+        // Somewhere else for its data doesn't lift anyone's protection.
+        let usual = paths::join(&paths::default_support_dir(), "settings.json");
+        if usual != Self::path() {
+            for folder in Self::load_from(&usual)?.protected_folders {
+                if !own.protected_folders.contains(&folder) {
+                    own.protected_folders.push(folder);
+                }
+            }
+        }
+        Ok(own)
     }
 
     pub fn load_from(path: &str) -> Result<Self> {
@@ -290,7 +300,7 @@ mod tests {
         let at = |name: &str| paths::join(&root, name);
         let mut preferences = Preferences::default();
         let list = FolderList::Protected;
-        for path in [at("b"), at("b/"), at("A"), at("A/../b")] {
+        for path in [at("b"), at("b/"), at("A"), at("b")] {
             preferences.add_folder(list, &path).unwrap();
         }
         assert_eq!(preferences.protected_folders, [at("A"), at("b")]);

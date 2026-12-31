@@ -2,7 +2,7 @@ use ballast_core::apps::Inventory;
 use ballast_core::autoclean::Settings;
 use ballast_core::preferences::{FolderList, Preferences, SETTINGS};
 use ballast_core::schedule::{self, Task};
-use ballast_core::{Result, paths};
+use ballast_core::{Result, paths, platform};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -85,6 +85,7 @@ fn text(value: &Value) -> String {
 
 fn set(name: &str, value: &str) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let preferences = Preferences::change(|p| p.set(name, value))?;
     // This one is also an hourly job.
     if name == "low-space-alert" {
@@ -97,6 +98,7 @@ fn set(name: &str, value: &str) -> Result<()> {
 
 fn change(list: FolderList, add: bool, folders: &Folders) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let folders = folders.folders.iter().map(|f| absolute(f)).collect::<Result<Vec<_>>>()?;
     let mut preferences = Preferences::change(|p| {
         folders.iter().try_for_each(|f| if add { p.add_folder(list, f) } else { p.remove_folder(list, f) })

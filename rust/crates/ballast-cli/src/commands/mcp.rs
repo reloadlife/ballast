@@ -5,6 +5,7 @@
 //! stay open for days, and a fresh process always judges by what's open now
 //! and holds no memory in between.
 
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::process::Stdio;
 
@@ -161,8 +162,13 @@ fn failure(id: Value, code: i32, message: &str) -> Value {
 }
 
 /// The answer to one message, or None when it needs none. `run` does a
-/// command line and says what it printed and whether it worked.
-fn reply(line: &str, mut run: impl FnMut(Vec<String>) -> (String, bool)) -> Option<Value> {
+/// command line and says what it printed and whether it worked. `previewed`
+/// is what this conversation has seen a preview of: nothing else is cleaned.
+fn reply(
+    line: &str,
+    previewed: &mut HashSet<String>,
+    mut run: impl FnMut(Vec<String>) -> (String, bool),
+) -> Option<Value> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(failure(Value::Null, -32700, "That isn't JSON."));
     };
@@ -205,6 +211,24 @@ fn reply(line: &str, mut run: impl FnMut(Vec<String>) -> (String, bool)) -> Opti
             let empty = Arguments::new();
             let arguments = parameter("arguments").and_then(Value::as_object).unwrap_or(&empty);
             let (text, succeeded) = match (tool.command)(arguments) {
+                Ok(line) if tool.name == "clean" => {
+                    let paths: Vec<String> = line.iter().skip_while(|l| *l != "--").skip(1).cloned().collect();
+                    let is_confirmed = line.iter().take_while(|l| *l != "--").any(|l| l == "--yes");
+                    if is_confirmed && !paths.iter().all(|p| previewed.contains(p)) {
+                        ("Nothing was changed: these haven't been previewed yet. Call clean without confirm, show the person what it returns, and confirm once they agree.".into(), false)
+                    } else {
+                        let result = run(line);
+                        for path in paths {
+                            // Each preview is good for one cleanup.
+                            if is_confirmed {
+                                previewed.remove(&path);
+                            } else if result.1 {
+                                previewed.insert(path);
+                            }
+                        }
+                        result
+                    }
+                }
                 Ok(line) => run(line),
                 Err(problem) => (problem, false),
             };
@@ -218,12 +242,13 @@ fn reply(line: &str, mut run: impl FnMut(Vec<String>) -> (String, bool)) -> Opti
 /// overlap anyway.
 pub fn serve() -> Result<()> {
     let mut out = std::io::stdout();
+    let mut previewed = HashSet::new();
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(answer) = reply(&line, run_self) {
+        if let Some(answer) = reply(&line, &mut previewed, run_self) {
             writeln!(out, "{answer}")?;
             out.flush()?;
         }
@@ -250,7 +275,8 @@ mod tests {
 
     fn send(message: &str) -> (Option<Value>, Option<Vec<String>>) {
         let mut ran = None;
-        let answer = reply(message, |line| {
+        let mut previewed = HashSet::from(["/a", "C:/a"].map(String::from));
+        let answer = reply(message, &mut previewed, |line| {
             ran = Some(line);
             ("{}".into(), true)
         });
@@ -291,6 +317,25 @@ mod tests {
             |name: &str, hint: &str| tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].as_bool();
         assert_eq!(hint("list_cleanable", "readOnlyHint"), Some(true));
         assert_eq!((hint("clean", "readOnlyHint"), hint("clean", "destructiveHint")), (Some(false), Some(true)));
+    }
+
+    #[test]
+    fn nothing_is_cleaned_without_a_preview() {
+        let mut previewed = HashSet::new();
+        let path = if cfg!(windows) { "C:/x" } else { "/x" };
+        let mut clean = |confirm: bool| {
+            let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "clean", "arguments": {"paths": [path], "confirm": confirm}}});
+            let mut ran = false;
+            reply(&message.to_string(), &mut previewed, |_| {
+                ran = true;
+                ("{}".into(), true)
+            });
+            ran
+        };
+        assert!(!clean(true), "nobody saw a preview");
+        assert!(clean(false) && clean(true));
+        assert!(!clean(true), "one preview, one cleanup");
     }
 
     #[test]

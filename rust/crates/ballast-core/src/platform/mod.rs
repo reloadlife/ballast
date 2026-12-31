@@ -158,3 +158,23 @@ pub fn has_full_disk_access() -> bool {
     // Readable only by processes with Full Disk Access.
     !cfg!(target_os = "macos") || std::fs::File::open("/Library/Application Support/com.apple.TCC/TCC.db").is_ok()
 }
+
+/// Fails for `sudo ballast` with someone's own home folder: what it wrote
+/// there, their Trash included, would belong to root and lock them out.
+#[cfg(unix)]
+pub fn check_account() -> crate::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: takes no arguments and can't fail.
+    let user = unsafe { libc::geteuid() };
+    let owner = std::fs::metadata(crate::paths::home()).map_or(user, |m| m.uid());
+    if owner == user {
+        return Ok(());
+    }
+    Err(crate::Error::other(
+        "This home folder belongs to another account. Run Ballast as yourself, without sudo, so its files and the Trash stay yours.",
+    ))
+}
+#[cfg(not(unix))]
+pub fn check_account() -> crate::Result<()> {
+    Ok(())
+}

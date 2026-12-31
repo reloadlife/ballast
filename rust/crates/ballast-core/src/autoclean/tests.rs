@@ -172,7 +172,7 @@ impl Home {
         let settings = with_rule(on(ArtifactKind::RustTarget, 7));
         let job = Job::default();
         let last_change = Box::new(move |_: &str| newest);
-        let mut cleaning = Cleaning { cleaner, log: self.log(), dry_run, job: &job, last_change };
+        let cleaning = Cleaning { cleaner, log: self.log(), dry_run, job: &job, last_change };
         let (run, _, problem) = cleaning.clean(&due(artifacts, &settings, unix_now()));
         assert!(problem.is_none());
         run
@@ -235,7 +235,7 @@ fn an_open_app_or_a_cancel_stops_it() {
     let settings = with_rule(on(ArtifactKind::RustTarget, 7));
     let job = Job::default();
     job.cancel.set();
-    let mut cleaning = Cleaning {
+    let cleaning = Cleaning {
         cleaner: home.cleaner("none"),
         log: home.log(),
         dry_run: false,
@@ -253,7 +253,7 @@ fn it_stops_when_a_cleanup_cannot_be_logged() {
     home.write("file");
     let settings = with_rule(on(ArtifactKind::RustTarget, 7));
     let job = Job::default();
-    let mut cleaning = Cleaning {
+    let cleaning = Cleaning {
         cleaner: home.cleaner("none"),
         log: TrashLog::at(&join(&home.root, "file/log.json")),
         dry_run: false,

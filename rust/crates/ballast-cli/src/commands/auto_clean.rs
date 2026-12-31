@@ -118,6 +118,7 @@ impl Answer {
 }
 
 fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
+    platform::check_account()?;
     if scheduled {
         platform::run_in_background();
     }
@@ -152,7 +153,7 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
         if !output.json {
             show_run(&run, false, output)?;
         }
-        if !person::agrees(&question(&run, &settings))? {
+        if !agrees_to(&run, &settings)? {
             println!("Nothing was changed.");
             return Ok(());
         }
@@ -176,16 +177,13 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
     Ok(())
 }
 
-fn question(run: &Run, settings: &Settings) -> String {
+fn agrees_to(run: &Run, settings: &Settings) -> Result<bool> {
     let forever = run.cleaned().filter(|e| settings.rule(e.kind).permanent).count();
-    let what = format!("Clean {}?", folders(run.cleaned().count()));
-    match forever {
-        0 => format!("{what} They go to the Trash."),
-        n => format!(
-            "{what} {} deleted for good, by your rules.",
-            if n == 1 { "1 is".into() } else { format!("{n} are") }
-        ),
+    if forever == 0 {
+        return person::agrees(&format!("Move {} to the Trash?", folders(run.cleaned().count())));
     }
+    println!("By your rules {} would be deleted, not moved to the Trash.", folders(forever));
+    person::types("delete")
 }
 
 fn folders(count: usize) -> String {
@@ -327,15 +325,19 @@ fn kind(name: &str) -> Result<ArtifactKind> {
 
 fn change_rules(change: &Change) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let kinds = change.kinds.iter().map(|k| kind(k)).collect::<Result<Vec<_>>>()?;
     if let Some(days) = change.days.filter(|d| !DAY_CHOICES.contains(d)) {
         return Err(Error::other(format!("{days} days isn't a choice: it's 1, 3, 7, 14, 30 or 90.")));
     }
-    if change.permanently
-        && !person::agrees("These folders would be deleted without a way back, with nobody watching. Do it?")?
-    {
-        println!("Nothing was changed.");
-        return Ok(());
+    if change.permanently {
+        println!("These folders would be deleted with nobody watching.");
+        for kind in &kinds {
+            if !person::types(kind.key())? {
+                println!("Nothing was changed.");
+                return Ok(());
+            }
+        }
     }
     let settings = Settings::change(|settings| {
         for kind in &kinds {
@@ -365,6 +367,7 @@ fn change_rules(change: &Change) -> Result<()> {
 
 fn schedule_daily(on: bool) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     if on && !Settings::load()?.any_enabled() {
         return Err(Error::other(
             "Turn on a rule first, such as `ballast auto-clean rules nodeModules --on --days 30`.",
