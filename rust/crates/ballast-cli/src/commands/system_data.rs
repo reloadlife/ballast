@@ -36,7 +36,7 @@ pub fn run(output: &Output) -> Result<()> {
         }
         let copies = a.report.snapshots.iter().filter(|s| system_data::is_time_machine(s)).count();
         if copies > 0 {
-            println!("Time Machine keeps {copies} local snapshots. macOS removes them when it needs the space.");
+            println!("Time Machine keeps {copies} local snapshots. macOS removes them when it needs the space; `ballast thin-snapshots` does now.");
         }
         if a.report.purgeable > 0 {
             println!("macOS can free {} by itself.", format::bytes(a.report.purgeable));

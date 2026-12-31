@@ -161,6 +161,15 @@ fn is_plain_cache_name(component: &str) -> bool {
     is_cache_name(component) && !is_log_name(component)
 }
 
+/// The app `path` is inside of. The name alone doesn't make one: a project
+/// can be called "site.app", and an app's container "com.example.app".
+fn app_around(path: &str) -> Option<&str> {
+    let is_app = |folder: &&str| {
+        paths::extension(folder) == "app" && ["Contents", "Info.plist"].iter().any(|f| paths::exists(&join(folder, f)))
+    };
+    std::iter::successors(paths::parent(path), |p| paths::parent(p)).find(is_app)
+}
+
 /// Where IDEs on the IntelliJ platform keep every change to a file, commits
 /// or not. It's beside their caches, and nothing makes it again.
 const LOCAL_HISTORY: &str = "LocalHistory";
@@ -348,6 +357,12 @@ impl<'a> Rules<'a> {
         if verdict.stops() {
             return verdict;
         }
+        if let Some(app) = app_around(&resolved).or_else(|| app_around(&original)) {
+            return Safety::blocked(format!(
+                "Part of {}. Removing pieces of an app breaks it; remove the whole app instead.",
+                paths::name(app)
+            ));
+        }
         let is_ide = |part: &str| ["jetbrains", "androidstudio"].iter().any(|i| part.to_lowercase().contains(i));
         if resolved.split('/').any(|part| self.same(part, LOCAL_HISTORY)) && resolved.split('/').any(is_ide) {
             return Safety::blocked(
@@ -417,7 +432,7 @@ impl<'a> Rules<'a> {
                 "Runs `docker builder prune --all`: clears Docker and Buildx build caches. Images and volumes stay untouched.",
             ),
             _ if command.contains("lfs prune") => Safety::caution(
-                "Runs `git lfs prune --verify-remote`: removes old local Git LFS objects verified to exist on the remote. Unpushed objects stay untouched.",
+                "Runs `git lfs prune`: removes old local copies of big files. The remote is asked about each one first, those no commit uses any more too, and if it's missing any, nothing is removed.",
             ),
             _ if command.starts_with("ollama rm ") => Safety::caution(format!(
                 "Runs `{command}`: removes this Ollama model and frees any blobs no other model uses. Pull it again if you need it."
