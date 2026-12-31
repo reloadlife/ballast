@@ -3,6 +3,7 @@ mod explain;
 mod folder;
 mod list;
 mod mcp;
+mod person;
 mod scan;
 mod status;
 mod undo;

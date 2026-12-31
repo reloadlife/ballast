@@ -8,10 +8,10 @@ use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
 use ballast_core::scan::{self, Job};
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::{Error, Result, format, paths, platform, trash};
+use ballast_core::{Error, Result, format, paths, platform, readings, status, trash};
 use serde::Serialize;
 
-use super::{Session, absolute, scan::refresh_status};
+use super::{Session, absolute, person, scan::refresh_status};
 use crate::output::{Output, size};
 
 #[derive(clap::Args)]
@@ -25,6 +25,12 @@ pub struct Options {
     /// Do it, rather than show what would happen
     #[arg(long)]
     yes: bool,
+    /// Ask about each item that needs a look, at a terminal
+    #[arg(long, conflicts_with_all = ["safe", "yes"])]
+    review: bool,
+    /// Delete instead of moving to the Trash, which can't be undone
+    #[arg(long, requires = "review")]
+    permanently: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,13 +101,16 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         options.paths.iter().map(|p| absolute(p)).collect::<Result<_>>()?
     };
     let (items, mut refused) = pick(&asked, &list, Catalog::current());
+    if options.review {
+        return review(&asked, &list, options.permanently, &session);
+    }
     let (lines, next) = if options.yes {
         // Never beside an auto-clean, or another of these.
         let lock = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))?;
         let Some(_lock) = lock else {
             return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
         };
-        let outcomes = clean(&items, &session)?;
+        let outcomes = clean(&items, false, Origin::Agent, &session)?;
         refresh_status(&session)?;
         refused
             .extend(outcomes.iter().filter(|o| !o.succeeded()).map(|o| Line::new(&o.item.path, None, o.error.clone())));
@@ -138,11 +147,56 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     })
 }
 
-fn clean(items: &[PlanItem], session: &Session) -> Result<Vec<Outcome>> {
+/// A person at a terminal decides about each item: what needs a look, a
+/// tool's own command, the Trash itself. What's blocked or in use still can't
+/// go, and everything is checked again right before it does.
+fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Session) -> Result<()> {
+    person::required()?;
+    let mut items: Vec<PlanItem> = Vec::new();
+    for path in asked {
+        let Some(suggestion) = list.iter().find(|s| s.item.path == *path) else {
+            println!("Not on Ballast's list: {path}");
+            continue;
+        };
+        let mut item = suggestion.item.clone();
+        println!("\n{}  {}\n{}\n{}", format::bytes(item.bytes), item.path, item.safety.reason, item.action.summary());
+        if item.safety.stops() || items.iter().any(|i| i.path == item.path) {
+            continue;
+        }
+        let forever = item.action.is_always_permanent() || (permanently && !item.action.is_always_trashed());
+        let question = if forever { "This can't be undone. Do it?" } else { "Move it to the Trash?" };
+        if person::agrees(question)? {
+            item.included = true;
+            items.push(item);
+        }
+    }
+    if items.is_empty() {
+        println!("Nothing was changed.");
+        return Ok(());
+    }
+    let Some(_lock) = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))? else {
+        return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
+    };
+    let before = status::capacity().map(|c| c.free);
+    for outcome in clean(&items, permanently, Origin::Person, session)? {
+        let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
+        println!("{}: {result}", outcome.item.path);
+    }
+    refresh_status(session)?;
+    if let (Some(before), Some(after)) = (before, status::capacity().map(|c| c.free)) {
+        let freed = (after - before).max(0);
+        readings::record(after, Some(freed))?;
+        println!("{} freed. {} free now.", format::bytes(freed), format::bytes(after));
+    }
+    Ok(())
+}
+
+fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
     let mut cleaner = Cleaner::current(&session.preferences);
+    cleaner.permanently = permanently;
     let cancel = cleaner.cancel.clone();
     let log = TrashLog::default();
-    let mut record = CleanupRecord::new(false, Origin::Agent);
+    let mut record = CleanupRecord::new(permanently, origin);
     let mut problem = None;
     let outcomes = cleaner.clean(items, |item, outcome| {
         // Logged after every item, so a run stopped halfway can be undone.
@@ -160,7 +214,7 @@ fn clean(items: &[PlanItem], session: &Session) -> Result<Vec<Outcome>> {
     let full = platform::has_full_disk_access();
     let mut touched: Vec<String> = outcomes
         .iter()
-        .filter(|o| !o.moves.is_empty() && (full || o.note.is_none()))
+        .filter(|o| (o.succeeded() || !o.moves.is_empty()) && (full || o.note.is_none()))
         .map(|o| o.item.path.clone())
         .collect();
     if full && !touched.is_empty() {

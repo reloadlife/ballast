@@ -2,7 +2,8 @@ name: Rust
 
 on:
   push:
-    branches: [main]
+    # Parts of the Rust port are built on branches of their own.
+    branches: [main, "feat/rust-core-*"]
     paths: ["rust/**", "Sources/Ballast/Engine/**", ".github/workflows/rust.yml"]
   pull_request:
     paths: ["rust/**", "Sources/Ballast/Engine/**", ".github/workflows/rust.yml"]
