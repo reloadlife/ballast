@@ -38,7 +38,11 @@ def make_tree(root, files):
 def scan(binary, engine, root, scratch):
     index = os.path.join(scratch, "index", "index.sqlite")
     output = subprocess.run([binary, "--benchmark-scan", engine, root, index], check=True, capture_output=True, text=True)
-    return json.loads(output.stdout)
+    result = json.loads(output.stdout)
+    for phase in ("walk", "rows"):
+        for key, value in result.pop(phase).items():
+            result[f"{phase}.{key}"] = value
+    return result
 
 
 def purge():
@@ -57,6 +61,16 @@ def table(title, runs):
         swift, rust = (median[e][key] / size for e in ENGINES)
         ratio = f"{swift / rust:.1f}x less" if 0 < rust <= swift else f"{rust / max(swift, 1e-9):.1f}x more"
         print(f"| {name} | {swift:,.2f} {unit} | {rust:,.2f} {unit} | {ratio} |")
+    print("\n| Phase | Swift | Rust |\n|---|---:|---:|")
+    phases = [("Measuring", None, "walk."), ("Writing rows", "walk.", "rows."), ("Indexes and saving", "rows.", "")]
+    for name, before, until in phases:
+        cells = []
+        for engine in ENGINES:
+            took = lambda key: median[engine][until + key] - (median[engine][before + key] if before else 0)
+            cells.append(f"{took('seconds'):,.2f} s, {took('bytesWritten') / 1e6:,.1f} MB")
+        print(f"| {name} | {cells[0]} | {cells[1]} |")
+    sizes = [f"{median[e]['indexSize'] / 1e6:,.1f} MB" for e in ENGINES]
+    print(f"\nIndex: {sizes[0]} by Swift, {sizes[1]} by Rust. Swift writes rows while it measures.")
     spread = "; ".join(f"{e}: " + ", ".join(f"{r['seconds']:.2f}" for r in runs[e]) for e in ENGINES)
     print(f"\nEvery time, in seconds: {spread}")
     keys = ("folders", "files", "bytes")
