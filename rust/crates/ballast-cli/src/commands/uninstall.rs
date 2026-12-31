@@ -1,7 +1,9 @@
 use ballast_core::apps::unused::App;
 use ballast_core::cleaner::PlanItem;
+use ballast_core::programs::{Preview, Program, Programs};
 use ballast_core::reader::Reader;
-use ballast_core::{Error, Result};
+use ballast_core::text::plain;
+use ballast_core::{Error, Result, format, platform};
 
 use super::{Session, absolute, apps, clean, person};
 
@@ -14,8 +16,11 @@ pub struct Options {
 
 /// Only for someone at a terminal: an app's data is theirs to give up.
 pub fn run(options: &Options) -> Result<()> {
-    let installed = apps::installed()?;
     person::required()?;
+    if !cfg!(target_os = "macos") {
+        return programs(&options.apps);
+    }
+    let installed = apps::installed();
     let session = Session::new()?;
     let reader = Reader::startup().ok();
     let mut items: Vec<PlanItem> = Vec::new();
@@ -37,6 +42,86 @@ pub fn run(options: &Options) -> Result<()> {
         items.push(app.item(&session.rules));
     }
     clean::decide(items, false, &session, None)
+}
+
+/// On Linux and Windows, by what installed them. That can't be undone, so
+/// each is typed out.
+fn programs(asked: &[String]) -> Result<()> {
+    platform::check_account()?;
+    let programs = Programs::current();
+    let listing = programs.list(None);
+    for asked in asked {
+        let program: &Program = match listing.find(asked).as_slice() {
+            [program] => program,
+            [] => {
+                listing.problems.iter().for_each(|p| println!("{}", plain(p)));
+                return Err(Error::other(format!(
+                    "No installed app is called {}. See `ballast apps --all`.",
+                    plain(asked)
+                )));
+            }
+            several => {
+                let names: Vec<String> =
+                    several.iter().map(|p| format!("{} ({} {})", p.id, p.source.word(), p.version)).collect();
+                return Err(Error::other(plain(&format!(
+                    "Several apps are called that, and Ballast won't pick one: {}",
+                    names.join(", ")
+                ))));
+            }
+        };
+        // Read once, now that there's something to judge.
+        let session = Session::new()?;
+        let preview = programs
+            .preview(program, &listing, &session.rules)
+            .map_err(|e| Error::other(plain(&format!("{} stays: {e}", program.name))))?;
+        show(&preview);
+        if preview.command.is_none() {
+            println!(
+                "Nothing here can ask for an administrator's password. Run it yourself: {}",
+                plain(&preview.by_hand)
+            );
+            continue;
+        }
+        if !person::types(&preview.confirmation)? {
+            println!("Nothing was changed.");
+            continue;
+        }
+        match programs.uninstall(&preview, &listing, &session.rules) {
+            Ok(removed) => println!("{}", plain(&removed.message)),
+            Err(Error::Cancelled) => {
+                println!("Nothing was changed: the administrator's password wasn't given.");
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        // Data is a separate question, and goes to the Trash.
+        if let Some(item) = programs.leftovers(program, &session.rules) {
+            clean::decide(vec![item], false, &session, None)?;
+        }
+    }
+    Ok(())
+}
+
+fn show(preview: &Preview) {
+    let program = &preview.program;
+    let size = program.bytes.map_or(String::new(), |b| format!(", {}", format::bytes(b)));
+    let title = format!("{} {}", program.name, program.version);
+    println!("\n{}", plain(&format!("{} ({}{size})", title.trim_end(), program.source.word())));
+    if !preview.removes.is_empty() {
+        println!("Uninstalls {}", plain(&preview.removes.join(", ")));
+    }
+    for also in &preview.also {
+        let app = also.app.as_ref().map_or(String::new(), |a| format!(" ({a})"));
+        println!("  and {}", plain(&format!("{}{app}", also.package)));
+    }
+    if !program.others.is_empty() {
+        println!("Apps in it: {}, {}", plain(&program.name), plain(&program.others.join(", ")));
+    }
+    preview.notes.iter().for_each(|note| println!("{}", plain(note)));
+    if let Some(command) = &preview.command {
+        println!("Runs: {}", plain(&command.join(" ")));
+    }
+    println!("It's removed for good, not to the Trash.");
 }
 
 fn find<'a>(asked: &str, installed: &'a [App]) -> Result<Vec<&'a App>> {
