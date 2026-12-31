@@ -54,6 +54,24 @@ Rules for changing it:
 - An IDE's `LocalHistory` is never a cache. On macOS this is stricter than the app's own rules.
 - What's in the Trash under a name may not be what was put there: check with `trash::is_from` before moving it back.
 
+## Settings changed while the Mac app is open
+
+The app reads two files once, when it starts, and keeps them in memory. Another process changing them, such as `ballast settings`, goes unnoticed, with two effects until the app is reopened:
+
+- **It acts on old settings.** A folder protected elsewhere isn't protected in the app's own cleanups.
+- **It writes old settings back.** Changing any one setting in the app saves all of them from memory.
+
+Both files are in `~/Library/Application Support/Ballast`:
+
+| File | Written by the app | Keys | Lock |
+|---|---|---|---|
+| `settings.json` | `Preferences.save()` | All of them. Changed from here: `protectedFolders`, `excludedFolders`, `staleMonths`, `deletePermanentlyByDefault`, `lowSpaceAlert`, `lowSpaceThresholdGB`, `highCPUAlert`, `highCPUThreshold`, `highMemoryAlert`, `highMemoryThreshold`, `highTempAlert`, `highTempThresholdC`, `vulnerabilityAlert`, `showRemovableDrives` | The app takes none; this core holds `settings.json.lock` while it reads, changes and writes |
+| `autoclean.json` | `AutoCleanSettings.save()` | `background`, and every rule in `rules`: `kind`, `enabled`, `days`, `permanent` | Both hold `autoclean.json.lock`, the app only while it writes |
+
+The app also drops keys and rules it doesn't know when it saves. `trash-log.json` isn't affected: it's read again under its lock before every change.
+
+**Noticing a change.** Every writer makes a new file and renames it over the old one, so a changed file has another identity. Keep the device, inode, modification time (with nanoseconds) and size from `stat` when reading or writing; if any differs later, someone else wrote it. One `stat` is enough at the moments that matter, with no watcher and no timer: when the app becomes active, right before it saves, and right before it cleans. Compare inside the lock when saving. A missing file means the defaults.
+
 ## Stages
 
 1. **Core and command line**, with every engine feature of the Mac app.

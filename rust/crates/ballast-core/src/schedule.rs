@@ -45,16 +45,6 @@ impl Task {
             Self::SpaceCheck => "Warns when free space runs low",
         }
     }
-    /// The name launchd knows it by.
-    fn label(self) -> String {
-        format!("dev.mamad.Ballast.{}", self.short_name())
-    }
-    fn unit(self, kind: &str) -> String {
-        format!("ballast-{}.{kind}", self.short_name())
-    }
-    fn task_name(self) -> String {
-        format!("Ballast {}", self.short_name())
-    }
 }
 
 type Tool<'a> = Box<dyn Fn(&[&str]) -> Result<String, String> + 'a>;
@@ -69,6 +59,8 @@ pub struct Scheduler<'a> {
     /// What the program needs to find the same folders as now.
     environment: Vec<(String, String)>,
     user: u32,
+    /// After the usual names; empty but for tests that use the real scheduler.
+    suffix: &'static str,
     tool: Tool<'a>,
 }
 
@@ -82,28 +74,34 @@ impl Scheduler<'static> {
         let program = std::env::current_exe()?;
         let program =
             paths::from_native(&program).ok_or_else(|| Error::other("Ballast's own path isn't valid text."))?;
-        let kept = |name: &str| std::env::var(name).ok().filter(|v| v.starts_with('/')).map(|v| (name.to_owned(), v));
-        let folder = match System::CURRENT {
-            System::Mac => join(paths::home(), "Library/LaunchAgents"),
-            _ => {
-                let config = kept("XDG_CONFIG_HOME").map_or_else(|| join(paths::home(), ".config"), |(_, path)| path);
-                join(&config, "systemd/user")
-            }
-        };
         Ok(Some(Self {
             system: System::CURRENT,
-            folder,
+            folder: folder(),
             logs: paths::logs_dir(),
             program: stable(program),
-            environment: kept("XDG_DATA_HOME").into_iter().collect(),
+            environment: kept("XDG_DATA_HOME").map(|v| ("XDG_DATA_HOME".to_owned(), v)).into_iter().collect(),
             user: platform::user_id(),
-            tool: Box::new(|line| {
-                let run = Run::new(line[0], line[1..].iter().copied()).environment(environment::diagnostics());
-                let output = run.output().map_err(|e| e.to_string())?;
-                if output.succeeded() { Ok(output.text()) } else { Err(output.tail()) }
-            }),
+            suffix: "",
+            tool: Box::new(run),
         }))
     }
+}
+
+fn kept(variable: &str) -> Option<String> {
+    std::env::var(variable).ok().filter(|v| v.starts_with('/'))
+}
+
+fn folder() -> String {
+    match System::CURRENT {
+        System::Mac => join(paths::home(), "Library/LaunchAgents"),
+        _ => join(&kept("XDG_CONFIG_HOME").unwrap_or_else(|| join(paths::home(), ".config")), "systemd/user"),
+    }
+}
+
+fn run(line: &[&str]) -> Result<String, String> {
+    let run = Run::new(line[0], line[1..].iter().copied()).environment(environment::diagnostics());
+    let output = run.output().map_err(|e| e.to_string())?;
+    if output.succeeded() { Ok(output.text()) } else { Err(output.tail()) }
 }
 
 /// A package manager's folder has the version in it and goes with the next
@@ -153,15 +151,26 @@ impl Scheduler<'_> {
         (self.tool)(line).map_err(|e| Error::other(format!("{} said: {e}", line[0])))
     }
 
+    /// The name launchd knows it by.
+    fn label(&self, task: Task) -> String {
+        format!("dev.mamad.Ballast.{}{}", task.short_name(), self.suffix)
+    }
+    fn unit(&self, task: Task, kind: &str) -> String {
+        format!("ballast-{}{}.{kind}", task.short_name(), self.suffix)
+    }
+    fn task_name(&self, task: Task) -> String {
+        format!("Ballast {}{}", task.short_name(), self.suffix)
+    }
+
     fn plist(&self, task: Task) -> String {
-        join(&self.folder, &format!("{}.plist", task.label()))
+        join(&self.folder, &format!("{}.plist", self.label(task)))
     }
 
     pub fn is_installed(&self, task: Task) -> bool {
         match self.system {
             System::Mac => paths::exists(&self.plist(task)),
-            System::Linux => paths::exists(&join(&self.folder, &task.unit("timer"))),
-            System::Windows => (self.tool)(&["schtasks", "/Query", "/TN", &task.task_name()]).is_ok(),
+            System::Linux => paths::exists(&join(&self.folder, &self.unit(task, "timer"))),
+            System::Windows => (self.tool)(&["schtasks", "/Query", "/TN", &self.task_name(task)]).is_ok(),
         }
     }
 
@@ -189,27 +198,27 @@ impl Scheduler<'_> {
                 remove(&self.plist(task))
             }
             System::Linux => {
-                let stopped = self.systemctl(&["disable", "--now", &task.unit("timer")]);
+                let stopped = self.systemctl(&["disable", "--now", &self.unit(task, "timer")]);
                 for kind in ["timer", "service"] {
-                    remove(&join(&self.folder, &task.unit(kind)))?;
+                    remove(&join(&self.folder, &self.unit(task, kind)))?;
                 }
                 stopped.and_then(|()| self.systemctl(&["daemon-reload"]))
             }
-            System::Windows => self.tell(&["schtasks", "/Delete", "/F", "/TN", &task.task_name()]).map(drop),
+            System::Windows => self.tell(&["schtasks", "/Delete", "/F", "/TN", &self.task_name(task)]).map(drop),
         }
     }
 
     // MARK: macOS
 
     fn service(&self, task: Task) -> String {
-        format!("gui/{}/{}", self.user, task.label())
+        format!("gui/{}/{}", self.user, self.label(task))
     }
 
     fn agent(&self, task: Task) -> Result<Vec<u8>> {
         use plist::Value;
         let mut agent = plist::Dictionary::new();
         let log = Value::from(join(&self.logs, &format!("{}.log", task.short_name())));
-        agent.insert("Label".into(), task.label().into());
+        agent.insert("Label".into(), self.label(task).into());
         agent.insert("LowPriorityIO".into(), true.into());
         agent.insert("Nice".into(), 10.into());
         agent.insert("ProcessType".into(), "Background".into());
@@ -299,7 +308,7 @@ impl Scheduler<'_> {
         };
         let timer =
             format!("[Unit]\nDescription={}\n\n[Timer]\n{times}\n[Install]\nWantedBy=timers.target\n", task.about());
-        [(task.unit("service"), service), (task.unit("timer"), timer)]
+        [(self.unit(task, "service"), service), (self.unit(task, "timer"), timer)]
     }
 
     fn install_timer(&self, task: Task) -> Result<()> {
@@ -307,14 +316,14 @@ impl Scheduler<'_> {
         for (name, text) in self.units(task) {
             changed |= write(&join(&self.folder, &name), text.as_bytes())?;
         }
-        let timer = task.unit("timer");
+        let timer = self.unit(task, "timer");
         if !changed && self.systemctl(&["is-active", "--quiet", &timer]).is_ok() {
             return Ok(());
         }
         let started = self.systemctl(&["daemon-reload"]).and_then(|()| self.systemctl(&["enable", "--now", &timer]));
         started.inspect_err(|_| {
             for kind in ["timer", "service"] {
-                let _ = remove(&join(&self.folder, &task.unit(kind)));
+                let _ = remove(&join(&self.folder, &self.unit(task, kind)));
             }
         })
     }
@@ -361,7 +370,7 @@ impl Scheduler<'_> {
         bytes.extend(self.task_xml(task).encode_utf16().flat_map(u16::to_le_bytes));
         storage::write_atomic(&file, &bytes)?;
         let native = file.replace('/', "\\");
-        let made = self.tell(&["schtasks", "/Create", "/F", "/TN", &task.task_name(), "/XML", &native]);
+        let made = self.tell(&["schtasks", "/Create", "/F", "/TN", &self.task_name(task), "/XML", &native]);
         remove(&file)?;
         made.map(drop)
     }
