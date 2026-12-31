@@ -61,6 +61,6 @@ Rules for changing it:
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
 - **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
-- **When an app was installed** is taken from when its folder last changed hands on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
+- **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
 - **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.

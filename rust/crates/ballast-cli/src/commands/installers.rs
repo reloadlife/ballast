@@ -67,6 +67,10 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             let mounted = if line.mounted == Some(true) { "  mounted: eject it first" } else { "" };
             println!("{}  {}{app}{mounted}", size(line.bytes), line.path);
         }
-        println!("{} in {} installers. --review asks about each.", a.size, a.installers.len());
+        match a.installers.len() {
+            0 => println!("No installers in Downloads, Desktop or Documents."),
+            1 => println!("--review asks whether to move it to the Trash."),
+            count => println!("{} in {count} installers. --review asks about each.", a.size),
+        }
     })
 }

@@ -252,12 +252,11 @@ fn parts(
     let is_there = paths::is_inside(home, accounts);
     let others = size(accounts) - if is_there { own } else { 0 };
     if others > FLOOR && overview.home.is_some() {
-        let detail = if system == System::Mac {
-            "Other accounts on this Mac and /Users/Shared."
-        } else {
-            "Other accounts on this computer."
+        let (name, detail) = match system {
+            System::Mac => ("Other users & Shared", "Other accounts on this Mac and /Users/Shared."),
+            _ => ("Other users", "Other accounts on this computer, and what they share."),
         };
-        folders.push(part("Other users & Shared", detail, others, Some(accounts)));
+        folders.push(part(name, detail, others, Some(accounts)));
     }
     let rest = overview.root.total - own - others.max(0) - apps - measured;
     if rest > REST_FLOOR {
@@ -348,7 +347,7 @@ mod tests {
         let report =
             parts(&overview(75 * GB, 40 * GB, "opt", 0), size, System::Linux, "/root", 75 * GB, &Volumes::default());
         let names: Vec<(&str, i64)> = report.folders.iter().map(|p| (p.name.as_str(), p.bytes / GB)).collect();
-        assert_eq!((names, report.total), (vec![("Installed software", 10), ("Other users & Shared", 5)], 15 * GB));
+        assert_eq!((names, report.total), (vec![("Installed software", 10), ("Other users", 5)], 15 * GB));
     }
 
     #[test]
