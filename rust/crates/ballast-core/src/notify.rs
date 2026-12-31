@@ -1,5 +1,7 @@
 //! A notification from a run nobody is watching.
 
+use std::time::Duration;
+
 use crate::command::{CommandError, Run, environment};
 use crate::system::System;
 use crate::{Error, Result};
@@ -75,7 +77,10 @@ fn ways(system: System, title: &str, body: &str) -> Vec<Run> {
         System::Windows => {
             variables.insert("BALLAST_TITLE".into(), title.into());
             variables.insert("BALLAST_BODY".into(), body.into());
-            vec![run("powershell", &["-NoProfile", "-NonInteractive", "-Command", TOAST])]
+            // The first one after a start wakes Windows' notification service,
+            // which took over 30 seconds on a busy machine.
+            let show = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", TOAST]);
+            vec![show.timeout(Duration::from_secs(120))]
         }
     };
     runs.into_iter().map(|r| r.environment(variables.clone())).collect()
