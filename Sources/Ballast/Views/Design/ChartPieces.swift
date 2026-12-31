@@ -37,9 +37,8 @@ extension ChartSection where Trailing == EmptyView {
 
 // MARK: Empty and all-clear
 
-/// An empty or all-clear state on open water: a symbol inside a few still
-/// contour rings, a plain title, one sentence that teaches what to do
-/// next, and an optional action. "Nothing to clean right now".
+/// An empty or all-clear state: a symbol, a plain title, one sentence that
+/// teaches what to do next, and an optional action. "Nothing to clean right now".
 struct EmptyChart<Action: View>: View {
     let symbol: String
     let title: String
@@ -48,14 +47,10 @@ struct EmptyChart<Action: View>: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ZStack {
-                ContourRings()
-                    .frame(width: 132, height: 96)
-                Image(systemName: symbol)
-                    .font(.system(size: 30, weight: .regular))
-                    .foregroundStyle(Theme.sea)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: symbol)
+                .font(.system(size: 34, weight: .regular))
+                .foregroundStyle(Theme.sea)
+                .accessibilityHidden(true)
             VStack(spacing: 6) {
                 Text(title)
                     .font(.title3.weight(.semibold))
@@ -78,37 +73,6 @@ extension EmptyChart where Action == EmptyView {
         self.init(symbol: symbol, title: title, message: message) { EmptyView() }
     }
 }
-
-/// A few nested, slightly irregular contour loops, like a sounding on a
-/// chart. Static: drawn once per size.
-private struct ContourRings: View {
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let hairline = 1 / max(displayScale, 1)
-            for ring in 1...3 {
-                let scale = CGFloat(ring) / 3
-                var path = Path()
-                let steps = 72
-                for step in 0...steps {
-                    let angle = Double(step) / Double(steps) * 2 * .pi
-                    let wobble = 1 + 0.06 * sin(angle * 3 + Double(ring)) + 0.03 * cos(angle * 5)
-                    let point = CGPoint(x: center.x + cos(angle) * size.width / 2 * scale * wobble,
-                                        y: center.y + sin(angle) * size.height / 2 * scale * wobble)
-                    step == 0 ? path.move(to: point) : path.addLine(to: point)
-                }
-                path.closeSubpath()
-                context.stroke(path, with: .color(Theme.contour), lineWidth: ring == 3 ? hairline : hairline * 1.5)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: Background contours
 
 // MARK: Loading
 

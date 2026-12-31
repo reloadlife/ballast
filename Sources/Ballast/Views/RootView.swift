@@ -53,6 +53,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     case growth = "Growth"
     case performance = "Performance"
     case health = "Health"
+    case phone = "iPhone"
     case projects = "Projects"
     case tools = "Tools"
 
@@ -62,7 +63,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     static let groups: [(name: String?, screens: [Screen])] = [
         (nil, [.home]),
         ("Storage", [.cleanup, .disk, .files, .growth]),
-        ("This Mac", [.performance, .health]),
+        ("Mac and iPhone", [.performance, .health, .phone]),
         ("Developer", [.projects, .tools]),
     ]
 
@@ -75,6 +76,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .growth: "chart.line.uptrend.xyaxis"
         case .performance: "gauge.with.dots.needle.50percent"
         case .health: "heart.text.square"
+        case .phone: "iphone"
         case .projects: "folder"
         case .tools: "shippingbox"
         }
@@ -95,6 +97,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .performance: .activity
         case .cleanup: .cleanup
         case .health: .macChecks
+        case .phone: .iPhone
         }
     }
 }
@@ -190,7 +193,10 @@ struct RootView: View {
             Text("Ballast deletes its index of this drive. Nothing on the drive is touched; scan it again to see it here.")
         }
         .modifier(DropRelay(model: model))
-        .task { await model.start() }
+        .task {
+            PhoneModel.shared.start()
+            await model.start()
+        }
         .onChange(of: current.telemetryID, initial: true) { _, screen in
             model.telemetry.recordOncePerRun(.screenOpened(screen))
         }
@@ -229,6 +235,7 @@ struct RootView: View {
             case .growth: GrewView(model: model, explore: explore)
             case .performance: SystemMonitorView(model: model)
             case .health: HealthView()
+            case .phone: PhonePage(explore: explore)
             case .projects: ProjectsView(model: model, explore: explore)
             case .tools: ToolsView(model: model, explore: explore)
             }
@@ -308,6 +315,7 @@ private struct StatusSubtitle: ViewModifier {
         case .cleanup: return "Tick what can go"
         case .health: return "Drive, security and package vulnerabilities"
         case .performance, .projects, .tools: return ""
+        case .phone: return PhoneModel.shared.status.name ?? "Not connected"
         case .home: return model.statusLine(for: .startup)
         case .disk, .files, .growth: break
         }
@@ -515,6 +523,9 @@ private struct SidebarRow: View {
                 Image(systemName: screen.symbol).frame(width: 20)
                 Text(screen.rawValue)
                 Spacer(minLength: 4)
+                if screen == .phone, let name = PhoneModel.shared.status.name {
+                    Circle().fill(isSelected ? Theme.onInk : Theme.sea).frame(width: 7, height: 7).accessibilityLabel("\(name) is connected")
+                }
                 if count > 0 {
                     Text(count, format: .number)
                         .font(.callout.weight(.semibold))

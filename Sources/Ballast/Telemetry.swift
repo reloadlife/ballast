@@ -184,6 +184,7 @@ enum CleanSource: String, TelemetryToken {
 enum ScreenID: String, TelemetryToken {
     case home, space, projects, activity, cleanup
     case macChecks = "mac_checks"
+    case iPhone = "iphone"
 }
 
 /// What someone did with one of Home's findings.

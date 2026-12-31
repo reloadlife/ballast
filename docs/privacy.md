@@ -14,7 +14,7 @@ Ballast’s disk indexing, cleanup, and local health checks run on your Mac. The
 | `widget_installed` | A widget size appears on the desktop (once per size) | small, medium or large |
 | `settings_changed` | A setting changes | which setting, and the new value only for switches and fixed choices (never folder lists or rules) |
 | `feature_used` | Once per run: search, export, Find Duplicates, scanning another disk, What grew, Quick Look, Ask | which feature, never what was typed |
-| `screen_opened` | A screen is opened (once per screen per run) | Home, storage pages (Disk, Big Files, Growth), developer pages (Projects, Tools), Performance, Clean Up, Health |
+| `screen_opened` | A screen is opened (once per screen per run) | Home, storage pages (Disk, Big Files, Growth), developer pages (Projects, Tools), Performance, Clean Up, Health, iPhone |
 | `finding_acted_on` | You act on one of Home's findings or put it off (once per kind per run) | the kind of finding from a fixed list, never what it names, and which of the two |
 
 Every event also carries a random identifier made when sharing started, Ballast's version and build, the macOS version (major.minor), Apple silicon or Intel, your language code ("en"), whether Full Disk Access is on, and the startup disk's size rounded to a common size ("512 GB"). Sizes, durations and counts are ranges ("1-10 GB", "10K-100K"). Paths, file, folder and app names, bundle identifiers, user and computer names, serial numbers and exact byte counts are never sent: every value is from a fixed list, a boolean or a version number, and anything else is dropped before it's queued.
