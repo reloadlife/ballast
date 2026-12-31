@@ -44,6 +44,9 @@ struct Preferences: Codable, Equatable, Sendable {
     var vulnerabilityAlert = true
     /// USB drives, SD cards and disk images in the sidebar's Disks section.
     var showRemovableDrives = true
+    /// Parts of the work the Rust engine does instead of this one, by
+    /// `RustEngine.Part` name. Not in Settings: it's being tried out.
+    var rustEngine: [String] = []
 
     static let staleChoices = [3, 6, 12, 24]
     static let lowSpaceChoices = [5, 10, 20, 50, 100]
@@ -80,6 +83,7 @@ struct Preferences: Codable, Equatable, Sendable {
         highTempThresholdC = try c.decodeIfPresent(Int.self, forKey: .highTempThresholdC) ?? defaults.highTempThresholdC
         vulnerabilityAlert = try c.decodeIfPresent(Bool.self, forKey: .vulnerabilityAlert) ?? defaults.vulnerabilityAlert
         showRemovableDrives = try c.decodeIfPresent(Bool.self, forKey: .showRemovableDrives) ?? defaults.showRemovableDrives
+        rustEngine = try c.decodeIfPresent([String].self, forKey: .rustEngine) ?? defaults.rustEngine
     }
 
     private static var url: URL { URL(fileURLWithPath: Paths.supportDir + "/settings.json") }

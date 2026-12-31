@@ -3,12 +3,15 @@
 Issues and pull requests are welcome. A good first contribution is teaching [`ArtifactKind`](Sources/Ballast/Engine/ArtifactKind.swift) another kind of build folder: a name plus the marker file that proves it. The marker can sit beside the folder (`Cargo.toml`, any `*.csproj`), inside it (`pyvenv.cfg`, `CACHEDIR.TAG`, `lcov.info`), or, for a folder inside another one like `Carthage/Build`, in the project two levels up. Add a case to the table in `AutoCleanTests.swift`, which checks every kind with and without its marker. Please add a test for anything that touches the safety rules.
 
 ```sh
+./scripts/build-rust.sh    # the Rust engine; again after changing rust/
 swift build && swift test
 ```
 
+Part of the engine is [moving to Rust](docs/rust-core.md), so building the app needs [Rust](https://rustup.rs) beside Xcode.
+
 ## Building
 
-Or build it yourself (needs Xcode 27 on macOS 26 or later for the Shortcuts actions; with an older Xcode, `bundle.sh` warns and builds without them):
+Or build it yourself (needs [Rust](https://rustup.rs), and Xcode 27 on macOS 26 or later for the Shortcuts actions; with an older Xcode, `bundle.sh` warns and builds without them):
 
 ```sh
 git clone https://github.com/reloadlife/ballast.git

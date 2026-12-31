@@ -55,10 +55,9 @@ jobs:
           workspaces: rust
       - name: Build both
         run: |
-          cargo build --release --locked --example parity &
-          rust=$!
+          ../scripts/build-rust.sh
+          cargo build --release --locked --example parity
           (cd .. && swift build -c release --product Ballast)
-          wait $rust
       - name: Compare
         run: |
           app="$(cd .. && swift build -c release --show-bin-path)/Ballast"

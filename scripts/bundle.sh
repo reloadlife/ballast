@@ -46,6 +46,9 @@ if [ -n "$POSTHOG_API_KEY" ]; then
     fi
 fi
 
+# The engine the app links, first.
+./scripts/build-rust.sh
+
 # Builds both products: the app and its widget extension. The Shortcuts
 # actions need SwiftPM's Swift Build backend (the default in Xcode 27's
 # Swift 6.4, which has no other): it keeps the compiler's const values and

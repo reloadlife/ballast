@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/rust-core-mac"]
   pull_request:
   workflow_dispatch:
 
@@ -28,6 +28,13 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the Rust engine
+        run: ./scripts/build-rust.sh
 
       - name: Build (debug)
         run: swift build

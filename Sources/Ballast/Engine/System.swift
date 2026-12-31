@@ -148,8 +148,13 @@ enum Access {
 
 final class CancelFlag: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: false)
+    /// The same flag for the Rust engine, which checks its own.
+    let rust = RustEngine.Cancel()
     var isSet: Bool { state.withLock { $0 } }
-    func set() { state.withLock { $0 = true } }
+    func set() {
+        state.withLock { $0 = true }
+        rust.set()
+    }
 }
 
 /// Lets progress through a few times a second, from any thread.
