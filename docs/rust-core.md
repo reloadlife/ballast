@@ -88,21 +88,11 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 
 ## Settings changed while the Mac app is open
 
-The app reads two files once, when it starts, and keeps them in memory. Another process changing them, such as `ballast settings`, goes unnoticed, with two effects until the app is reopened:
+`ballast settings` and `ballast auto-clean` change the same `settings.json` and `autoclean.json` the app has in memory. The app takes such a change in when it comes to the front, before it cleans, and whenever the engine asks for a setting (`SharedSettings.swift`):
 
-- **It acts on old settings.** A folder protected elsewhere isn't protected in the app's own cleanups.
-- **It writes old settings back.** Changing any one setting in the app saves all of them from memory.
-
-Both files are in `~/Library/Application Support/Ballast`:
-
-| File | Written by the app | Keys | Lock |
-|---|---|---|---|
-| `settings.json` | `Preferences.save()` | All of them. Changed from here: `protectedFolders`, `excludedFolders`, `staleMonths`, `deletePermanentlyByDefault`, `lowSpaceAlert`, `lowSpaceThresholdGB`, `highCPUAlert`, `highCPUThreshold`, `highMemoryAlert`, `highMemoryThreshold`, `highTempAlert`, `highTempThresholdC`, `vulnerabilityAlert`, `showRemovableDrives` | The app takes none; this core holds `settings.json.lock` while it reads, changes and writes |
-| `autoclean.json` | `AutoCleanSettings.save()` | `background`, and every rule in `rules`: `kind`, `enabled`, `days`, `permanent` | Both hold `autoclean.json.lock`, the app only while it writes |
-
-The app also drops keys and rules it doesn't know when it saves. `trash-log.json` isn't affected: it's read again under its lock before every change.
-
-**Noticing a change.** Every writer makes a new file and renames it over the old one, so a changed file has another identity. Keep the device, inode, modification time (with nanoseconds) and size from `stat` when reading or writing; if any differs later, someone else wrote it. One `stat` is enough at the moments that matter, with no watcher and no timer: when the app becomes active, right before it saves, and right before it cleans. Compare inside the lock when saving. A missing file means the defaults.
+- **Noticing:** every writer replaces the file, so a changed one has another inode, size or date. That's one `stat` when the settings are used, with no watcher and no timer.
+- **Saving:** only what was changed in the app is written, over what the file holds now, under the file's lock (`settings.json.lock`, `autoclean.json.lock`). Auto-clean's rules count one by one. Keys and rules it doesn't know stay.
+- **A file that can't be read** changes nothing: the folders protected so far stay protected. Saving over it keeps a copy as `….unreadable.json`.
 
 ## Stages
 

@@ -158,6 +158,7 @@ extension RustEngine {
     static let onlyInRust = [
         "Your IDE's Local History", "Holds an IDE's Local History",
         "Logs. Most can go, but some programs, chats above all", "Removing pieces of an app breaks it",
+        ": a command in ~/.local/bin starts ",
         // The Rust engine's own command, which asks about more files.
         "Runs `git lfs prune`: removes old local copies",
     ]
