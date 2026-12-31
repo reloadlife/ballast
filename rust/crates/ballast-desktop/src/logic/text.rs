@@ -31,7 +31,11 @@ pub fn path(path: &str) -> String {
 /// When something changed. 1970 and 1980 are how package managers and
 /// archives say "unknown".
 pub fn changed(unix: i64) -> String {
-    if unix < 631_152_000 { "—".into() } else { ballast_core::dates::ago(unix) }
+    known(unix).map_or("—".into(), ballast_core::dates::ago)
+}
+
+pub fn known(unix: i64) -> Option<i64> {
+    Some(unix).filter(|at| *at >= 631_152_000)
 }
 
 #[cfg(test)]

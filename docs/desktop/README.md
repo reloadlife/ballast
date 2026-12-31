@@ -1,0 +1,71 @@
+# Ballast for Linux and Windows
+
+The app in `rust/crates/ballast-desktop`, made with [GPUI](https://github.com/zed-industries/gpui) on top of the same engine as the `ballast` command. The Mac keeps its SwiftUI app.
+
+| | |
+|---|---|
+| ![Home](home-light.png) | ![Clean Up](clean-up-dark.png) |
+| ![Explorer](explorer-light.png) | ![Duplicates](duplicates-dark.png) |
+
+Every page, in light and dark, is in this folder.
+
+## What it does
+
+| Page | |
+|---|---|
+| Home | Free space, what fills the disk, and what's worth doing about it |
+| Clean Up | Everything that could go, with a verdict and a reason; tick, confirm once, see what came back, Put Back |
+| Explorer | Folders with their sizes, as a map and a list; search; the largest files |
+| What Grew | Folders that grew since yesterday, last week or last month |
+| Duplicates | Large files with the same contents; pick the copy that stays |
+| Drives | Other drives, each with an index of its own, and the build folders on them |
+| History | The last 20 cleanups, with Put Back |
+| Projects | Repositories, what their builds take, and extra Git worktrees |
+| Homebrew | Installed packages, updates and uninstalling, where Homebrew is installed |
+| Performance | Processor, memory, disk, network and the busiest apps, measured only while you look |
+| Health | What the system says about its drives and its security; known vulnerabilities, asked online only after a yes each time |
+| Settings | Protected and excluded folders, the low-space warning, cleaning on its own, light or dark |
+
+The app removes nothing itself. Everything goes through the engine's `Cleaner`, to the Trash unless you choose otherwise, and is written to the history item by item. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
+
+## Keys
+
+| | |
+|---|---|
+| Ctrl+1 … Ctrl+9 | Open a page |
+| Ctrl+F | Search: in Clean Up there, elsewhere in the Explorer |
+| Ctrl+R, F5 | Scan again |
+| Ctrl+, | Settings |
+| Tab, Shift+Tab | Move between controls |
+| Arrows, Enter, Backspace | Move in the sidebar and the Explorer |
+| Esc | Close a question without answering it |
+| Ctrl+Q | Quit; a cleanup finishes its item first |
+
+## What it costs
+
+Measured on Linux with software rendering, release build, on a disk with 24 suggestions:
+
+| | |
+|---|---|
+| Window on screen | about 0.2 s |
+| Idle, Wayland | 0.02% of one core |
+| Idle, X11 | 0.47% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
+| Memory | about 76 MB of its own; 206 MB resident with the software renderer and its libraries |
+| Performance page, X11 | 1.4% of one core while it is open and in front |
+| Program | 38 MB; the .deb is 11 MB |
+
+Nothing in it is animated. It redraws when something changed, reads the index only when asked, and starts no timers but the one on the Performance page, which stops when you leave the page or the window.
+
+## Building
+
+Linux needs a Vulkan driver to run, and these to build: `libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev`.
+
+```sh
+cd rust
+cargo run -p ballast-desktop --release
+crates/ballast-desktop/packaging/linux/package.sh target/release/ballast-desktop out   # a tarball and a .deb
+```
+
+The "Rust" workflow builds the Linux packages and a Windows zip for every push and keeps them for 14 days. `rust/crates/ballast-desktop/LICENSES.md` lists what's in it from others.
+
+A page is one file in `src/pages` with a `PAGE`, and its line in `src/pages/mod.rs`. What it decides and says belongs in `src/logic`, which has no GPUI in it and is tested.

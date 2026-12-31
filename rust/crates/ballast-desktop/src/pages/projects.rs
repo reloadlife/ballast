@@ -169,8 +169,8 @@ impl Projects {
         };
         let path = project.path.clone();
         let id = |what: &str| gpui::ElementId::Name(format!("{what}:{path}").into());
-        let changed =
-            project.changed.map_or("last change not known".to_owned(), |c| format!("changed {}", dates::ago(c)));
+        let changed = project.changed.and_then(text::known);
+        let changed = changed.map_or("last change not known".to_owned(), |c| format!("changed {}", dates::ago(c)));
         let has_builds = !project.folders.is_empty();
         let kinds = plural(project.folders.len(), "build folder");
         let note = if has_builds { format!("{kinds} · {changed}") } else { changed };
