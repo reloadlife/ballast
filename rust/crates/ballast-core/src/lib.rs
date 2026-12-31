@@ -27,6 +27,7 @@ pub mod history;
 pub mod index;
 pub mod installers;
 pub mod knowledge;
+pub mod lfs;
 pub mod locks;
 pub mod low_space;
 pub mod media;

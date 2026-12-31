@@ -443,6 +443,11 @@ impl<'a> Cleaner<'a> {
         if command.starts_with("docker ") && !crate::docker::is_local_context() {
             return Err("Active Docker context points to a remote host. Switch to a local context (`docker context use default` or `orbstack`) before pruning.".into());
         }
+        if let Some(repository) = item.path.strip_suffix("/.git/lfs/objects").filter(|_| command.contains("lfs prune"))
+            && !(crate::lfs::is_installed() && crate::lfs::is_harmless(repository))
+        {
+            return Err("This repository's settings changed, or Git LFS did. Look at the list again.".into());
+        }
         commands::run(command, &self.cancel)
     }
 

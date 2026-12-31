@@ -69,7 +69,9 @@ Rules for changing it:
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
-- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
+- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings could, `ollama rm` with a remote `OLLAMA_HOST`.
+- **`git lfs prune` checks every object with the server**, those no commit uses any more too: otherwise it deletes the only copy of a file that was committed, amended away and never uploaded. It's offered only when Git LFS can do that and every setting of the repository is on a short list of harmless ones.
+- **Anything inside an app stays**, wherever the app is, not just in /Applications.
 - **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
 - **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs).
 - **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
