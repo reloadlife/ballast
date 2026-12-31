@@ -196,6 +196,49 @@ fn a_repositorys_config_never_runs_commands() {
     assert!(!paths::exists(&marker), "something in the repository's config ran");
 }
 
+/// The same however the repository spells it.
+#[test]
+fn no_way_of_writing_a_config_gets_a_command_run() {
+    let ways: [(&str, &str); 5] = [
+        ("config", "[filter \"evil\"]\n\tprocess = CMD\n\trequired = true\n"),
+        ("config", "[FILTER.evil]\n\tclean = CMD\n\trequired\n[credential]\n\thelper = !CMD\n"),
+        ("config", "[include]\n\tpath = more\n"),
+        ("config.worktree", "[filter \"evil\"]\n\tclean = CMD\n"),
+        ("config.worktree", "[core]\n\tfsmonitor = CMD\n\thooksPath = ../../../../hooks\n"),
+    ];
+    for (file, text) in ways {
+        let test = Repository::new();
+        let (marker, side) = (test.path("ran"), test.path("work/side"));
+        test.write("main/.gitattributes", "tracked filter=evil\n");
+        test.commit(&test.main);
+        test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &side]);
+        test.git(&test.main, &["config", "extensions.worktreeConfig", "true"]);
+        let command = format!("\"touch '{marker}'; cat\"");
+        let text = text.replace("!CMD", &format!("\"!touch '{marker}'\"")).replace("CMD", &command);
+        test.write("main/.git/more", &format!("[filter \"evil\"]\n\tclean = {command}\n"));
+        let place = if file == "config" { "main/.git/config" } else { "main/.git/worktrees/side/config.worktree" };
+        let old = std::fs::read_to_string(test.path(place)).unwrap_or_default();
+        test.write(place, &format!("{old}\n{text}"));
+        let file = std::fs::File::options().write(true).open(join(&side, "tracked")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(90)).unwrap();
+        drop(file);
+        // It may fail: only whether the command ran matters.
+        Command::new("git").args(["-C", &side, "--no-optional-locks", "status"]).output().unwrap();
+        assert!(paths::exists(&marker), "the trap itself must work: {text}");
+        std::fs::remove_file(&marker).unwrap();
+
+        let (git, rules) = (Git::default(), rules(&test));
+        let tree = test.worktree("work/side");
+        let verdict = git.check(&tree, &rules);
+        git.pushed(&tree);
+        let _ = git.build_folders(&tree);
+        if matches!(verdict, Ok(None)) {
+            git.remove(&tree, &test.main, &rules).unwrap();
+        }
+        assert!(!paths::exists(&marker), "ran: {text}");
+    }
+}
+
 /// A missing object makes Git ask a partial clone's remote for it, over
 /// whatever command the repository names for ssh.
 #[test]
