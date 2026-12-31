@@ -3,8 +3,6 @@
 
 use std::collections::HashMap;
 
-use serde_json::json;
-
 use super::registry::{Data, Entry, Registry};
 use super::*;
 
@@ -175,6 +173,17 @@ fn an_uninstall_command_is_the_apps_own_program() {
 }
 
 #[test]
+fn a_manifest_names_what_the_start_menu_shows() {
+    let text = "<Package><Properties><Framework>false</Framework></Properties><Applications>\
+        <Application Id=\"App\"><uap:VisualElements\r\n  DisplayName=\"ms-resource:AppName\" Description=\"x\">\
+        </uap:VisualElements></Application>\
+        <Application Id=\"B\"><uap:VisualElements DisplayName=\"Cut &amp; Paste\" AppListEntry=\"default\"/></Application>\
+        <Application Id=\"C\"><uap:VisualElements DisplayName=\"Hidden\" AppListEntry=\"none\"/></Application>";
+    assert_eq!(windows::manifest_apps(text), ["ms-resource:AppName", "Cut & Paste"]);
+    assert!(windows::manifest_apps(&text.replace("false</Framework", "true</Framework")).is_empty());
+}
+
+#[test]
 fn a_shared_folder_is_no_apps_own() {
     let registry = Registry { folders: folders(), ..Registry::default() };
     for (folder, expected) in [
@@ -214,11 +223,12 @@ fn explorers_record_is_an_apps_own_or_only_moves_its_date() {
         folders: folders(),
         ..Registry::default()
     };
-    let start = json!([{"Name": "Firefox", "AppID": "308046B0AF4A39CB"}]);
-    let started = windows::Started::new(&registry, &start);
+    let started = windows::Started::new(&registry, &["Mozilla Firefox (x64 en-US)", "Git GUI 2.44"]);
     let at = |name: &str, folder: &str| started.desktop_app(name, folder).map(|o| o.at);
-    // Started from the taskbar since, under an identifier.
-    assert_eq!(at("Mozilla Firefox (x64 en-US)", "C:/Program Files/Mozilla Firefox"), Some(1_720_000_000));
+    // Something was started since under an identifier that says nothing: it
+    // may well have been this.
+    let firefox = started.desktop_app("Mozilla Firefox (x64 en-US)", "C:/Program Files/Mozilla Firefox").unwrap();
+    assert_eq!((firefox.at, firefox.is_complete), (1_700_000_000, false));
     assert_eq!(at("Git GUI 2.44", ""), Some(1_710_000_000));
     assert_eq!(at("Git Extras", "C:/Program Files/Git Extras"), None, "another app's record isn't its own");
     assert_eq!(started.packaged_app("Microsoft.Notes_8wekyb3d8bbwe").map(|o| o.at), Some(1_730_000_000));
@@ -585,32 +595,26 @@ esac"#,
                 ],
                 opened: vec![(r"C:\Program Files\Foo\foo.exe".into(), 1_700_000_000)],
                 starts: Vec::new(),
-                packages: HashMap::from([("Example.Notes_1.0.0.0_x64__8wekyb3d8bbwe".into(), Some(1_700_000_000))]),
+                packages: ["Notes", "Shell", "Part"]
+                    .map(|name| registry::Package {
+                        full: format!("Example.{name}_1.0.0.0_x64__8wekyb3d8bbwe"),
+                        folder: if name == "Shell" { r"C:\Windows\SystemApps\S".into() } else { String::new() },
+                        installed: Some(1_700_000_000),
+                        apps: if name == "Part" { Vec::new() } else { vec![name.to_owned()] },
+                    })
+                    .into(),
                 folders: folders(),
             }
         }
         let computer = Computer::new();
         computer.write("/C/Program Files/Foo/unins000.exe", "");
-        let answer = json!({
-            "packages": [
-                {"Name": "Example.Notes", "PackageFullName": "Example.Notes_1.0.0.0_x64__8wekyb3d8bbwe",
-                 "PackageFamilyName": "Example.Notes_8wekyb3d8bbwe", "InstallLocation": "C:\\Program Files\\WindowsApps\\N",
-                 "NonRemovable": false, "Version": "1.0.0.0", "Kind": "Store"},
-                {"Name": "Example.Shell", "PackageFullName": "Example.Shell_1.0.0.0_x64__8wekyb3d8bbwe",
-                 "PackageFamilyName": "Example.Shell_8wekyb3d8bbwe", "NonRemovable": true, "Kind": "System"},
-                {"Name": "Example.Part", "PackageFullName": "Example.Part_1.0.0.0_x64__8wekyb3d8bbwe",
-                 "PackageFamilyName": "Example.Part_8wekyb3d8bbwe", "NonRemovable": false, "Kind": "Store"}],
-            "start": [{"Name": "Notes", "AppID": "Example.Notes_8wekyb3d8bbwe!App"},
-                      {"Name": "Shell", "AppID": "Example.Shell_8wekyb3d8bbwe!App"}]
-        });
-        computer.write("/answer", &answer.to_string());
-        computer.tool("powershell", r#"cat "$R/answer""#);
+        computer.tool("powershell", r#"[ -e "$R/part" ] && echo "True System" || echo "False Store""#);
         let mut programs = computer.programs(false);
         programs.system = System::Windows;
         programs.registry = made_up;
         let rules = Rules::new(System::Windows, "C:/Users/me", Inventory::default(), &[]);
         let listing = programs.list(None);
-        assert_eq!(computer.calls().lines().count(), 1);
+        assert_eq!(computer.calls(), "", "the registry says it all");
         let names: Vec<(&str, bool)> =
             listing.programs.iter().map(|p| (p.name.as_str(), p.refusal.is_none())).collect();
         let expected = [
@@ -629,6 +633,9 @@ esac"#,
         assert!(preview.removes.is_empty() && preview.notes[0].contains("its own uninstaller"));
         let preview = programs.preview(&named(&listing, "Notes"), &listing, &rules).unwrap();
         assert!(preview.by_hand.contains("Remove-AppxPackage -Package 'Example.Notes_1.0.0.0_x64__8wekyb3d8bbwe'"));
+        computer.write("/part", "");
+        let error = programs.preview(&named(&listing, "Notes"), &listing, &rules).unwrap_err().to_string();
+        assert!(error.contains("part of Windows"), "{error}");
         let protected =
             Rules::new(System::Windows, "C:/Users/me", Inventory::default(), &["C:/Program Files/Foo".into()]);
         assert!(programs.preview(&foo, &listing, &protected).is_err());
@@ -651,7 +658,9 @@ fn show(listing: &Listing) {
 #[test]
 fn the_real_list_can_be_read() {
     let programs = Programs::current();
+    let start = std::time::Instant::now();
     let listing = programs.list(None);
+    println!("listed in {:?}", start.elapsed());
     println!("{} apps, problems: {:?}", listing.programs.len(), listing.problems);
     show(&listing);
     let is_known = |p: &Program| !p.name.is_empty() && p.installed.is_none_or(|at| at > 0 && at < unix_now() + DAY);
@@ -678,12 +687,21 @@ fn a_real_uninstaller_runs() {
     add("DisplayName", "Ballast Made Up");
     add("UninstallString", &format!("\"{reg}\" delete {key} /f"));
     let programs = Programs::current();
+    let start = std::time::Instant::now();
     let listing = programs.list(None);
+    println!("listed in {:?}", start.elapsed());
     show(&listing);
     let program = listing.find("Ballast Made Up")[0];
     let rules = Rules::new(System::Windows, paths::home(), Inventory::default(), &[]);
     let preview = programs.preview(program, &listing, &rules).unwrap();
     println!("{preview:?}");
+    // One of Windows' own questions too, whatever it says about the package.
+    if let Some(package) = listing.programs.iter().find(|p| p.source == Source::Packaged && p.refusal.is_none()) {
+        let start = std::time::Instant::now();
+        let answer = programs.preview(package, &listing, &rules);
+        println!("{}: {answer:?} after {:?}", package.name, start.elapsed());
+        assert!(answer.as_ref().err().is_none_or(|e| e.to_string().contains("part of Windows")), "{answer:?}");
+    }
     let removed = programs.uninstall(&preview, &listing, &rules).unwrap();
     assert!(removed.is_gone, "{removed:?}");
     assert!(programs.preview(program, &listing, &rules).is_err());

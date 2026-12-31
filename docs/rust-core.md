@@ -73,7 +73,7 @@ Rules for changing it:
 | Flatpak | `flatpak list` | `flatpak uninstall`, which shows its list and takes no for an answer without a terminal | `flatpak uninstall -y` | Flatpak itself |
 | Snap | snapd's files | `snap connections`, for who uses it | `snap remove` | pkexec |
 | Windows installer | The registry, both views, computer and account | Only its uninstaller knows, and it says so | The program its key names, or `msiexec /X` | UAC |
-| Windows package | `Get-AppxPackage`, `Get-StartApps` | The one package | `Remove-AppxPackage` | Nobody has to |
+| Windows package | The registry and the package's manifest | The one package, if `Get-AppxPackage` says it can go | `Remove-AppxPackage` | Nobody has to |
 
 - **It's gone for good**, so the package's name is typed at a terminal, and every other package that goes with it too. Right before it runs, the preview is made again; if it says anything else, nothing happens.
 - **What stays:** packages marked essential, protected or important, metapackages, whatever starts the desktop or the log-in screen, dnf's protected and pacman's held packages, and a list of names in `programs/needed.rs`. On Windows, parts of Windows and runtimes other programs share. If any of these would go along, the app stays. So does one that's open, one that another package needs (rpm, pacman, Snap), and one apt would replace with something else.

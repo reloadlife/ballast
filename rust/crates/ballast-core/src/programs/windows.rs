@@ -2,22 +2,11 @@
 //! record of started programs say. Reading them is `registry`'s part, so
 //! this is tested everywhere.
 
-use std::collections::HashMap;
-
-use serde_json::Value;
+use std::time::Duration;
 
 use super::needed::is_shared;
-use super::registry::{Entry, Registry};
+use super::registry::{Entry, Package, Registry};
 use super::*;
-
-/// Every packaged app of this account, and the names the Start menu shows.
-/// A script of Ballast's own; nothing from outside goes into it.
-const PACKAGES: &str = "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'SilentlyContinue'; \
-[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; \
-@{ packages = @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.IsResourcePackage } | \
-Select-Object Name, PackageFullName, PackageFamilyName, InstallLocation, NonRemovable, @{ n = 'Version'; e = { \"$($_.Version)\" } }, \
-@{ n = 'Kind'; e = { \"$($_.SignatureKind)\" } }); \
-start = @(Get-StartApps | Select-Object Name, AppID) } | ConvertTo-Json -Depth 3 -Compress";
 
 const EXPLORER: &str = "Windows Explorer, which notes what you start from Start, the taskbar or a folder";
 
@@ -100,18 +89,61 @@ pub(super) fn plain_name(name: &str) -> String {
     kept.join(" ")
 }
 
+/// An app a package's manifest puts in the Start menu, with its name as
+/// written there: "ms-resource:AppName" is one to look up. None for packages
+/// that are only a part of others.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn manifest_apps(text: &str) -> Vec<String> {
+    let is_true = |tag: &str| text.contains(&format!("<{tag}>true</{tag}>"));
+    if is_true("Framework") || is_true("ResourcePackage") {
+        return Vec::new();
+    }
+    let attribute = |tag: &str, name: &str| -> Option<String> {
+        let (_, rest) = tag.split_once(&format!(" {name}=\""))?;
+        Some(rest.split_once('"')?.0.replace("&amp;", "&"))
+    };
+    let mut names: Vec<String> = Vec::new();
+    for app in text
+        .split("VisualElements")
+        .skip(1)
+        .filter(|t| t.starts_with(char::is_whitespace))
+        .filter_map(|t| t.split_once('>'))
+        .map(|(tag, _)| tag)
+    {
+        let tag = format!(" {}", app.split_whitespace().collect::<Vec<_>>().join(" "));
+        if attribute(&tag, "AppListEntry").is_none_or(|shown| shown != "none") {
+            names.extend(attribute(&tag, "DisplayName").filter(|n| !names.contains(n)));
+        }
+    }
+    names
+}
+
 /// Everything known about what was started, for asking about one app.
 pub(super) struct Started<'a> {
     registry: &'a Registry,
-    /// The name in the Start menu of what has only an identifier.
-    names: HashMap<String, String>,
+    /// When something was last started under an identifier that says nothing
+    /// about whose it is ("308046B0AF4A39CB" is Firefox).
+    unknown: i64,
+}
+
+/// The word that tells an app from others: the longest in its name.
+fn main_word(plain: &str) -> &str {
+    plain.split(' ').max_by_key(|w| w.len()).filter(|w| w.len() >= 4).unwrap_or(plain)
 }
 
 impl<'a> Started<'a> {
-    pub fn new(registry: &'a Registry, start: &Value) -> Self {
-        let list = start.as_array().map_or(&[][..], Vec::as_slice);
-        let name = |app: &Value| Some((app["AppID"].as_str()?.to_lowercase(), app["Name"].as_str()?.to_owned()));
-        Self { registry, names: list.iter().filter_map(name).collect() }
+    /// `names` are those of every desktop app there is.
+    pub fn new(registry: &'a Registry, names: &[&str]) -> Self {
+        let names: Vec<String> = names.iter().map(|n| plain_name(n)).collect();
+        let is_known = |entry: &str| {
+            let entry = entry.to_lowercase();
+            entry.contains(['\\', '!'])
+                || entry.starts_with("microsoft.windows.")
+                || entry.starts_with("windows.")
+                || names.iter().any(|n| entry.contains(main_word(n)))
+        };
+        let unknown = registry.opened.iter().filter(|(entry, _)| !is_known(entry)).map(|(_, at)| *at);
+        Self { registry, unknown: unknown.max().unwrap_or(0) }
     }
 
     /// A record of `path`: "{GUID}\Mozilla Firefox\firefox.exe" with its folder.
@@ -126,26 +158,26 @@ impl<'a> Started<'a> {
 
     /// When an app was last started. It needs a record that's clearly its
     /// own: a program in its folder, or a shortcut with its name. A later one
-    /// that only may be its own moves the date, so nothing in use looks unused.
+    /// that only may be its own moves the date, and one that could be anyone's
+    /// leaves it open, so nothing in use looks unused.
     pub fn desktop_app(&self, name: &str, folder: &str) -> Option<Opened> {
         let own_name = plain_name(name);
         let folder = tidy(folder);
-        let main_word = own_name.split(' ').max_by_key(|w| w.len()).filter(|w| w.len() >= 4).unwrap_or(&own_name);
+        let word = main_word(&own_name);
         let (mut own, mut latest) = (false, 0);
         for (entry, at) in &self.registry.opened {
             let path = self.path(entry);
-            let shown = self.names.get(&entry.to_lowercase()).map(|n| plain_name(n));
             let shortcut = path.strip_suffix(".lnk").map(|p| plain_name(paths::name(p)));
-            let is_named = [&shown, &shortcut].into_iter().flatten().any(|n| *n == own_name);
+            let is_named = shortcut.as_ref().is_some_and(|n| *n == own_name);
             let is_inside = !folder.is_empty() && paths::is_inside(&path, &folder);
-            let label = shown.or(shortcut).unwrap_or_else(|| paths::name(&path).to_owned());
-            let may_be = label.contains(main_word) || (label.len() >= 4 && own_name.contains(&label));
+            let label = shortcut.unwrap_or_else(|| paths::name(&path).to_owned());
+            let may_be = label.contains(word) || (label.len() >= 4 && own_name.contains(&label));
             if is_named || is_inside || may_be {
                 own |= is_named || is_inside;
                 latest = latest.max(*at);
             }
         }
-        own.then_some(Opened { at: latest, from: EXPLORER, is_complete: true })
+        own.then_some(Opened { at: latest, from: EXPLORER, is_complete: self.unknown <= latest })
     }
 
     /// "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
@@ -234,11 +266,6 @@ impl Programs {
     pub(super) fn list_windows(&self) -> Listing {
         let mut listing = Listing::default();
         let registry = (self.registry)();
-        let packages = self.packages().unwrap_or_else(|problem| {
-            listing.problems.push(problem);
-            Value::Null
-        });
-        let started = Started::new(&registry, &packages["start"]);
         let open = (self.open)();
         for entry in &registry.entries {
             let Some(program) = self.installer(entry, &registry) else { continue };
@@ -248,9 +275,9 @@ impl Programs {
                 listing.programs.push(program);
             }
         }
-        for package in packages["packages"].as_array().into_iter().flatten() {
-            listing.programs.extend(self.packaged(package, &packages["start"], &registry));
-        }
+        let names: Vec<String> = listing.programs.iter().map(|p| p.name.clone()).collect();
+        let started = Started::new(&registry, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        listing.programs.extend(registry.packages.iter().filter_map(|p| self.packaged(p, &registry)));
         for program in &mut listing.programs {
             let folder = tidy(&program.path);
             let is_inside = |path: &str| !folder.is_empty() && paths::is_inside(&tidy(path), &folder);
@@ -263,16 +290,6 @@ impl Programs {
             };
         }
         listing
-    }
-
-    fn packages(&self) -> std::result::Result<Value, String> {
-        let what = "Windows' packaged apps";
-        let tool = self.tool("powershell").ok_or_else(|| failed(what, "PowerShell isn't where Windows keeps it."))?;
-        let output = self
-            .ask(&tool, &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", PACKAGES])
-            .map_err(|e| failed(what, e))?;
-        serde_json::from_str(output.text().trim().trim_start_matches('\u{FEFF}'))
-            .map_err(|_| failed(what, "PowerShell answered with something else."))
     }
 
     fn installer(&self, entry: &Entry, registry: &Registry) -> Option<Program> {
@@ -311,40 +328,64 @@ impl Programs {
         Some(program)
     }
 
-    fn packaged(&self, package: &Value, start: &Value, registry: &Registry) -> Option<Program> {
-        let text = |key: &str| package[key].as_str().unwrap_or("");
-        let (family, full) = (text("PackageFamilyName"), text("PackageFullName"));
+    fn packaged(&self, package: &Package, registry: &Registry) -> Option<Program> {
+        let family = family_of(&package.full).filter(|_| is_full_name(&package.full))?;
         // Only what the Start menu shows is an app; the rest are parts.
-        let prefix = format!("{family}!");
-        let shown = start.as_array().into_iter().flatten().filter(|app| {
-            app["AppID"]
-                .as_str()
-                .is_some_and(|id| id.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(&prefix)))
-        });
-        let names: Vec<&str> = shown.filter_map(|app| app["Name"].as_str()).collect();
-        let (first, others) = names.split_first()?;
-        if !is_family(family) || !is_full_name(full) {
-            return None;
-        }
-        let mut program = Program::new(Source::Packaged, text("Name"));
-        program.name = (*first).to_owned();
-        program.others = others.iter().map(|n| (*n).to_owned()).collect();
-        program.id = family.to_owned();
-        program.target = full.to_owned();
-        program.version = text("Version").to_owned();
-        program.path = text("InstallLocation").replace('\\', "/");
-        program.installed = registry.packages.get(full).copied().flatten();
-        program.data = data_folder(family, &self.home, System::Windows);
-        if package["NonRemovable"] != Value::Bool(false) || text("Kind") == "System" {
-            program.refusal = Some("It's part of Windows.".into());
-        } else if is_shared(first) || family.starts_with("CanonicalGroupLimited.") || is_store(text("Name")) {
-            program.refusal = Some(if is_store(text("Name")) {
-                "Windows installs and updates other apps with it.".into()
-            } else {
-                "It may hold a whole Linux system with your files. `wsl --unregister` removes that.".into()
-            });
-        }
+        let (first, others) = package.apps.split_first()?;
+        let mut parts = package.full.split('_');
+        let (name, version) = (parts.next()?, parts.next()?);
+        let mut program = Program::new(Source::Packaged, name);
+        program.name.clone_from(first);
+        program.others = others.to_vec();
+        program.version = version.to_owned();
+        program.target.clone_from(&package.full);
+        program.path = package.folder.replace('\\', "/");
+        program.installed = package.installed;
+        program.data = data_folder(&family, &self.home, System::Windows);
+        let windows = self.windows_tools(registry);
+        program.refusal = if is_store(name) {
+            Some("Windows installs and updates other apps with it.".into())
+        } else if name.starts_with("CanonicalGroupLimited.") {
+            Some("It may hold a whole Linux system with your files. `wsl --unregister` removes that.".into())
+        } else if is_shared(first) || is_shared(&name.replace('.', " ")) {
+            Some("Windows or other programs use it.".into())
+        } else if paths::is_inside(&tidy(&program.path), &tidy(paths::parent(&windows).unwrap_or("C:/Windows"))) {
+            Some("It's part of Windows.".into())
+        } else {
+            None
+        };
+        program.id = family;
         Some(program)
+    }
+
+    /// Whether Windows lets this package go: only PowerShell says, and it
+    /// takes seconds, so it's asked about the one that's to be removed.
+    fn check_removable(&self, tool: &str, program: &Program) -> Result<()> {
+        let script = format!(
+            "$ProgressPreference = 'SilentlyContinue'; Get-AppxPackage -Name '{}' | Where-Object {{ $_.PackageFullName -eq '{}' }} | \
+            ForEach-Object {{ \"$($_.NonRemovable) $($_.SignatureKind)\" }}",
+            program.package, program.target
+        );
+        let run = Run::new(tool, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script]);
+        let output = run.environment(self.powershell_environment()).timeout(Duration::from_secs(120)).output();
+        let output = output.map_err(|e| Error::other(e.to_string()))?;
+        let answer = output.text();
+        match answer.split_whitespace().collect::<Vec<_>>()[..] {
+            ["False", kind] if kind != "System" => Ok(()),
+            ["True" | "False", _] => Err(Error::other("It's part of Windows.")),
+            _ => Err(Error::other(format!(
+                "Windows doesn't say whether it can go, so Ballast leaves it. {}",
+                output.tail()
+            ))),
+        }
+    }
+
+    /// The account's own, which packages are looked up with. Another
+    /// PowerShell's modules don't work in this one.
+    pub(super) fn powershell_environment(&self) -> BTreeMap<String, String> {
+        let mut environment = environment::tools();
+        environment.retain(|key, _| !key.eq_ignore_ascii_case("PSModulePath"));
+        environment
     }
 
     fn is_file(&self, path: &str) -> bool {
@@ -367,11 +408,12 @@ impl Programs {
         let registry = (self.registry)();
         let name = &program.name;
         if program.source == Source::Packaged {
-            if !registry.packages.contains_key(&program.target) {
+            if !registry.packages.iter().any(|p| p.full == program.target) {
                 return Err(changed());
             }
             let tool =
                 self.tool("powershell").ok_or_else(|| Error::other("PowerShell isn't where Windows keeps it."))?;
+            self.check_removable(&tool, program)?;
             let line = format!("Remove-AppxPackage -Package '{}' -ErrorAction Stop", program.target);
             let command = [&tool, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &line].map(str::to_owned);
             return Ok(Preview {

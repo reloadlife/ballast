@@ -41,6 +41,17 @@ impl Entry {
     }
 }
 
+/// A packaged app, or a part of one.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Package {
+    /// "Name_1.0.0.0_x64__8wekyb3d8bbwe"
+    pub full: String,
+    pub folder: String,
+    pub installed: Option<i64>,
+    /// The names of its apps in the Start menu.
+    pub apps: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Registry {
     pub entries: Vec<Entry>,
@@ -49,8 +60,8 @@ pub(super) struct Registry {
     pub opened: Vec<(String, i64)>,
     /// Command lines that run when someone logs in.
     pub starts: Vec<String>,
-    /// This account's packages by full name, with when each came.
-    pub packages: HashMap<String, Option<i64>>,
+    /// This account's packages.
+    pub packages: Vec<Package>,
     /// Folders by the environment variable that names them.
     pub folders: HashMap<&'static str, String>,
 }
@@ -87,7 +98,9 @@ mod system {
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHLoadIndirectString, ShellExecuteExW,
+    };
 
     use super::super::{Source, windows};
     use super::*;
@@ -276,8 +289,12 @@ mod system {
         registry
     }
 
-    fn packages() -> HashMap<String, Option<i64>> {
-        let all = Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Packages"), 0).map(|k| k.keys());
+    /// The names of this account's packages.
+    fn package_names() -> Vec<String> {
+        Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Packages"), 0).map(|k| k.keys()).unwrap_or_default()
+    }
+
+    fn packages() -> Vec<Package> {
         let came = |full: &str| {
             let family = windows::family_of(full)?;
             let key = Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Families\{family}\{full}"), 0)?;
@@ -285,7 +302,37 @@ mod system {
                 key.values().into_iter().find(|(n, kind, _)| n == "InstallTime" && *kind == REG_QWORD)?;
             windows::file_time(u64::from_le_bytes(bytes.try_into().ok()?))
         };
-        all.unwrap_or_default().into_iter().map(|full| (full.clone(), came(&full))).collect()
+        let one = |full: String| {
+            let key = Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Packages\{full}"), 0)?;
+            let folder = key.text("PackageRootFolder")?;
+            let manifest = std::fs::read_to_string(format!(r"{folder}\AppxManifest.xml")).unwrap_or_default();
+            let name = full.split('_').next().unwrap_or(&full).to_owned();
+            let mut apps: Vec<String> =
+                windows::manifest_apps(&manifest).iter().map(|n| shown_name(n, &full, &name)).collect();
+            apps.dedup();
+            Some(Package { installed: came(&full), folder, apps, full })
+        };
+        package_names().into_iter().filter_map(one).collect()
+    }
+
+    /// A name from a manifest in this account's language, or the package's
+    /// own when Windows can't look it up.
+    fn shown_name(name: &str, full: &str, package: &str) -> String {
+        let Some(resource) = name.strip_prefix("ms-resource:") else { return name.to_owned() };
+        let place = if resource.starts_with("//") {
+            resource.to_owned()
+        } else if let Some(path) = resource.strip_prefix('/') {
+            format!("//{package}/{path}")
+        } else if resource.contains('/') {
+            format!("//{package}/{resource}")
+        } else {
+            format!("//{package}/Resources/{resource}")
+        };
+        let source = wide(&format!("@{{{full}?ms-resource:{place}}}"));
+        let mut buffer = [0u16; 512];
+        // SAFETY: the source ends in NUL and the length is the buffer's.
+        let status = unsafe { SHLoadIndirectString(source.as_ptr(), buffer.as_mut_ptr(), 512, null_mut()) };
+        Some(text(&buffer)).filter(|n| status == 0 && !n.is_empty()).unwrap_or_else(|| package.to_owned())
     }
 
     pub fn has(program: &Program) -> bool {
@@ -299,7 +346,7 @@ mod system {
     }
 
     pub fn has_family(family: &str) -> bool {
-        packages().keys().any(|full| windows::family_of(full).is_some_and(|f| f.eq_ignore_ascii_case(family)))
+        package_names().iter().any(|full| windows::family_of(full).is_some_and(|f| f.eq_ignore_ascii_case(family)))
     }
 
     /// Starts it as double-clicking it would, so Windows asks for an

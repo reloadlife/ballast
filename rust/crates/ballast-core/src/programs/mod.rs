@@ -20,11 +20,12 @@
 //! | What | Where from |
 //! |---|---|
 //! | Apps on Linux | `.desktop` files, and the package each belongs to: dpkg, rpm, pacman, Flatpak or Snap |
-//! | Apps on Windows | The registry's uninstall keys (both views, computer and account) and `Get-AppxPackage` |
+//! | Apps on Windows | The registry's uninstall keys (both views, computer and account), and its list of packages with their manifests |
 //! | `last_opened` | GNOME's `application_state`, or Windows' UserAssist. Nothing else counts, access times least of all. |
 //!
 //! `list` starts at most three programs for each package manager there is, and
-//! one PowerShell on Windows. It writes nothing. `Error::Cancelled` from
+//! none on Windows. It writes nothing. `preview` of a packaged app starts one
+//! PowerShell, which takes seconds: call it off the main thread. `Error::Cancelled` from
 //! `uninstall` means that whoever was asked for a password said no.
 //!
 //! `leftovers` returns an item for `Cleaner::clean_logged`, to be agreed to
@@ -337,7 +338,9 @@ impl Programs {
     fn remove(&self, command: &[String], preview: &Preview) -> Result<()> {
         // In this terminal's foreground and with no deadline: pkexec may ask
         // there, and a package manager stopped halfway breaks the system.
-        let run = Run::new(&command[0], &command[1..]).environment(self.environment()).attended();
+        let environment =
+            if self.system == System::Windows { self.powershell_environment() } else { self.environment() };
+        let run = Run::new(&command[0], &command[1..]).environment(environment).attended();
         let output = run.output().map_err(|e| Error::other(e.to_string()))?;
         let asks = paths::name(&command[0]) == "pkexec";
         match output.status {
