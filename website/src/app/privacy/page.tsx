@@ -13,9 +13,7 @@ export default function Privacy() {
         Ballast / Privacy
       </Link>
       <h1>
-        Your files.
-        <br />
-        On your Mac.
+        Your files stay yours.
       </h1>
       <p className="lede">
         Ballast’s disk index and cleanup work stay local. Network features are
@@ -24,7 +22,8 @@ export default function Privacy() {
       <h2>Disk data</h2>
       <p>
         The index, settings, cleanup history, and growth records are stored in
-        Ballast’s Application Support folder on your Mac. Disk indexing does not
+        Ballast’s own folder on your computer: Application Support on a Mac, and
+        your account’s data folder on Linux and Windows. Disk indexing does not
         upload your file names, paths, or disk contents.
       </p>
       <h2>Health and vulnerability checks</h2>
@@ -37,23 +36,29 @@ export default function Privacy() {
         or Mac app inventory are uploaded.
       </p>
       <p>
+        On Linux and Windows, and in the <code>ballast</code> command there,
+        the check also covers packages of other languages. Only names that are
+        clearly public are sent, and again only after a yes each time.
+      </p>
+      <p>
         Consent applies to each check, separately from usage sharing and app
         update preferences. Requests use an ephemeral session without cookies
         or persistent response caching. Results remain in memory. Opening an
         advisory link contacts OSV in your browser.
       </p>
-      <h2>Anonymous usage data</h2>
+      <h2>Anonymous usage data on the Mac</h2>
 
       <p>
-        Anonymous usage data is on by default. Ballast says so in the app before
-        anything is sent, with a button that turns it off. It uses PostHog for defined usage events with fixed-list values, booleans, and
-        ranges. File names, paths, and exact sizes are excluded. Settings →
+        Anonymous usage data is on by default in the Mac app. Ballast says so
+        before anything is sent, with a button that turns it off. It uses PostHog
+        for defined usage events with fixed-list values, booleans, and ranges. File names, paths, and exact sizes are excluded. Settings →
         Privacy shows what can be sent and the queued events, and lets you turn
-        sharing off.
+        sharing off. The Linux and Windows version sends no usage data at all.
       </p>
       <h2>Update checks and developer tools</h2>
       <p>
-        Automatic app update checks are opt-in. A manual update check contacts
+        Automatic app update checks are opt-in on the Mac, and the Linux and
+        Windows version never checks. A manual update check contacts
         the release service when you request it. Homebrew update checks and
         package operations contact Homebrew and relevant package sources when
         requested.

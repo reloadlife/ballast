@@ -1,7 +1,15 @@
 export const faqs = [
   [
     "What is Ballast?",
-    "Ballast is a free, open-source disk analyzer and cleaner for macOS 26 and later. It maps your disk, finds large files and cleanup opportunities, and explains the safety of each item before you remove it.",
+    "Ballast is a free, open-source disk analyzer and cleaner for macOS 26 and later, with a preview for Linux and Windows. It maps your disk, finds large files and what can be cleaned, and explains the safety of each item before you remove it.",
+  ],
+  [
+    "Does it run on Linux and Windows?",
+    "Yes, as a preview for 64-bit Linux and Windows, with an app of its own and the ballast command. It passes its tests on both systems, but it is new and few people have used it yet. It does not update itself, and the Windows app is not signed.",
+  ],
+  [
+    "What does it mean that Ballast is written in Rust?",
+    "The engine that scans the disk, answers questions about it and cleans is written in Rust and shared by all three systems. The Mac app around it stays native SwiftUI. In three test runs the new engine scanned a whole disk 1.7 to 2.3 times as fast as Ballast’s earlier one, with about 100 MB of memory instead of 33 to 37 MB.",
   ],
   [
     "Is Ballast really free?",
@@ -13,11 +21,11 @@ export const faqs = [
   ],
   [
     "Can Ballast check SSD health and Mac security?",
-    "Yes. Health reads SMART status, SSD endurance, spare capacity, and media errors where macOS exposes them, plus free space, FileVault, SIP, Gatekeeper, and firewall status. Missing readings show Unavailable. These are read-only checks, not a guarantee against drive failure or a replacement for backups.",
+    "On a Mac, Health reads SMART status, SSD endurance, spare capacity, and media errors where macOS exposes them, plus free space, FileVault, SIP, Gatekeeper, and firewall status. Missing readings show Unavailable. These are read-only checks, not a guarantee against drive failure or a replacement for backups.",
   ],
   [
     "Does Ballast check for known vulnerabilities?",
-    "With your confirmation, Ballast checks installed Homebrew core formula versions in /opt/homebrew and /usr/local against OSV advisories. Mac apps, casks, third-party taps, custom prefixes, and other package managers are not covered. No known match is not a security guarantee; Ballast does not provide malware protection.",
+    "With your confirmation, the Mac app checks installed Homebrew core formula versions in /opt/homebrew and /usr/local against OSV advisories. Mac apps, casks, third-party taps, custom prefixes, and other package managers are not covered. No known match is not a security guarantee; Ballast does not provide malware protection.",
   ],
   [
     "Will it delete my files automatically?",
@@ -25,11 +33,11 @@ export const faqs = [
   ],
   [
     "What makes repeat scans fast?",
-    "Ballast stores a full disk index and uses the macOS FSEvents change log to find changed folders. It can update those folders instead of measuring the entire disk again. Timing depends on your disk, permissions, and how much changed.",
+    "Ballast stores a full disk index and, on a Mac, uses the FSEvents change log to find changed folders. It updates those instead of measuring the entire disk again. Linux and Windows keep no such log Ballast can read, so an update there is a full scan.",
   ],
   [
-    "Does my file data leave my Mac?",
-    "Disk indexing and cleanup happen on your Mac. App update checks are opt-in. Anonymous usage data is on by default, announced before any is sent, and can be turned off. Usage events exclude file names, paths, and exact sizes. Homebrew operations contact Homebrew when you request them. Health checks stay local unless you confirm an OSV lookup, which sends reviewed Homebrew package names and versions; OSV also receives your IP address.",
+    "Does my file data leave my computer?",
+    "Disk indexing and cleanup happen on your computer. The Linux and Windows version sends no usage data. On the Mac, app update checks are opt-in, and anonymous usage data is on by default, announced before any is sent, and can be turned off. Usage events exclude file names, paths, and exact sizes. Homebrew operations contact Homebrew when you request them. Health checks stay local unless you confirm an OSV lookup, which sends reviewed Homebrew package names and versions; OSV also receives your IP address.",
   ],
 ] as const;
 export type Guide = {
@@ -48,8 +56,8 @@ export const guides: Guide[] = [
       {
         title: "Start with a read-only check",
         paragraphs: [
-          "In Ballast 0.6.0 and later, open Health in the sidebar and choose Check This Mac. You do not need to finish a disk scan first. These checks run locally and do not change settings, repair disks, or start drive self-tests.",
-          "The results show the source and check time. Unrecognized output, permissions errors, and missing data appear as Unavailable rather than Passed. Run the check again when you want a fresh reading.",
+          "Open Health in the sidebar and choose Check This Mac, then Check Again whenever you want a fresh reading. You do not need to finish a disk scan first. These checks run locally and do not change settings, repair disks, or start drive self-tests.",
+          "The results show the source and check time. Unrecognized output, permissions errors, and missing data appear as Unavailable rather than Passed.",
         ],
       },
       {
@@ -92,14 +100,14 @@ export const guides: Guide[] = [
       {
         title: "Start by identifying the space",
         paragraphs: [
-          "Open Ballast and let the disk index finish. The Overview separates applications, your files, caches, build files, and system storage. Its System Data breakdown explains macOS itself, boot and update files, swap, Recovery, snapshots, downloaded assets, system caches and logs, Homebrew, and anything it could not measure.",
+          "Open Ballast and let the disk index finish. Home separates applications, your files, caches, build files, and System Data. Its System Data breakdown explains macOS itself, boot and update files, swap, Recovery, snapshots, downloaded assets, system caches and logs, Homebrew, and anything it could not measure.",
           "Unreadable folders and filesystem bookkeeping are named explicitly. Granting Full Disk Access can let Ballast measure privacy-protected locations; an administrator scan is a separate option for Unix-permission errors. Neither permission is an instruction to delete those files.",
         ],
       },
       {
         title: "Review the recoverable parts",
         paragraphs: [
-          "Start with recognized caches, old installers, and build output in Suggestions. Review each safety explanation, close an app if requested, and prefer Move to Trash. Keep backups of irreplaceable files.",
+          "Start with recognized caches, old installers, and build output on the Clean Up page. Review each safety explanation, close an app if requested, and prefer Move to Trash. Keep backups of irreplaceable files.",
           "Ballast can list local Time Machine snapshots and ask macOS to thin them. That is a separate, confirmed action; it does not remove backups from your backup disk. Leave swap and protected system files to macOS.",
         ],
       },
@@ -127,7 +135,7 @@ export const guides: Guide[] = [
       {
         title: "Review caches by tool",
         paragraphs: [
-          "Suggestions cover caches from npm, Bun, pnpm, Yarn, pip, uv, Go, Cargo, Gradle, and other tools. Removing rebuildable data can mean your next install or build downloads files again. Consider whether you need those dependencies offline.",
+          "Clean Up covers caches from npm, Bun, pnpm, Yarn, pip, uv, Go, Cargo, Gradle, and other tools. Removing rebuildable data can mean your next install or build downloads files again. Consider whether you need those dependencies offline.",
           "Where a tool has a supported cleanup command, Ballast uses it. A command such as brew cleanup or go clean -modcache is not the same as moving a folder to the Trash, and cannot be reversed with Put Back.",
         ],
       },
@@ -135,7 +143,7 @@ export const guides: Guide[] = [
         title: "Treat worktrees and packages as managed resources",
         paragraphs: [
           "Homebrew packages are updated or uninstalled through brew. Pinned formulae remain pinned. Git worktrees are checked before removal and removed through Git, retaining their branches and commits.",
-          "Changed, untracked, ignored, locked, and unreferenced detached work is protected during worktree removal. Clean Build Files offers a separate review of recognized ignored build folders, including in the main worktree.",
+          "Changed, untracked, ignored, locked, and unreferenced detached work is protected during worktree removal. Clean Build Files… offers a separate review of recognized ignored build folders, including in the main worktree.",
         ],
       },
       {
@@ -185,32 +193,40 @@ export const guides: Guide[] = [
     slug: "how-ballast-works",
     title: "How Ballast keeps disk scans fast",
     description:
-      "A persistent disk index and macOS FSEvents let Ballast revisit changed folders instead of starting from zero.",
+      "An engine written in Rust, a disk index it keeps, and the change log macOS already has: how Ballast measures a disk without wearing it out.",
     sections: [
       {
         title: "Measure the disk once",
         paragraphs: [
-          "Ballast’s first scan measures folders on the data volume and stores the results in a local SQLite index. This creates a map that the Overview, Explorer, and Suggestions can share. Locked or unreadable folders are reported rather than silently treated as empty.",
+          "Ballast’s first scan measures every folder and stores the results in a local SQLite index. Every page reads that map, so nothing is measured twice. Locked or unreadable folders are reported rather than silently treated as empty.",
           "The repository documents a first scan of around two minutes on a 500 GB Mac with roughly four million files. That is one example, not a promise for every Mac or a comparison against a competing app.",
         ],
       },
       {
-        title: "Follow the changes macOS already records",
+        title: "On a Mac, follow the changes already recorded",
         paragraphs: [
           "macOS maintains a filesystem event log called FSEvents. Ballast replays that log and rechecks changed folders, keeping the stored index current. Reopening can therefore take seconds instead of another full scan when relatively little has changed.",
-          "Drive size, file count, access permissions, hardware, and the amount of intervening activity all affect timings. Ballast does not publish a controlled head-to-head speed benchmark against CleanMyMac or other utilities.",
+          "Linux and Windows keep no such log that Ballast can read without extra rights, so an update there is a full scan. Drive size, file count, permissions, hardware, and how much changed all affect timings. Ballast does not publish a controlled head-to-head speed benchmark against CleanMyMac or other utilities.",
         ],
       },
       {
-        title: "Keep the interface native",
+        title: "One engine in Rust, for three systems",
         paragraphs: [
-          "The app is written in Swift and SwiftUI for macOS 26. Its storage map, cleanup review, menu bar item, desktop widget, and Shortcuts integrations use native macOS capabilities. The website’s 3D illustration is separate from the app.",
+          "The engine that scans, reads and cleans is written in Rust and is the same on macOS, Linux and Windows. The Mac app keeps its native SwiftUI interface, menu bar item, widgets and Shortcuts. Linux and Windows have an app of their own, also in Rust, and the ballast command.",
+          "In three runs on a virtual M1 Mac with 1.8 million files, it scanned the whole disk 1.7 to 2.3 times as fast as the earlier engine. It needed more memory, 100 to 103 MB at its highest instead of 33 to 37 MB. On the Mac the earlier engine still checks every path before it goes, and if either says no, it stays.",
+        ],
+      },
+      {
+        title: "Easy on the disk, the processor and the battery",
+        paragraphs: [
+          "A full scan writes the index once, about 42 MB for 410,000 folders, and an update only what changed. A spinning hard drive is read by one thread, because parallel reads make its head jump around. At most half the processor’s cores are used, eight at the most, and unattended runs wait for everything else.",
+          "These limits are tests: a change that makes a scan use more memory or write more than it should fails before it’s released.",
         ],
       },
       {
         title: "Other drives have their own rules",
         paragraphs: [
-          "Ballast scans external drives only when asked and keeps a separate index for each. APFS and Mac OS Extended drives can be updated from their own change logs. ExFAT and FAT drives need rescanning after reconnection. Read-only drives can be explored but not cleaned; network drives are not supported.",
+          "On a Mac, Ballast scans external drives only when asked and keeps a separate index for each. APFS and Mac OS Extended drives can be updated from their own change logs. ExFAT and FAT drives need rescanning after reconnection. Read-only drives can be explored but not cleaned; network drives are not supported.",
         ],
       },
     ],
