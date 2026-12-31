@@ -46,11 +46,12 @@ pub(super) fn is_needed(package: &str) -> bool {
 }
 
 /// What other programs on Windows use, or Windows itself does.
-const SHARED: [&str; 18] = [
+const SHARED: [&str; 19] = [
     "microsoft visual c++",
     "microsoft .net",
     "microsoft windows desktop runtime",
     "microsoft asp.net core",
+    "microsoft system clr",
     "microsoft edge",
     "microsoft gameinput",
     "microsoft update health",
