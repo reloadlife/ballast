@@ -25,7 +25,7 @@ libc = "0.2"
 # macOS uses the system's SQLite. The Swift app links that one too, and two
 # copies of SQLite in one process can corrupt a database both have open.
 [target.'cfg(target_os = "macos")'.dependencies]
-rusqlite = "0.37"
+rusqlite = "0.41"
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 objc2 = "0.6"
@@ -37,7 +37,7 @@ objc2-image-capture-core = { version = "0.3", default-features = false, features
 ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [

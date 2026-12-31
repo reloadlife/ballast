@@ -152,15 +152,10 @@ impl SustainedLoad {
     pub fn update(&mut self, culprits: &[Culprit], pressure: Pressure, now: f64) -> Heavy {
         self.stretches.retain(|_, s| now - s.last <= Self::GRACE);
         // Lots of memory in use with none short hurts nobody.
-        let heavy = culprits.iter().filter(|c| c.severity == Severity::Critical && c.kind != Kind::Memory).map(|c| {
-            let what = match c.kind {
-                Kind::Cpu => "used a lot of processor time",
-                Kind::Heat => "been heating it up",
-                Kind::MemoryPressure | Kind::Memory => "used most of the memory",
-                Kind::CpuAndMemory => "used a lot of processor time and memory",
-            };
-            Some(HeavyApp { id: c.group.id.clone(), name: c.group.name.clone(), what })
-        });
+        let heavy = culprits
+            .iter()
+            .filter(|c| c.severity == Severity::Critical && c.kind != Kind::Memory)
+            .map(|c| Some(HeavyApp { id: c.group.id.clone(), name: c.group.name.clone(), what: c.kind.strain() }));
         for app in heavy.chain((pressure == Pressure::Critical).then_some(None)) {
             let id = app.as_ref().map_or_else(String::new, |a| a.id.clone());
             let stretch = self.stretches.entry(id).or_insert(Stretch { since: now, last: now, app: None });

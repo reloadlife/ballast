@@ -2,6 +2,8 @@
 //! Linux only, where a scan needs no permission and Trash follows `$HOME`.
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -10,13 +12,19 @@ use serde_json::Value;
 struct Home(tempfile::TempDir);
 
 impl Home {
+    fn new() -> Self {
+        let home = Self(tempfile::tempdir().unwrap());
+        common::scan_only(home.0.path());
+        home
+    }
+
     fn run(&self, line: &[&str]) -> (Value, bool) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ballast"));
         command.arg("--json").args(line).env("HOME", self.0.path()).env("BALLAST_DATA_DIR", self.0.path().join("data"));
         command.env_remove("XDG_DATA_HOME");
         let output = command.output().unwrap();
-        let text = String::from_utf8(output.stdout).unwrap();
-        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("{line:?}: {e}: {text}")), output.status.success())
+        let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{line:?}: {e}: {output:?}"));
+        (answer, output.status.success())
     }
 
     fn write(&self, path: &str, bytes: usize) -> String {
@@ -29,7 +37,7 @@ impl Home {
 
 #[test]
 fn scans_lists_cleans_and_puts_back() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     assert_eq!(
         home.run(&["list"]),
         (serde_json::json!({"error": "The disk hasn't been scanned yet. Run `ballast scan` first."}), false)
@@ -61,7 +69,7 @@ fn scans_lists_cleans_and_puts_back() {
 
 #[test]
 fn looks_into_places_the_list_leaves_out() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     let folder = home.write("Downloads/Tool_1.0_amd64.deb", 11 << 20);
     home.write("Downloads/notes.deb", 10);
     assert!(home.run(&["scan"]).1);
@@ -79,7 +87,7 @@ fn looks_into_places_the_list_leaves_out() {
 
 #[test]
 fn what_takes_a_person_is_refused_without_one() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     let folder = home.write("Downloads/Tool_1.0_amd64.deb", 11 << 20);
     assert!(home.run(&["scan"]).1);
     for line in [&["installers", "--review"][..], &["media", "--review"], &["clean", "--review", &folder]] {
@@ -97,12 +105,15 @@ fn what_takes_a_person_is_refused_without_one() {
 /// data is.
 #[test]
 fn moving_the_data_lifts_no_protection() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     home.write("projects/app/package.json", 2);
     let build = home.write("projects/app/node_modules/a", 5_000_000);
     let folder = home.0.path().join(".local/share/ballast");
     std::fs::create_dir_all(&folder).unwrap();
-    let settings = serde_json::json!({"protectedFolders": [Path::new(&build).parent().unwrap()]});
+    let settings = serde_json::json!({
+        "protectedFolders": [Path::new(&build).parent().unwrap()],
+        "excludedFolders": common::everything_but(home.0.path()),
+    });
     std::fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
     for elsewhere in [None, Some(home.0.path().join("elsewhere"))] {
         let run = |line: &[&str]| {

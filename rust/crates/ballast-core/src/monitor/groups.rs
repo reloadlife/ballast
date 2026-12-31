@@ -123,6 +123,18 @@ pub enum Kind {
     Heat,
 }
 
+impl Kind {
+    /// What an app of this kind has done: "It has …".
+    pub(super) fn strain(self) -> &'static str {
+        match self {
+            Self::Cpu => "used a lot of processor time",
+            Self::Heat => "been heating it up",
+            Self::MemoryPressure | Self::Memory => "used most of the memory",
+            Self::CpuAndMemory => "used a lot of processor time and memory",
+        }
+    }
+}
+
 /// An app that slows the computer down right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Culprit {

@@ -1,5 +1,5 @@
 use ballast_core::artifacts::ArtifactKind;
-use ballast_core::autoclean::{self, DAY_CHOICES, Rule, Run, Settings};
+use ballast_core::autoclean::{self, Allowed, DAY_CHOICES, Rule, Run, Settings};
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
 use ballast_core::scan::Job;
@@ -144,12 +144,12 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
     let attended = !dry_run && !scheduled;
     let report = |status| output.progress(&status);
     let job = Job { report: &report, ..Job::default() };
-    let go = |dry_run| {
-        let run = autoclean::run(dry_run, &session.preferences, &job);
+    let go = |allowed| {
+        let run = autoclean::run(allowed, &session.preferences, &job);
         output.end_progress();
         run
     };
-    let mut run = go(dry_run || attended)?;
+    let mut run = go(if dry_run || attended { Allowed::Look } else { Allowed::Rules })?;
     if attended {
         if run.cleaned().next().is_none() {
             println!("Nothing is due under the rules that are on.");
@@ -158,11 +158,11 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
         if !output.json {
             show_run(&run, false, output)?;
         }
-        if !agrees_to(&run, &settings)? {
+        if !agrees_to(&run)? {
             println!("Nothing was changed.");
             return Ok(());
         }
-        run = go(false)?;
+        run = go(Allowed::Agreed(&run))?;
     }
     if !dry_run {
         refresh_status(&session)?;
@@ -182,8 +182,8 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
     Ok(())
 }
 
-fn agrees_to(run: &Run, settings: &Settings) -> Result<bool> {
-    let forever = run.cleaned().filter(|e| settings.rule(e.kind).permanent).count();
+fn agrees_to(run: &Run) -> Result<bool> {
+    let forever = run.cleaned().filter(|e| e.permanent).count();
     if forever == 0 {
         return person::agrees(&format!("Move {} to the Trash?", folders(run.cleaned().count())));
     }

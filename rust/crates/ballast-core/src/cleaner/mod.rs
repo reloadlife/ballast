@@ -512,7 +512,7 @@ fn is_permission_denied(error: &std::io::Error) -> bool {
 
 /// Whether anything in here changed after `time`, or can't be checked: an old
 /// folder can hold a file written a second ago.
-fn has_changed_since(path: &std::path::Path, time: i64) -> bool {
+pub(crate) fn has_changed_since(path: &std::path::Path, time: i64) -> bool {
     let Ok(info) = std::fs::symlink_metadata(path) else { return true };
     let modified = info.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     if modified.is_none_or(|m| m.as_secs() as i64 > time) {

@@ -25,6 +25,8 @@ fn file() -> String {
 /// At most once a day, unless free space has since fallen another half
 /// threshold below what was last said.
 pub fn should_notify(free: i64, threshold: i64, last: Option<Notified>, now: i64) -> bool {
+    // A date still to come is from a clock that was wrong.
+    let last = last.filter(|last| last.date <= now);
     free < threshold && last.is_none_or(|last| now - last.date >= 86_400 || free <= last.free - threshold / 2)
 }
 
@@ -101,6 +103,7 @@ mod tests {
             (12, at(24, 12), true),
             (6, at(1, 15), false),
             (5, at(1, 15), true),
+            (12, at(-1, 12), true),
         ] {
             assert_eq!(should_notify(free * GB, 20 * GB, last, NOW), expected, "{free} {last:?}");
         }
