@@ -25,7 +25,7 @@ use crate::preferences::Preferences;
 use crate::sync::{CancelFlag, unix_now_f64};
 use crate::volumes::{self, MountedVolume};
 use crate::walker::{Threads, WalkNode, WalkOptions, WalkProgress, walk};
-use crate::{Error, Result, paths, walker};
+use crate::{Error, Result, paths, platform, walker};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanStatus {
@@ -109,13 +109,7 @@ impl IndexTarget {
     /// Other partitions the startup disk's index covers. On Linux /home is
     /// often one, and an index without it would miss what people look for.
     fn also(&self) -> Vec<u64> {
-        if !cfg!(target_os = "linux") || !self.is_startup() {
-            return Vec::new();
-        }
-        walker::device(paths::home())
-            .into_iter()
-            .filter(|d| *d != self.device && is_local_disk(paths::home()))
-            .collect()
+        if self.is_startup() { home_partition(self.device).into_iter().collect() } else { Vec::new() }
     }
 
     /// A drive unplugged mid-walk leaves every folder unreadable, which
@@ -150,6 +144,38 @@ impl IndexTarget {
         };
         walk(path, &options, emit)
     }
+}
+
+/// The home folder's device, when it's a local one besides the startup disk's.
+fn home_partition(startup: u64) -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    walker::device(paths::home()).filter(|d| *d != startup && is_local_disk(paths::home()))
+}
+
+/// What's taken on every partition the startup disk's index covers.
+/// `status::capacity` is about the one with people's files alone.
+pub fn used_space() -> Option<i64> {
+    let used = |path: &str| platform::capacity(path).map(|c| c.total - c.free);
+    let root = if cfg!(target_os = "macos") { "/" } else { paths::volume_root() };
+    let home = paths::home();
+    let apart = walker::device(root).and_then(home_partition).is_some() && !shares_space(root, home);
+    Some(used(root)? + if apart { used(home)? } else { 0 })
+}
+
+/// Btrfs subvolumes have devices of their own on one partition.
+#[cfg(target_os = "linux")]
+fn shares_space(a: &str, b: &str) -> bool {
+    use crate::platform::linux::{mount_of, mounts};
+    let mounts = mounts();
+    let source = |path: &str| mount_of(&paths::canonical(path), &mounts).map(|m| m.source.as_str());
+    source(a) == source(b)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn shares_space(_: &str, _: &str) -> bool {
+    true
 }
 
 #[cfg(target_os = "linux")]

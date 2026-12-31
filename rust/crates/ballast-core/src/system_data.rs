@@ -200,7 +200,7 @@ fn volume_part(volume: &Volume) -> Part {
     Part { name: name.into(), detail: detail.into(), bytes: volume.bytes, path: None }
 }
 
-/// Everything together. `used` is what the disk says is taken.
+/// Everything together. `used` is what the disk says is taken: `scan::used_space`.
 pub fn report(
     reader: &Reader,
     system: System,

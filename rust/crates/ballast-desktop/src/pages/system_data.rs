@@ -119,7 +119,7 @@ impl Render for SystemData {
         let locked = model.loaded.as_ref().map_or(0, |l| l.locked);
         let is_busy = model.job.is_some();
         let report = self.report.clone();
-        let total = report.as_ref().and_then(|r| r.as_ref().ok()).map(|r| format::bytes(tools::system_total(r)));
+        let total = report.as_ref().and_then(|r| r.as_ref().ok()).map(|r| format::bytes(r.total));
         let title = total.map_or("System Data".to_owned(), |total| format!("System Data, {total}"));
         let measure = Button::new("measure-locked", "Measure Locked Folders…")
             .disabled(is_busy)

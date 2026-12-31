@@ -22,7 +22,7 @@ use ballast_core::sync::{CancelFlag, few_at_a_time, unix_now_f64};
 use ballast_core::system::System;
 use ballast_core::unshared::{self, Request, UnsharedStore};
 use ballast_core::worktrees::{Git, Worktree};
-use ballast_core::{Error, Result, open_deleted, paths, platform, status, suggestions, system_data};
+use ballast_core::{Error, Result, open_deleted, paths, platform, suggestions, system_data};
 
 use super::duplicates::Planned;
 use super::engine::{CleanReport, DiskId, cleaned};
@@ -198,21 +198,15 @@ pub fn media() -> Result<Vec<Media>> {
 }
 
 pub fn system_data() -> Result<system_data::Report> {
-    let capacity = status::capacity().ok_or_else(|| Error::other("The disk's free space can't be read."))?;
+    let used = scan::used_space().ok_or_else(|| Error::other("The disk's free space can't be read."))?;
     system_data::report(
         &Reader::startup()?,
         System::CURRENT,
         paths::home(),
-        capacity.total - capacity.free,
+        used,
         system_data::volumes(),
         open_deleted::scan(open_deleted::FLOOR),
     )
-}
-
-/// What it all comes to. With the home folder on a disk of its own the
-/// disk's figure is short of what's listed.
-pub fn system_total(report: &system_data::Report) -> i64 {
-    report.total.max(report.folders.iter().chain(&report.volumes).map(|p| p.bytes).sum())
 }
 
 /// Folders that hold much themselves, rather than in one further down.
@@ -297,12 +291,5 @@ mod tests {
                 assert!(entry.name.contains(MEDIA_APPS), "{}", entry.name);
             }
         }
-    }
-
-    #[test]
-    fn system_data_is_never_less_than_its_parts() {
-        let part = |bytes| system_data::Part { name: String::new(), detail: String::new(), bytes, path: None };
-        let report = |total| system_data::Report { total, folders: vec![part(5), part(3)], ..Default::default() };
-        assert_eq!([system_total(&report(0)), system_total(&report(9))], [8, 9]);
     }
 }
