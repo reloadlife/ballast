@@ -10,7 +10,8 @@ struct HomeView: View {
 
     @State private var showingSystemData = false
     @State private var confirmingEmptyTrash = false
-    /// See OverviewView: worked out when the index or free space changes.
+    /// Worked out when the index or free space changes:
+    /// building the bands filters the suggestions.
     @State private var segments: [DepthBar.Segment] = []
     @State private var held: StorageFigures?
     @State private var showsAll = false
@@ -74,16 +75,7 @@ struct HomeView: View {
         }
         .onAppear { SystemMonitor.shared.beginHomeViewing() }
         .onDisappear { SystemMonitor.shared.endHomeViewing() }
-        .sheet(isPresented: $showingSystemData) {
-            SystemDataSheet(model: model) { action in
-                showingSystemData = false
-                switch action {
-                case .explore(let path): explore(path)
-                case .adminScan: Task { await model.rescanLockedAsAdmin() }
-                case .none: break
-                }
-            }
-        }
+        .systemDataSheet(isPresented: $showingSystemData, model: model, explore: explore)
         .confirmationDialog("Empty the Trash permanently?", isPresented: $confirmingEmptyTrash) {
             Button("Empty Trash Permanently", role: .destructive) { Task { await model.emptyTrash() } }
         } message: {
@@ -101,9 +93,9 @@ struct HomeView: View {
         case .installers: files(.installers)
         case .unusedApps: files(.unusedApps)
         case .largestFiles: files(nil)
-        case .growth: go(Destination(.overview))
+        case .growth: go(Destination(.grew))
         case .macChecks: go(Destination(.home, page: .macChecks))
-        case .activity: go(Destination(.monitor))
+        case .activity: go(Destination(.activity))
         case .fullDiskAccess: Access.openFullDiskAccessSettings()
         case .rescanLocked: Task { await model.rescanLocked() }
         case .adminScan: Task { await model.rescanLockedAsAdmin() }
@@ -317,6 +309,32 @@ struct MacChecksLine: View {
         .chartSurface()
         .help("Open Mac Checks")
         .accessibilityHint("Opens Mac Checks")
+    }
+}
+
+/// Asked once, on a launch after the first scan: a quiet row, not a
+/// dialog. Either answer is final; Settings › Privacy can change it.
+struct UsageDataQuestion: View {
+    let model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        QuietNotice(symbol: "chart.bar.xaxis", title: "Help improve Ballast?",
+                    detail: "Share anonymous usage data: no file names, paths or exact sizes.") {
+            Button("What's Sent") {
+                SettingsTab.select(.privacy)
+                openSettings()
+            }
+            .buttonStyle(.link)
+            Button("No Thanks") { answer(false) }
+                .buttonStyle(.bordered)
+            Button("Share") { answer(true) }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    private func answer(_ share: Bool) {
+        Motion.with(Motion.state) { model.setSharesUsageData(share) }
     }
 }
 

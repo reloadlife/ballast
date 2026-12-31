@@ -52,12 +52,12 @@ struct LargestFoldersSection: View {
             ChartRowText(name: spot.row.name, detail: location,
                          fraction: Double(spot.row.total) / Double(largest), bytes: spot.row.total)
         } menu: {
-            Button("Open in Explorer") { open(spot.row.id) }
+            Button("Open in Map") { open(spot.row.id) }
             Button("Show in Finder") { Finder.reveal(spot.path) }
             Button("Quick Look") { QuickLook.toggle(spot.path) }
             ProtectionNote(item: verdicts.item(spot.path), resolved: verdicts.state(spot.path, isPlanned: false))
         }
-        .help("Open in Explorer · last changed \(Age.relative(spot.row.newest))")
+        .help("Open in Map · last changed \(Age.relative(spot.row.newest))")
     }
 
     private func toggle(_ path: String) {
@@ -199,7 +199,7 @@ struct LargestFilesSection: View {
         } menu: {
             Button("Quick Look") { QuickLook.toggle(file.path) }
             Button("Show in Finder") { Finder.reveal(file.path) }
-            Button("Show in Explorer") {
+            Button("Show in Map") {
                 // Lands in its folder with large files shown, so it's there.
                 UserDefaults.standard.set(true, forKey: "explorerShowsFiles")
                 model.showInExplorer(file.path)
@@ -287,11 +287,11 @@ struct GrowthSection: View {
             ChartRowText(name: row.name, detail: detail, fraction: Double(row.bytes) / Double(largest),
                          bytes: row.bytes, sign: "+")
         } menu: {
-            Button("Open in Explorer") { open(row.path) }
+            Button("Open in Map") { open(row.path) }
             Button("Show in Finder") { Finder.reveal(row.path) }
             Button("Quick Look") { QuickLook.toggle(row.path) }
         }
-        .help(row.size.map { "Open in Explorer · \($0.bytes) now" } ?? "Open in Explorer")
+        .help(row.size.map { "Open in Map · \($0.bytes) now" } ?? "Open in Map")
     }
 
     private func open(_ path: String) {

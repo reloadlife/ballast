@@ -1549,7 +1549,7 @@ struct SystemAlertEngine {
                 let culprit = snapshot.culprits.first?.group ?? snapshot.appGroups.first
                 let detail = culprit.map {
                     "\($0.name) is using \(Int($0.cpuPercent.rounded()))% CPU."
-                } ?? "Check System Monitor to see which app is spiking."
+                } ?? "Check Activity to see which app is spiking."
                 alerts.append(SystemAlert(
                     category: .cpu,
                     title: "High CPU usage (\(snapshot.cpu.percent)%)",

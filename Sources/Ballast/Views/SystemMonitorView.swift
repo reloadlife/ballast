@@ -129,12 +129,12 @@ struct SystemMonitorView: View {
                     culpritsSection
                 }
                 vitalsHeroStrip
-                historySection
                 cpuSection
                 memorySection
-                thermalsAndFansSection
                 ioAndPowerGrid
+                historySection
                 activitySection
+                thermalsAndFansSection
             }
             .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)

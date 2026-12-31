@@ -26,7 +26,7 @@ private func storage(_ bytes: Int64) -> Measurement<UnitInformationStorage> {
 struct GetFreeSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Free Space"
     static let description = IntentDescription(
-        "Free space on the startup disk, counted the way Finder and Ballast's Overview count it.",
+        "Free space on the startup disk, counted the way Finder and Ballast's Home count it.",
         categoryName: "Disk")
     static let supportedModes: IntentModes = .background
 
@@ -231,13 +231,13 @@ struct PutBackLastCleanupIntent: AppIntent {
 extension Pane: AppEnum {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Screen"
     static let caseDisplayRepresentations: [Pane: DisplayRepresentation] = [
-        .overview: DisplayRepresentation(title: "Overview", image: .init(systemName: "internaldrive")),
-        .explorer: DisplayRepresentation(title: "Explorer", image: .init(systemName: "square.grid.3x3.topleft.filled")),
+        .overview: DisplayRepresentation(title: "Home", image: .init(systemName: "house")),
+        .explorer: DisplayRepresentation(title: "Space", image: .init(systemName: "internaldrive")),
         .cleanup: DisplayRepresentation(title: "Cleanup", image: .init(systemName: "tray.full")),
-        .monitor: DisplayRepresentation(title: "System Monitor", image: .init(systemName: "waveform.path.ecg")),
+        .monitor: DisplayRepresentation(title: "Activity", image: .init(systemName: "waveform.path.ecg")),
         .health: DisplayRepresentation(title: "Health", image: .init(systemName: "heart.text.clipboard")),
-        .homebrew: DisplayRepresentation(title: "Homebrew", image: .init(systemName: "shippingbox")),
-        .worktrees: DisplayRepresentation(title: "Git Worktrees", image: .init(systemName: "arrow.triangle.branch")),
+        .homebrew: DisplayRepresentation(title: "Tools", image: .init(systemName: "hammer")),
+        .worktrees: DisplayRepresentation(title: "Projects", image: .init(systemName: "folder")),
     ]
 }
 

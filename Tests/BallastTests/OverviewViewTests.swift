@@ -38,15 +38,15 @@ import Testing
         let drop = BallastDrop()
         #expect(drop.latest == nil)
         drop.fire(moved: 4_000, to: .trash, from: .caches)
-        #expect(drop.token == 1 && drop.freedToken == 0 && drop.reports == 1)
+        #expect(drop.token == 1 && drop.reports == 1)
         #expect(drop.latest == DepthBar.Drain(bytes: 4_000, from: .caches, to: .trash, token: 1))
         drop.fire(moved: 4_000, to: .free, from: .trash)
-        #expect(drop.token == 2 && drop.freedToken == 1 && drop.freed == 4_000)
+        #expect(drop.token == 2 && drop.freed == 4_000)
         // A report with nothing in it only lets held figures go.
         drop.play(nil)
         #expect(drop.token == 2 && drop.reports == 3)
         drop.fire(moved: 0, to: .free)
-        #expect(drop.token == 2 && drop.freedToken == 1 && drop.reports == 4)
+        #expect(drop.token == 2 && drop.reports == 4)
     }
 
     // MARK: Hold

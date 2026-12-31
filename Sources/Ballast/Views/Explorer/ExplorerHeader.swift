@@ -18,6 +18,8 @@ struct ExplorerHeader: View {
     let filesAvailable: Bool
     let open: (Int64) -> Void
     let reveal: () -> Void
+    /// Opens the breakdown of what no folder holds.
+    var showUnseen: () -> Void = {}
 
     /// Below this width the map controls fold into one menu.
     nonisolated static let compactWidth: CGFloat = 640
@@ -26,7 +28,8 @@ struct ExplorerHeader: View {
     /// Snapshots set `compact` directly; the app measures it.
     init(crumbs: [Crumb], total: Int64?, unseen: Int64? = nil, showsMap: Binding<Bool>, showsFiles: Binding<Bool>,
          coloring: Binding<TreemapColoring>, filesAvailable: Bool, compact: Bool = false,
-         open: @escaping (Int64) -> Void, reveal: @escaping () -> Void) {
+         open: @escaping (Int64) -> Void, reveal: @escaping () -> Void, showUnseen: @escaping () -> Void = {}) {
+        self.showUnseen = showUnseen
         self.crumbs = crumbs
         self.total = total
         self.unseen = unseen
@@ -60,14 +63,16 @@ struct ExplorerHeader: View {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Sounding(bytes: total, font: Theme.hero(22))
                     if let unseen, unseen > 0 {
-                        Image(systemName: "info.circle")
+                        Button("System Data", systemImage: "info.circle", action: showUnseen)
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("\(unseen.bytes) of used space isn't in any folder Ballast can see: the macOS system volume, APFS snapshots and purgeable space.")
-                            .accessibilityLabel("\(unseen.bytes) of used space isn't in any folder")
+                            .help("\(unseen.bytes) of used space isn't in any folder: the macOS system volume, snapshots and purgeable space. Click to see it.")
+                            .accessibilityLabel("System Data: \(unseen.bytes) of used space isn't in any folder")
                     }
                 }
                 .fixedSize()
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("Folder size \(total.bytes)")
             }
 

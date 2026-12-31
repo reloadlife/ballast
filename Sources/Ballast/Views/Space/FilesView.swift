@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Single files and apps worth a look: the largest ones, copies of the
+/// Folders, files and apps worth a look: the largest ones, copies of the
 /// same file, leftover installers and apps nobody opens. What's added here
 /// gathers in the dock and is cleaned on the Cleanup page.
 struct FilesView: View {
     let model: AppModel
+    let open: (Int64) -> Void
     @State private var showsAll: Set<SuggestionSectionID> = []
 
     private static let shortList = 8
@@ -13,6 +14,9 @@ struct FilesView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
+                    if !model.hotspots.isEmpty {
+                        LargestFoldersSection(model: model, spots: model.hotspots, open: open)
+                    }
                     LargestFilesSection(model: model, list: model.largeFiles,
                                         locked: (model.overview?.lockedByPermissions ?? 0) + (model.overview?.lockedByPrivacy ?? 0),
                                         rescan: { Task { await model.fullScan() } },

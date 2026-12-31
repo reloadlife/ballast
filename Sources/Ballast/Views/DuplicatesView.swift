@@ -378,7 +378,7 @@ struct CopyRow: View {
         .contextMenu {
             Button("Quick Look") { QuickLook.toggle(copy.path) }
             Button("Show in Finder") { Finder.reveal(copy.path) }
-            Button("Show in Explorer", action: showInExplorer)
+            Button("Show in Map", action: showInExplorer)
             Button("What Is This?") { explaining = true }
             if !isKept {
                 Divider()

@@ -92,7 +92,7 @@ struct GeneralSettingsView: View {
                 .tint(Theme.control)
             }
 
-            Section("Menu Bar & System Monitor") {
+            Section("Menu Bar & Activity") {
                 Toggle(isOn: $model.preferences.showMenuBarItem) {
                     Text("Show in menu bar")
                     Text("Live CPU, memory, network, and storage at a glance. Ballast keeps running there when you close its window.")

@@ -326,7 +326,7 @@ enum Cleaner {
                 if Installers.isMounted(item.path, in: images) { throw Failure(message: "This disk image is mounted. Eject it first.") }
             }
             if item.isDirectory, let worktree = linkedWorktree(in: item.path) {
-                throw Failure(message: "Holds Git worktrees (\(worktree)). Remove them in Git Worktrees, so each repository forgets them and uncommitted work is checked first.")
+                throw Failure(message: "Holds Git worktrees (\(worktree)). Remove them in Projects, so each repository forgets them and uncommitted work is checked first.")
             }
             // Reviewed by hand (caution) is the only way an orphan goes.
             if item.isDirectory, item.safety.level != .caution, let orphan = orphanedCheckout(in: item.path) {

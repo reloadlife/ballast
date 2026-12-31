@@ -25,7 +25,6 @@ import Testing
                 StorageHeader(name: "Macintosh HD", detail: "\((Self.total - Self.free).bytes) of \(Self.total.bytes) used",
                               free: Self.free, total: Self.total, segments: Self.segments, systemData: {})
                 .background(alignment: .top) { HeaderContours() }
-                CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.gap) {
@@ -62,8 +61,6 @@ import Testing
         let page = VStack(alignment: .leading, spacing: 22) {
             StorageHeader(name: "Macintosh HD", detail: "490 GB of 494 GB used", free: 4_000_000_000,
                           total: 494_000_000_000, segments: low, isLow: true, systemData: {})
-            CleanablePanel(bytes: 0, review: {})
-            CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
             Self.folders
         }
         .frame(width: 420)
@@ -94,7 +91,7 @@ import Testing
                         }
                     }
                 }
-                OverviewSkeleton().frame(height: 640)
+                HomeSkeleton().frame(height: 640)
             }
             .frame(width: 560)
         }
@@ -103,12 +100,10 @@ import Testing
         try Self.both(board, name: "overview-menu-states")
     }
 
-    /// The panel alone at full width, and the row controls on their own,
-    /// to tell renderer limits from layout faults.
-    @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderPanelAndControls() throws {
+    /// The row controls on their own, to tell renderer limits from layout
+    /// faults.
+    @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderControls() throws {
         let board = VStack(alignment: .leading, spacing: 24) {
-            CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
-            CleanablePanel(bytes: 18_400_000_000, review: {})
             HStack(spacing: 24) {
                 WhatIsThisButton(path: "/Users/me/Library/Caches", level: .safe)
                 Button {} label: { Image(systemName: "plus.circle") }.buttonStyle(.plain)

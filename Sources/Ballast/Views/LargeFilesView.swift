@@ -107,7 +107,7 @@ struct LargeFileRow: View {
         .contextMenu {
             Button("Quick Look") { QuickLook.toggle(file.path) }
             Button("Show in Finder") { Finder.reveal(file.path) }
-            Button("Show in Explorer", action: showInExplorer)
+            Button("Show in Map", action: showInExplorer)
             Button("What Is This?") { explaining = true }
             Divider()
             Button("Copy Path") { Finder.copy(file.path) }

@@ -1,15 +1,14 @@
 import BallastCore
 import SwiftUI
 
-/// The Overview for a drive other than the startup disk, in the same chart
-/// grammar: how full it is, what's in folders and what isn't, and whether
-/// its index is current. There are no app or cache categories here, only
+/// Files for a drive other than the startup disk: how full it is, what's in
+/// folders and what isn't, and whether its index is current. There are no app or cache categories here, only
 /// what can be measured. One primary action at a time: Scan before the
 /// first scan, Review once build folders are found.
-struct DiskOverviewView: View {
+struct DriveFilesView: View {
     let model: AppModel
     let open: (Int64) -> Void
-    @State private var confirmingForget = false
+    let forget: (Disk) -> Void
 
     var body: some View {
         if let disk = model.selectedDiskInfo {
@@ -28,11 +27,11 @@ struct DiskOverviewView: View {
                             }
                         })
                             .background(alignment: .top) { HeaderContours() }
-                        DiskState(model: model, disk: disk) { confirmingForget = true }
+                        DiskState(model: model, disk: disk) { forget(disk) }
                         if disk.isConnected, !disk.isReadOnly, builds > 0 {
-                            CleanablePanel(bytes: builds, title: "of build folders on this drive",
-                                           detail: "node_modules and other build output that the next install or build recreates.") {
-                                model.openCleanup(.artifacts)
+                            QuietNotice(symbol: "shippingbox", title: "\(builds.bytes) of build folders on this drive",
+                                        detail: "node_modules and other build output that the next install or build makes again.") {
+                                Button("Show in Cleanup") { model.openCleanup(.artifacts) }.buttonStyle(.bordered)
                             }
                         }
                     }
@@ -44,14 +43,9 @@ struct DiskOverviewView: View {
                 .padding(.vertical, Theme.Space.section)
                 .frame(maxWidth: .infinity)
             }
-            .confirmationDialog("Forget \(disk.name)?", isPresented: $confirmingForget) {
-                Button("Forget \(disk.name)", role: .destructive) { Task { await model.forgetDisk(disk.uuid) } }
-            } message: {
-                Text("Ballast deletes its index of this drive. Nothing on the drive is touched; scan it again to see it here.")
-            }
         } else {
             EmptyChart(symbol: "externaldrive", title: "No drive selected",
-                       message: "Pick a drive under Disks in the sidebar to see what's on it.")
+                       message: "Pick a drive in the toolbar to see what's on it.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

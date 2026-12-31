@@ -12,15 +12,15 @@ enum SystemDataAdvice {
         case "Shared temporary folder (/tmp)":
             "A restart clears it sooner."
         case "Shared app data":
-            "Open it in Explorer. Simulators (Xcode › Settings › Components), audio libraries and old printer drivers are the usual weight; remove them from the app that installed them."
+            "Open it in Map. Simulators (Xcode › Settings › Components), audio libraries and old printer drivers are the usual weight; remove them from the app that installed them."
         case "Homebrew & /opt":
             "Or review packages on Ballast's Homebrew screen."
         case "/usr/local":
             "Remove tools you no longer use with whatever installed them."
         case "Other users & Shared":
-            "Sign in as that user to review their files, or open /Users/Shared in Explorer."
+            "Sign in as that user to review their files, or open /Users/Shared in Map."
         case "Other system files":
-            "Open it in Explorer to see which folder holds it."
+            "Open it in Map to see which folder holds it."
         case "Not measured":
             item.action == .adminScan
                 ? "Scan as Admin measures the folders macOS kept locked, so they move out of this line."
@@ -80,7 +80,7 @@ struct SystemDataRow: View {
                 }
                 switch item.action {
                 case .explore:
-                    Button("Show in Explorer") { perform(item.action) }
+                    Button("Show in Map") { perform(item.action) }
                         .buttonStyle(.link)
                         .font(.callout)
                 case .adminScan:

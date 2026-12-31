@@ -13,9 +13,6 @@ import SwiftUI
 //   Motion.pane(reduceMotion:) + AnyTransition.pane(reduceMotion:)
 //       Pane and large content swaps: blur-crossfade, plain crossfade under
 //       Reduce Motion (the one motion Reduce Motion keeps).
-//   .lightSweep(trigger:)          One gradient sweep across a glass panel
-//       each time `trigger` changes (BallastDrop.token after a cleanup).
-//       Never idle; nothing under Reduce Motion.
 //
 // Surfaces (this file)
 //   .chartGlass()                  Floating content tools: callouts, filter
@@ -75,8 +72,8 @@ import SwiftUI
 //   BallastDock                    The floating glass dock showing the
 //       Cleanup List; RootView places it, screens don't.
 //   BallastDrop / @Environment(\.ballastDrop)  Fires after a cleanup frees
-//       space: `latest` (a DepthBar.Drain) feeds DepthBar, `token` feeds
-//       .lightSweep(trigger:). RootView fires it; screens only read it.
+//       space: `latest` (a DepthBar.Drain) feeds DepthBar. RootView fires it;
+//       screens only read it.
 //   AnyTransition.surface          Blur-crossfade for pane switches.
 
 // MARK: Motion vocabulary
@@ -101,10 +98,9 @@ extension Motion {
     /// while the data is actually loading.
     static let shimmer = Animation.linear(duration: 1.3).repeatForever(autoreverses: false)
 
-    /// How long the drop moment and the light sweep take, for keyframes
+    /// How long the drop moment takes, for keyframes
     /// (which take durations, not `Animation`s).
     static let dropDuration: Double = 0.75
-    static let sweepDuration: Double = 0.8
 
     /// Pane switches and other whole-content swaps. Reduce Motion keeps a
     /// short crossfade: the one motion it allows, since nothing moves.

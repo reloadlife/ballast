@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ExplorerView: View {
     let model: AppModel
+    let explore: (String) -> Void
+    @State private var showingSystemData = false
     @State private var selection: ExplorerRow.ID?
     @State private var hoveredID: ExplorerRow.ID?
     @State private var sortOrder = [KeyPathComparator(\ExplorerRow.total, order: .reverse)]
@@ -72,6 +74,7 @@ struct ExplorerView: View {
                 browser
             }
         }
+        .systemDataSheet(isPresented: $showingSystemData, model: model, explore: explore)
         .searchable(text: $query, placement: .toolbar, prompt: "Search Folders")
         .searchFocused($searchFocused)
         // Debounced, and run on the index reader, off the main thread.
@@ -205,7 +208,8 @@ struct ExplorerView: View {
                 unseen: unseenBytes,
                 showsMap: $showsMap, showsFiles: $showsFiles, coloring: $coloring,
                 filesAvailable: model.folderFiles != nil,
-                open: open, reveal: revealSelectionOrFolder)
+                open: open, reveal: revealSelectionOrFolder,
+                showUnseen: { showingSystemData = true })
             if openFailed, !model.trail.isEmpty {
                 SectionNote(symbol: "exclamationmark.circle",
                             text: "That folder didn't open. The index may be busy with an update; try again in a moment.")
@@ -214,8 +218,8 @@ struct ExplorerView: View {
                     .transition(.opacity)
             }
             // Not a VSplitView: that's an AppKit split view whose panes carry
-            // the sidebar and inspector insets into their minimum widths,
-            // which crashed narrow windows with the Cleanup List open.
+            // the sidebar's inset into their minimum widths, which breaks
+            // narrow windows.
             if showsMap, !(model.trail.isEmpty && !isLoading) {
                 map
                     .frame(minHeight: Self.minMapHeight, maxHeight: mapHeight)
@@ -326,7 +330,7 @@ struct ExplorerView: View {
                 EmptyChart(symbol: model.activeOverview == nil ? "internaldrive" : "exclamationmark.circle",
                            title: model.activeOverview == nil ? "This Mac hasn't been scanned" : "Couldn't open the disk",
                            message: model.activeOverview == nil
-                               ? "Scan this Mac from the Overview first; Explorer shows what the scan measured."
+                               ? "Scan this Mac first. The map shows what the scan measured."
                                : "The index didn't answer in time, usually because an update is writing to it.") {
                     if model.activeOverview != nil {
                         Button("Try Again") {
@@ -579,7 +583,7 @@ struct ExplorerView: View {
                         .textSelection(.enabled)
                 }
                 Text(row.isLocked
-                     ? "Ballast couldn't read this folder. Overview › Review access can grant Full Disk Access or scan as Admin."
+                     ? "Ballast couldn't read this folder. Allow Full Disk Access in Settings, or choose More › Scan Locked Folders as Admin."
                      : (safety?.reason ?? "Checking…"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -720,7 +724,7 @@ struct ExplorerView: View {
         .alternatingRowBackgrounds(.disabled)
         .contextMenu(forSelectionType: SearchHit.ID.self) { ids in
             if let hit = ids.first.flatMap({ id in hits.first { $0.id == id } }) {
-                Button("Show in Explorer") { show(hit) }
+                Button("Show in Map") { show(hit) }
                 Button("Show in Finder") { Finder.reveal(hit.path) }
                 Button("Quick Look") { QuickLook.toggle(hit.path) }
                 if hitVerdicts[hit.path]?.level != .blocked {
@@ -842,7 +846,7 @@ struct ExplorerSizeCell: View {
                     // Unmeasured is not zero.
                     Text("Locked")
                         .foregroundStyle(.secondary)
-                        .help("Ballast couldn't read this folder. Overview › Scan as Admin can measure it.")
+                        .help("Ballast couldn't read this folder. More › Scan Locked Folders as Admin can measure it.")
                 } else {
                     Sounding(bytes: row.total)
                 }

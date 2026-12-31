@@ -153,6 +153,12 @@ private func app(_ name: String) -> AppResourceGroup {
             #expect(Pane(link: try #require(URL(string: "ballast://\(link)"))) == pane)
         }
         #expect(Pane.overview.destination == Destination(.home))
+        #expect(Pane.explorer.destination == Destination(.map))
+        #expect(Pane.cleanup.destination == Destination(page: .cleanup))
+        #expect(Pane.monitor.destination == Destination(.activity))
+        #expect(Pane.homebrew.destination == Destination(.tools))
+        #expect(Pane.worktrees.destination == Destination(.projects))
+        #expect(Area.allCases.flatMap(\.screens) == Screen.allCases)
         #expect(Pane.health.destination == Destination(.home, page: .macChecks))
     }
 }

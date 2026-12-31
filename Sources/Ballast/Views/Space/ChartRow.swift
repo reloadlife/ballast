@@ -20,7 +20,7 @@ struct ChartRow<Content: View, Menu: View>: View {
     let level: Safety.Level?
     let add: RowAddState
     var showsChevron = true
-    var accessibilityHint = "Opens in Explorer"
+    var accessibilityHint = "Opens in Map"
     let action: () -> Void
     let toggle: () -> Void
     @ViewBuilder var content: Content

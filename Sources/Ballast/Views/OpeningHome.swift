@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The Overview's shape in skeleton while the saved index opens at launch:
+/// Home's shape in skeleton while the saved index opens at launch:
 /// a header, a bar and a few rows, shimmering only while it loads. Bounded:
 /// if the index hasn't opened after `patience`, it shows `fallback` (the
 /// welcome and its Scan button), so it can never wait forever.
-struct OpeningOverview<Fallback: View>: View {
+struct OpeningHome<Fallback: View>: View {
     var patience: Duration = .seconds(3)
     @ViewBuilder var fallback: Fallback
     @State private var gaveUp = false
@@ -15,7 +15,7 @@ struct OpeningOverview<Fallback: View>: View {
                 fallback
                     .transition(.opacity)
             } else {
-                OverviewSkeleton()
+                HomeSkeleton()
                     .transition(.opacity.animation(Motion.exit))
             }
         }
@@ -26,9 +26,9 @@ struct OpeningOverview<Fallback: View>: View {
     }
 }
 
-/// Placeholder Overview: name and hero figure, the bar, the panel and the
+/// Placeholder Home: name and hero figure, the bar and the
 /// first rows, in the shapes they'll take.
-struct OverviewSkeleton: View {
+struct HomeSkeleton: View {
     var body: some View {
         // Not a ScrollView: a placeholder never scrolls, and the top of the
         // page is all it needs to show.
@@ -52,16 +52,11 @@ struct OverviewSkeleton: View {
                             }
                         }
                     }
-                    RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
-                        .frame(height: 78)
-                        .opacity(0.6)
                 }
                 .foregroundStyle(Theme.depth[0])
                 .loadingShimmer(true)
 
-                ChartSection(title: "Largest folders") {
-                    SkeletonRows(count: 5)
-                }
+                SkeletonRows(count: 4).padding(.horizontal, Theme.Space.inset).chartSurface()
             }
             .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
