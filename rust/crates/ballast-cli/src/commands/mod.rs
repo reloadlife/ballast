@@ -1,12 +1,15 @@
+mod brew;
 mod clean;
 mod explain;
 mod folder;
 mod list;
 mod mcp;
 mod person;
+mod projects;
 mod scan;
 mod status;
 mod undo;
+mod worktrees;
 
 use ballast_core::apps::Inventory;
 use ballast_core::preferences::Preferences;
@@ -34,6 +37,12 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// Projects, with their build folders, worktrees and last change
+    Projects(projects::Options),
+    /// Git worktrees, and which can go without losing anything
+    Worktrees(worktrees::Options),
+    /// Homebrew: what's installed, updates, and what it can clean up
+    Brew(brew::Options),
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -47,6 +56,9 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::Projects(options) => projects::run(&options, output),
+        Command::Worktrees(options) => worktrees::run(&options, output),
+        Command::Brew(options) => brew::run(&options, output),
         Command::Mcp => mcp::serve(),
     }
 }

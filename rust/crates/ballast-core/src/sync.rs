@@ -1,5 +1,5 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Asks a running job to stop. Clones share the flag.
@@ -43,6 +43,31 @@ impl Default for Throttle {
     fn default() -> Self {
         Self::new(Duration::from_millis(150))
     }
+}
+
+/// `work` on each item in order, `width` at a time, for work that mostly
+/// waits for other programs. Nothing new starts once `cancel` is set.
+pub fn few_at_a_time<T: Sync, R: Send>(
+    width: usize,
+    items: &[T],
+    cancel: &CancelFlag,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<Option<R>> {
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..width.min(items.len()) {
+            scope.spawn(|| {
+                while !cancel.is_set() {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else { break };
+                    let result = work(item);
+                    results.lock().unwrap()[index] = Some(result);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap()
 }
 
 /// Seconds since 1970.

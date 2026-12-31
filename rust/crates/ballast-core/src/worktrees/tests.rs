@@ -1,0 +1,233 @@
+use std::process::Command;
+
+use super::*;
+use crate::apps::Inventory;
+use crate::system::System;
+
+/// A repository with one commit, in a folder of its own, made with plain
+/// Git that knows no settings but its own.
+pub(crate) struct Repository {
+    _dir: tempfile::TempDir,
+    root: String,
+    pub main: String,
+}
+
+impl Repository {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+        let main = join(&root, "main");
+        std::fs::create_dir(&main).unwrap();
+        let repository = Self { _dir: dir, root, main };
+        repository.git(&repository.main, &["init", "-q", "--initial-branch=main"]);
+        repository.write("main/tracked", "same\n");
+        repository.write("main/.gitignore", "ignored\nnode_modules/\nsecrets/\n");
+        repository.write("main/package.json", "{}");
+        repository.commit(&repository.main);
+        repository
+    }
+
+    pub fn path(&self, name: &str) -> String {
+        join(&self.root, name)
+    }
+
+    pub fn git(&self, folder: &str, arguments: &[&str]) -> String {
+        let mut command = Command::new("git");
+        command.args(["-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]);
+        command.args(["-c", "core.autocrlf=false"]).args(arguments);
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.path(path);
+        std::fs::create_dir_all(paths::parent(&path).unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn commit(&self, folder: &str) {
+        self.git(folder, &["add", "."]);
+        self.git(folder, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    }
+
+    fn worktree(&self, name: &str) -> Worktree {
+        let path = self.path(name);
+        Git::default().list(&self.main).unwrap().into_iter().find(|w| w.path == path).expect("listed")
+    }
+}
+
+/// As if the temporary folder were an ordinary one in a home folder.
+fn rules(repository: &Repository) -> Rules<'static> {
+    Rules::new(System::CURRENT, &repository.root, Inventory::default(), &[])
+}
+
+#[test]
+fn porcelain_keeps_unusual_paths() {
+    let records = "worktree /tmp/main\0HEAD abc\0branch refs/heads/main\0\0worktree /tmp/a\nb \"c\"\0HEAD def\0detached\0locked reason\0\0worktree /tmp/gone\0HEAD ghi\0prunable gone\0\0";
+    let trees = parse(records);
+    assert_eq!(trees.len(), 3);
+    assert!(trees[0].is_main && trees[0].label() == "main");
+    assert_eq!(trees[1].path, "/tmp/a\nb \"c\"");
+    assert!(trees[1].is_locked && trees[1].branch.is_none() && !trees[1].is_main);
+    assert!(trees[2].is_prunable && !trees[2].is_locked);
+}
+
+#[test]
+fn a_worktree_goes_only_when_nothing_in_it_would_be_lost() {
+    let test = Repository::new();
+    let (git, rules) = (Git::default(), rules(&test));
+    let folder = test.path("work/feature");
+    test.git(&test.main, &["worktree", "add", "-q", "-b", "feature", &folder]);
+    let tree = test.worktree("work/feature");
+    assert_eq!(git.check(&tree, &rules).unwrap(), None);
+    assert!(git.remove(&test.worktree("main"), &test.main, &rules).is_err(), "the main one stays");
+
+    // Build output doesn't hold it up; anything else does, even when the row
+    // on screen was clean.
+    test.write("work/feature/node_modules/a", "x");
+    assert_eq!(git.check(&tree, &rules).unwrap(), None);
+    for name in ["untracked", "ignored", "secrets/key", "tracked"] {
+        test.write(&format!("work/feature/{name}"), "changed\n");
+        assert!(git.check(&tree, &rules).unwrap().is_some(), "{name}");
+        assert!(git.remove(&tree, &test.main, &rules).is_err(), "{name}");
+        assert!(paths::exists(&join(&folder, name)));
+        test.git(&folder, &["clean", "-fdxq"]);
+        test.git(&folder, &["restore", "."]);
+    }
+    test.git(&test.main, &["worktree", "lock", &folder]);
+    assert!(git.remove(&tree, &test.main, &rules).unwrap_err().to_string().contains("Locked"));
+    test.git(&test.main, &["worktree", "unlock", &folder]);
+    let protected = Rules::new(System::CURRENT, &test.root, Inventory::default(), std::slice::from_ref(&folder));
+    assert!(git.remove(&tree, &test.main, &protected).unwrap_err().to_string().contains("protected"));
+
+    // A commit since it was listed: look again. Then it goes, and its branch
+    // and commit stay.
+    test.commit(&folder);
+    assert!(git.remove(&tree, &test.main, &rules).unwrap_err().to_string().contains("changed"));
+    let tree = test.worktree("work/feature");
+    assert_eq!(git.pushed(&tree), Pushed::No(2));
+    git.remove(&tree, &test.main, &rules).unwrap();
+    assert!(!paths::exists(&folder));
+    assert_eq!(test.git(&test.main, &["rev-parse", "feature"]), tree.head);
+}
+
+#[test]
+fn detached_commits_need_a_branch_first() {
+    let test = Repository::new();
+    let (git, rules) = (Git::default(), rules(&test));
+    test.git(&test.main, &["worktree", "add", "-q", "--detach", &test.path("work/loose")]);
+    test.commit(&test.path("work/loose"));
+    let tree = test.worktree("work/loose");
+    assert!(git.remove(&tree, &test.main, &rules).unwrap_err().to_string().contains("no branch or tag"));
+    test.git(&tree.path, &["branch", "saved"]);
+    git.remove(&tree, &test.main, &rules).unwrap();
+}
+
+#[test]
+fn says_what_is_on_no_remote() {
+    let test = Repository::new();
+    test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &test.path("side")]);
+    let head = test.git(&test.main, &["rev-parse", "HEAD"]);
+    test.git(&test.main, &["update-ref", "refs/remotes/origin/main", &head]);
+    let git = Git::default();
+    assert_eq!(git.pushed(&test.worktree("side")), Pushed::Yes);
+    test.commit(&test.path("side"));
+    assert_eq!(git.pushed(&test.worktree("side")), Pushed::No(1));
+    let gone = Worktree { path: test.path("gone"), ..test.worktree("side") };
+    assert_eq!(git.pushed(&gone), Pushed::Unknown);
+    assert!(Pushed::Unknown.note().is_some() && Pushed::Yes.note().is_none());
+}
+
+#[test]
+fn only_ignored_build_folders_are_offered() {
+    let test = Repository::new();
+    test.write("main/node_modules/file", "x");
+    test.write("main/secrets/file", "x");
+    let main = test.worktree("main");
+    assert_eq!(Git::default().build_folders(&main).unwrap(), [test.path("main/node_modules")]);
+    let locked = Worktree { is_locked: true, ..main };
+    assert!(Git::default().build_folders(&locked).is_err());
+}
+
+/// Looking at a repository never runs commands its own config names.
+#[test]
+fn a_repositorys_config_never_runs_commands() {
+    let test = Repository::new();
+    let marker = test.path("ran");
+    test.write("main/.gitattributes", "tracked filter=evil diff=evil\n");
+    test.commit(&test.main);
+    test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &test.path("work/side")]);
+    let touch = format!("touch '{marker}'");
+    test.write("hooks/post-checkout", &format!("#!/bin/sh\n{touch}\n"));
+    for (name, value) in [
+        ("core.fsmonitor", format!("{touch}; false")),
+        ("core.hooksPath", test.path("hooks")),
+        ("core.pager", touch.clone()),
+        ("core.sshCommand", touch.clone()),
+        ("core.alternateRefsCommand", touch.clone()),
+        ("diff.evil.textconv", touch.clone()),
+        ("diff.external", touch.clone()),
+        ("filter.evil.clean", format!("{touch}; cat")),
+        ("filter.evil.required", "true".into()),
+    ] {
+        test.git(&test.main, &["config", name, &value]);
+    }
+    // The same length and a new date: Git has to read the file to compare it.
+    let redate = || {
+        let file = std::fs::File::options().write(true).open(test.path("work/side/tracked")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(90)).unwrap();
+    };
+    redate();
+    test.git(&test.path("work/side"), &["--no-optional-locks", "status", "--porcelain"]);
+    assert!(paths::exists(&marker), "the trap itself must work");
+    std::fs::remove_file(&marker).unwrap();
+
+    let (git, rules) = (Git::default(), rules(&test));
+    let tree = test.worktree("work/side");
+    assert_eq!(git.check(&tree, &rules).unwrap(), None);
+    git.pushed(&tree);
+    git.build_folders(&tree).unwrap();
+    git.remove(&tree, &test.main, &rules).unwrap();
+    assert!(!paths::exists(&tree.path));
+    assert!(!paths::exists(&marker), "something in the repository's config ran");
+}
+
+#[test]
+fn only_the_repositorys_own_filters_are_turned_off() {
+    assert!(filter_overrides("global\0filter.lfs.clean\0local\0core.bare\0").unwrap().is_empty());
+    assert_eq!(
+        filter_overrides("local\0filter.a.b.clean\0worktree\0filter.a.b.process\0").unwrap(),
+        ["-c", "filter.a.b.clean=", "-c", "filter.a.b.process=", "-c", "filter.a.b.required=false"]
+    );
+    assert!(filter_overrides("local\0filter.a=b.clean\0").is_err());
+}
+
+#[test]
+fn lists_only_repositories_people_work_in() {
+    for (path, expected) in [
+        ("/Users/x/code/app", true),
+        ("/Users/x/Library/app", false),
+        ("/Users/x/.oh-my-zsh", false),
+        ("/Users/x/app/node_modules/dep", false),
+        ("/opt/homebrew", false),
+        ("/opt/homebrew-mine", true),
+        ("/srv/site", true),
+        ("C:/Users/x/AppData/Local/tool", false),
+        ("D:/code/app", true),
+    ] {
+        let home = if path.starts_with("C:") { "C:/Users/x" } else { "/Users/x" };
+        assert_eq!(is_candidate(path, home), expected, "{path}");
+    }
+}
+
+#[test]
+fn ignored_names_cannot_lead_out() {
+    for bad in ["../a/", "a/../../b/", "/", "a//b/", "file"] {
+        assert_eq!(folder_in("/r", bad), None, "{bad}");
+    }
+    assert_eq!(folder_in("/r", "a/b/").as_deref(), Some("/r/a/b"));
+}

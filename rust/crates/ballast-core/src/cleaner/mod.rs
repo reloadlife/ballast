@@ -363,7 +363,9 @@ impl<'a> Cleaner<'a> {
         if command.starts_with("docker ") && !crate::docker::is_local_context() {
             return Err("Active Docker context points to a remote host. Switch to a local context (`docker context use default` or `orbstack`) before pruning.".into());
         }
-        commands::run(command, &self.cancel)
+        let result = commands::run(command, &self.cancel);
+        crate::homebrew::after_command(command);
+        result
     }
 
     fn vacuum(&self, item: &PlanItem, owners: &[String]) -> Attempt<String> {
