@@ -71,8 +71,8 @@ import Testing
     @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderMenuAndStates() throws {
         let board = HStack(alignment: .top, spacing: 32) {
             VStack(alignment: .leading, spacing: 12) {
-                MenuSummary(free: Self.free, total: Self.total, volume: "Macintosh HD", segments: Self.segments,
-                            reclaimable: 18_400_000_000, grewToday: 2_100_000_000, isLow: false) {
+                MenuSummary(figures: .init(free: Self.free, total: Self.total, volume: "Macintosh HD", segments: Self.segments,
+                                           reclaimable: 18_400_000_000, grewToday: 2_100_000_000), onClean: {}) {
                     Text("Updated 4 minutes ago")
                 }
                 Button {} label: { Text("Review Cleanup").frame(maxWidth: .infinity) }

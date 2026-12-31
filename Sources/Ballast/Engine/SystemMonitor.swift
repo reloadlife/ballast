@@ -1364,6 +1364,21 @@ final class SystemMonitor {
         syncLoop()
     }
 
+    /// A monitor that shows given readings and measures nothing, for previews
+    /// and snapshots.
+    static func preview(_ snapshot: SystemSnapshot, cpu: [Double] = [], memory: [Double] = [],
+                        down: [Double] = [], up: [Double] = []) -> SystemMonitor {
+        let monitor = SystemMonitor()
+        monitor.snapshot = snapshot
+        monitor.cpuHistory = cpu
+        monitor.memoryHistory = memory
+        monitor.netInHistory = down
+        monitor.netOutHistory = up
+        monitor.diskReadHistory = down
+        monitor.diskWriteHistory = up
+        return monitor
+    }
+
     /// Triggers an immediate sample (e.g. when the hover panel opens).
     func sampleNow() {
         Task { await performSample(includeProcesses: detailedViewers > 0) }

@@ -58,6 +58,12 @@ import Testing
         let used: [(DepthBar.Category, Int64)] = [(.applications, 62), (.yourFiles, 190), (.caches, 31), (.build, 39), (.system, 87), (.trash, 12)]
         let segments = used.map { DepthBar.Segment(category: $0.0, bytes: $0.1 * Self.gb) }
         let view = page(input, segments: segments, width: 860)
+        try Self.window(view, name: "readme")
+    }
+
+    /// Draws a view in a real window, light and dark: buttons and scroll
+    /// views show, which `ImageRenderer` leaves out.
+    static func window(_ view: some View, name file: String) throws {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let host = NSHostingView(rootView: view.environment(\.colorScheme, name == "dark" ? .dark : .light))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
@@ -72,7 +78,7 @@ import Testing
             bitmap.size = size
             host.cacheDisplay(in: host.bounds, to: bitmap)
             let folder = try #require(ComponentSnapshots.folder)
-            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("readme-\(name).png"))
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(file)-\(name).png"))
         }
     }
 
