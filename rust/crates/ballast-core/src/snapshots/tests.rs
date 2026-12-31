@@ -42,7 +42,7 @@ fn snapper_is_read_as_it_prints() {
       "date": "2026-12-31 19:01:32", "user": "root", "cleanup": "", "description": "imp", "userdata": { "important": "yes" } },
     { "subvolume": "/data", "number": 5, "default": false, "active": false, "type": "single", "pre-number": null,
       "date": "2026-12-31 19:01:32", "user": "root", "cleanup": "", "description": "last", "userdata": null } ] }"#;
-    let (mut found, configs) = linux::read_snapper(text, NOW).unwrap();
+    let (mut found, configs) = linux::read_snapper(text, NOW, |_| Some(true)).unwrap();
     judge(&mut found);
     assert_eq!(configs, ["trial"]);
     assert_eq!(found.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["1", "2", "3", "4", "5"]);
@@ -55,7 +55,7 @@ fn snapper_is_read_as_it_prints() {
     let survey = Survey { snapshots: found, ..Survey::default() };
     assert_eq!(names(&oldest(&survey, 9)), ["1", "2+3"]);
     assert_eq!(names(&oldest(&survey, 1)), ["1"]);
-    assert!(linux::read_snapper("Failure (org.freedesktop.DBus.Error.FileNotFound).", NOW).is_none());
+    assert!(linux::read_snapper("Failure (org.freedesktop.DBus.Error.FileNotFound).", NOW, |_| None).is_none());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn what_the_system_needs_stays() {
         row(9, "pre", 31, ""),
         row(10, "single", 9, "").replace("2026-12-09 10:00:00", ""),
     ];
-    let (mut found, _) = linux::read_snapper(&snapper(&rows), NOW).unwrap();
+    let (mut found, _) = linux::read_snapper(&snapper(&rows), NOW, |_| None).unwrap();
     judge(&mut found);
     let why = |number: u64| kept(&found, &format!("snapper:root:{number}")).unwrap_or_default();
     for (number, word) in [
@@ -111,7 +111,7 @@ fn a_plan_takes_whole_pairs_and_nothing_that_stays() {
         row(3, "post", 3, r#","pre-number":1"#),
         row(4, "single", 4, ""),
     ];
-    let (mut found, _) = linux::read_snapper(&snapper(&rows), NOW).unwrap();
+    let (mut found, _) = linux::read_snapper(&snapper(&rows), NOW, |_| None).unwrap();
     judge(&mut found);
     let survey = Survey { snapshots: found, ..Survey::default() };
     let ids = |list: &[&str]| list.iter().map(|n| format!("snapper:root:{n}")).collect::<Vec<_>>();
@@ -197,6 +197,29 @@ fn windows_keeps_the_last_restore_point() {
     assert_eq!((survey.space[0].bytes, survey.space[0].limit), (Some(3 << 30), Some(10 << 30)));
     assert_eq!((survey.space[1].place.as_str(), survey.space[1].limit), ("D:", None));
 
+    // Each copy belongs to the nearest point, and one of another drive may go
+    // with it: that's said, and nobody may be using it.
+    let copy = |drive: &str, time: &str, exposed: bool| {
+        format!(
+            r#"{{"id":"{{61111111-2222-3333-4444-555555555555}}","drive":"{drive}:\\","taken":"2026-12-01T{time}Z","visible":true,"plain":false,"exposed":{exposed},"state":12}}"#
+        )
+    };
+    let with = |copies: &[String]| {
+        let text = format!(
+            r#"{{"points":[{{"number":1,"taken":"20261201100000.0-000","note":"","kind":7}},{{"number":2,"taken":"20261201100200.0-000","note":"","kind":7}},{{"number":3,"taken":"20261202100000.0-000","note":"","kind":7}}],"copies":[{}],"space":[],"problem":null}}"#,
+            copies.join(",")
+        );
+        let mut snapshots = windows::read(&text, "C:").unwrap().snapshots;
+        judge(&mut snapshots);
+        snapshots
+    };
+    let found = with(&[copy("C", "10:02:05", true), copy("D", "10:00:05", false)]);
+    assert!(found[0].can_remove() && kept(&found, "restore-point:2").unwrap().contains("using"));
+    assert_eq!((found.len(), found[0].along.as_slice()), (4, &["D:".to_owned()][..]));
+    let other = found.iter().find(|s| s.tool == Tool::Unknown).unwrap();
+    assert!(other.kept.as_ref().unwrap().contains("restore-point:1"));
+    assert!(kept(&with(&[copy("D", "10:00:05", true)]), "restore-point:1").unwrap().contains("using"));
+
     // Windows Server has no System Restore, and one point is the last one.
     let survey = windows::read(r#"{"points":null,"copies":[],"space":[],"problem":null}"#, "C:").unwrap();
     assert_eq!(survey, Survey::default());
@@ -205,6 +228,17 @@ fn windows_keeps_the_last_restore_point() {
     judge(&mut survey.snapshots);
     assert!(oldest(&survey, 1).is_empty());
     assert!(windows::read("Access denied", "C:").is_none());
+}
+
+#[test]
+fn a_history_that_cannot_be_written_hides_nothing() {
+    let done = Removed { gone: vec!["a".into()], left: vec!["b".into()], freed: 5, ..Removed::default() };
+    let noted = done.clone().noted_by(|_| Err(Error::other("No space.")));
+    assert_eq!((&noted.gone, &noted.left), (&done.gone, &done.left));
+    assert!(noted.problem.unwrap().ends_with("couldn't be written: No space."));
+    let stuck = Removed { problem: Some("In use.".into()), ..done };
+    assert_eq!(stuck.clone().noted_by(|_| Err(Error::other("No space."))), stuck);
+    assert_eq!(stuck.clone().noted_by(|freed| if freed == 5 { Ok(()) } else { Err(Error::Cancelled) }), stuck);
 }
 
 fn host(system: System, root: &str) -> Host {
@@ -363,7 +397,87 @@ mod stand_ins {
         machine.write("rows/3", &row(3, "post", 3, r#","pre-number":1"#));
         let one = &steps[..1];
         assert!(host.remove(one, |_, _| {}, || false).unwrap_err().to_string().contains("changed in the meantime"));
+        // Numbers are given out again.
+        machine.write("rows/3", &row(3, "single", 3, ""));
+        machine.snapper(&five());
+        let four = &steps[2..];
+        assert_eq!(four[0].name(), "snapper:root:4");
+        for other in [
+            row(4, "single", 30, ""),
+            row(4, "single", 4, "").replace(r#""description":"""#, r#""description":"mine""#),
+            row(4, "single", 4, "").replace(r#""subvolume":"/""#, r#""subvolume":"/home""#),
+        ] {
+            machine.write("rows/4", &other);
+            machine.write("rows/5", &row(5, "single", 31, ""));
+            machine.write("rows/6", &row(6, "single", 31, "").replace(r#""subvolume":"/""#, r#""subvolume":"/home""#));
+            let error = host.remove(four, |_, _| {}, || false).unwrap_err().to_string();
+            assert!(error.contains("changed in the meantime"), "{other}: {error}");
+        }
         assert_eq!(machine.log("delete"), [""; 0]);
+        // What it takes is no reason.
+        machine.write("rows/4", &row(4, "single", 4, ""));
+        let mut four = four.to_vec();
+        four[0].snapshots[0].bytes = Some(7);
+        assert_eq!(host.remove(&four, |_, _| {}, || false).unwrap().gone, ["snapper:root:4"]);
+    }
+
+    #[test]
+    fn what_another_configuration_hides_changes_nothing_here() {
+        let machine = Machine::new();
+        machine.snapper(&five());
+        machine.write("etc/snapper/configs/home", "");
+        machine.write("stuck", "4");
+        let host = machine.host();
+        let steps = oldest(&host.survey(&Tool::ALL), 9);
+        let done = host.remove(&steps[..1], |_, _| {}, || false).unwrap();
+        assert_eq!((done.gone.as_slice(), done.problem), (&["snapper:root:1".to_owned()][..], None));
+        let done = host.remove(&steps[1..], |_, _| {}, || false).unwrap();
+        assert_eq!((done.gone.len(), done.left.as_slice()), (2, &["snapper:root:4".to_owned()][..]));
+        assert!(done.problem.unwrap().contains("still there: snapper:root:4"));
+        // Nothing answers any more: that's said, and only what was done is gone.
+        machine.snapper(&five());
+        machine.write("then", r#"echo 'exit 1' >"$STATE/bin/snapper""#);
+        let steps = oldest(&host.survey(&Tool::ALL), 9);
+        let done = host.remove(&steps, |_, _| {}, || false).unwrap();
+        assert_eq!((done.gone.as_slice(), done.left.len()), (&["snapper:root:1".to_owned()][..], 3));
+        assert!(done.problem.unwrap().contains("couldn't be checked"));
+    }
+
+    #[test]
+    fn one_disk_is_measured_once() {
+        let machine = Machine::new();
+        machine.write(
+            "proc/self/mountinfo",
+            "86 58 0:52 /@ / rw - btrfs /dev/a rw\n87 86 0:53 /@home /home rw - btrfs /dev/a rw\n\
+             88 86 0:54 / /data rw - btrfs /dev/b rw\n",
+        );
+        let of = |place: &str| {
+            let key = Key::Snapper { config: "a".into(), number: 1 };
+            Step {
+                tool: Tool::Snapper,
+                snapshots: vec![Snapshot::new(place.into(), Tool::Snapper, place, "1", None, key)],
+            }
+        };
+        assert_eq!(machine.host().folders(&["/", "/data", "/home"].map(of)).len(), 2);
+    }
+
+    #[test]
+    fn btrfs_says_what_can_be_written_to_when_snapper_does_not() {
+        let machine = Machine::new();
+        machine.snapper(&five().map(|r| r.replace(r#","read-only":true"#, "")));
+        machine.program(
+            "btrfs",
+            r#"case "$*" in
+            "property get -ts /.snapshots/1/snapshot ro") echo ro=false;;
+            "property get -ts /.snapshots/4/snapshot ro") echo 'ERROR: not a btrfs filesystem' >&2; exit 1;;
+            property*) echo ro=true;;
+            esac"#,
+        );
+        let found = machine.host().survey(&[Tool::Snapper]).snapshots;
+        assert!(kept(&found, "snapper:root:1").unwrap().contains("written to, so"));
+        assert_eq!(kept(&found, "snapper:root:2"), None);
+        assert!(kept(&found, "snapper:root:4").unwrap().contains("Nobody can tell"));
+        assert_eq!(machine.log("property").len(), 5);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use crate::system::System;
+
 /// "go@1.9" before "go@1.20", and "Zed" after "age": how file managers sort.
 pub fn natural(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a.chars().peekable(), b.chars().peekable());
@@ -51,9 +53,41 @@ pub fn list<S: AsRef<str>>(names: &[S]) -> String {
     }
 }
 
+/// A line for a terminal that belongs to an administrator: a Command Prompt
+/// on Windows. PowerShell wants an `&` before a program in quotes.
+pub fn as_administrator(program: &str, arguments: &[&str]) -> String {
+    line_for(System::CURRENT, program, arguments)
+}
+
+fn line_for(system: System, program: &str, arguments: &[&str]) -> String {
+    let is_windows = system == System::Windows;
+    let is_plain = |c: char| c.is_alphanumeric() || "/\\:._-@+=".contains(c);
+    let quoted = |part: &&str| match () {
+        // A backslash means something else to a shell than to Windows.
+        () if part.chars().all(|c| is_plain(c) && (is_windows || c != '\\')) => (*part).to_owned(),
+        () if is_windows => format!("\"{part}\""),
+        () => format!("'{}'", part.replace('\'', r"'\''")),
+    };
+    let line: Vec<String> = [&program].into_iter().chain(arguments).map(quoted).collect();
+    format!("{}{}", if is_windows { "" } else { "sudo " }, line.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_for_an_administrator_works_where_it_is_pasted() {
+        let line = ["snapshots", "remove", "restore-point:12", "shadow:{1-2}"];
+        assert_eq!(
+            line_for(System::Windows, r"C:\Program Files\ballast.exe", &line),
+            r#""C:\Program Files\ballast.exe" snapshots remove restore-point:12 "shadow:{1-2}""#
+        );
+        assert_eq!(
+            line_for(System::Linux, "/opt/ballast", &["remove", "it's $x"]),
+            r"sudo /opt/ballast remove 'it'\''s $x'"
+        );
+    }
 
     #[test]
     fn sorts_as_people_do() {

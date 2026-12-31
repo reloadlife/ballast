@@ -6,11 +6,12 @@
 use serde::Deserialize;
 
 use super::*;
-use crate::platform::mountinfo::{Mount, mount_of, parse_mounts};
+use crate::platform::mountinfo::{Mount, parse_mounts};
 
 const LISTING: Duration = Duration::from_secs(60);
 /// Layers of container images are snapshots to Btrfs, but copies of nothing.
 const LAYERS: &str = "/btrfs/subvolumes/";
+const WRITABLE: &str = "It can be written to, so it may hold work that's nowhere else.";
 
 /// A snapshot as Btrfs lists it, whoever made it.
 struct Entry {
@@ -100,14 +101,16 @@ impl Host {
         }
         for (config, answer) in answers {
             let why = match answer {
-                Ok(output) if output.succeeded() => match read_snapper(&output.text(), self.now) {
-                    Some((snapshots, read)) => {
-                        survey.snapshots.extend(snapshots);
-                        configs.retain(|c| !read.contains(c));
-                        continue;
+                Ok(output) if output.succeeded() => {
+                    match read_snapper(&output.text(), self.now, |f| self.is_read_only(f)) {
+                        Some((snapshots, read)) => {
+                            survey.snapshots.extend(snapshots);
+                            configs.retain(|c| !read.contains(c));
+                            continue;
+                        }
+                        None => "Its answer couldn't be understood.".to_owned(),
                     }
-                    None => "Its answer couldn't be understood.".to_owned(),
-                },
+                }
                 Ok(output) => reason(&output),
                 Err(error) => error.to_string(),
             };
@@ -140,10 +143,21 @@ impl Host {
             arguments.extend(["--disable-used-space", "--columns", columns]);
             self.run("snapper", &arguments, LISTING)
         };
-        // Versions before 0.10.5 can't say which ones are read-only.
+        // Versions before 0.10.5 can't say which ones are read-only: Btrfs
+        // is asked about each then.
         match list(&format!("{COLUMNS},read-only")) {
             Ok(o) if !o.succeeded() && o.errors().to_lowercase().contains("column") => list(COLUMNS),
             answer => answer,
+        }
+    }
+
+    /// None when Btrfs doesn't say, or it's another file system.
+    fn is_read_only(&self, folder: &str) -> Option<bool> {
+        let output = self.run("btrfs", &["property", "get", "-ts", folder, "ro"], LISTING).ok()?;
+        match output.text().trim() {
+            "ro=true" => Some(true),
+            "ro=false" => Some(false),
+            _ => None,
         }
     }
 
@@ -360,8 +374,13 @@ struct SnapperRow {
     read_only: Option<bool>,
 }
 
-/// The snapshots, and the names of the configurations they're from.
-pub(super) fn read_snapper(text: &str, now: i64) -> Option<(Vec<Snapshot>, Vec<String>)> {
+/// The snapshots, and the names of the configurations they're from. Only
+/// where Snapper doesn't say it, `is_read_only` is asked about a folder.
+pub(super) fn read_snapper(
+    text: &str,
+    now: i64,
+    is_read_only: impl Fn(&str) -> Option<bool>,
+) -> Option<(Vec<Snapshot>, Vec<String>)> {
     let configs: BTreeMap<String, Vec<SnapperRow>> = serde_json::from_str(text).ok()?;
     let mut snapshots = Vec::new();
     for (config, rows) in &configs {
@@ -397,9 +416,15 @@ pub(super) fn read_snapper(text: &str, now: i64) -> Option<(Vec<Snapshot>, Vec<S
             } else if marks.into_iter().any(|(k, v)| k == "important" && v != "no") {
                 snapshot.keep("It's marked important.");
             } else if row.read_only == Some(false) || row.description.starts_with("writable copy of") {
-                snapshot.keep("It can be written to, so it may hold work that's nowhere else.");
+                snapshot.keep(WRITABLE);
             } else if row.r#type == "pre" && half.is_none() && taken.is_none_or(|t| now - t < RECENT) {
                 snapshot.keep("The change it was made for may still be going on.");
+            } else if row.read_only.is_none() {
+                match snapshot.snapper_folder().and_then(|f| is_read_only(&f)) {
+                    Some(true) => {}
+                    Some(false) => snapshot.keep(WRITABLE),
+                    None => snapshot.keep("Nobody can tell whether it can be written to."),
+                }
             }
             snapshots.push(snapshot);
         }

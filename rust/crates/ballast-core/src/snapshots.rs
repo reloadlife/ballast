@@ -35,10 +35,11 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::command::{self, CommandError, Run, environment};
+use crate::platform::mountinfo::mount_of;
 use crate::sync::unix_now;
 use crate::system::{System, plural};
 use crate::text::natural;
-use crate::{Error, Result, dates, format, paths, platform};
+use crate::{Error, Result, dates, format, paths, platform, readings, status};
 
 pub use time_machine::{Thinned, supported, thin};
 
@@ -98,6 +99,9 @@ pub struct Snapshot {
     pub kept: Option<String>,
     /// The other half of a pre/post pair: one goes with the other.
     pub pair: Option<String>,
+    /// Other drives with a copy made together with this one, which may go
+    /// with it.
+    pub along: Vec<String>,
     #[serde(skip)]
     key: Key,
 }
@@ -116,7 +120,7 @@ enum Key {
 impl Snapshot {
     fn new(id: String, tool: Tool, place: &str, name: &str, taken: Option<i64>, key: Key) -> Self {
         let (place, name, note) = (place.to_owned(), name.to_owned(), String::new());
-        Self { id, tool, place, name, taken, note, bytes: None, kept: None, pair: None, key }
+        Self { id, tool, place, name, taken, note, bytes: None, kept: None, pair: None, along: Vec::new(), key }
     }
 
     /// A made-up one, for the tests of a page. `remove` looks for the real
@@ -131,6 +135,12 @@ impl Snapshot {
 
     pub fn can_remove(&self) -> bool {
         self.kept.is_none()
+    }
+
+    /// Whether it's the one somebody was shown: Snapper gives numbers out
+    /// again. What it takes may have changed since.
+    fn is_same(&self, shown: &Self) -> bool {
+        Self { bytes: None, ..self.clone() } == Self { bytes: None, ..shown.clone() }
     }
 }
 
@@ -190,7 +200,7 @@ pub struct Removed {
     pub gone: Vec<String>,
     /// Ids that were to go and are still there.
     pub left: Vec<String>,
-    /// What stopped it; None when all went, or when it was told to stop.
+    /// What went wrong; None when all went, or when it was told to stop.
     pub problem: Option<String>,
     /// What came back so far, where that could be measured.
     pub freed: i64,
@@ -206,6 +216,24 @@ impl Removed {
         } else {
             format!("{removed} {} came back so far.", format::bytes(self.freed))
         }
+    }
+
+    /// Notes on Windows what came back in the history of free space.
+    /// Elsewhere space comes back later, or by itself, and with sudo it would
+    /// be the administrator's history.
+    pub fn noted(self) -> Self {
+        match status::capacity().filter(|_| cfg!(windows) && self.freed > 0) {
+            Some(capacity) => self.noted_by(|freed| readings::record(capacity.free, Some(freed))),
+            None => self,
+        }
+    }
+
+    /// They're gone whether or not that can be written down.
+    fn noted_by(mut self, record: impl FnOnce(i64) -> Result<()>) -> Self {
+        if let Err(error) = record(self.freed) {
+            self.problem.get_or_insert_with(|| format!("Only the history of free space couldn't be written: {error}"));
+        }
+        self
     }
 }
 
@@ -318,54 +346,61 @@ impl Host {
         let tools: Vec<Tool> = steps.iter().map(|s| s.tool).collect::<BTreeSet<_>>().into_iter().collect();
         // The answer can have taken a while. What was read then may be gone,
         // mounted or marked by now.
+        let shown = steps;
         let steps = plan(&self.survey(&tools), &ids)?;
-        if steps.iter().map(|s| s.snapshots.len()).sum::<usize>() != ids.len() {
+        let all = || steps.iter().flat_map(|s| &s.snapshots);
+        let was_shown = |s: &Snapshot| shown.iter().flat_map(|s| &s.snapshots).any(|o| s.is_same(o));
+        if all().count() != ids.len() || !all().all(was_shown) {
             return Err(Error::other("The snapshots changed in the meantime. Nothing was removed; look again."));
         }
         let folders = self.folders(&steps);
         let free = || folders.iter().filter_map(|f| platform::capacity(f)).map(|c| c.free).sum::<i64>();
         let before = free();
-        let (mut problem, mut done) = (None, BTreeSet::new());
+        let (mut problems, mut done) = (Vec::new(), BTreeSet::new());
         for (index, step) in steps.iter().enumerate() {
             if stop() {
                 break;
             }
             progress(index, step);
             if let Err(error) = self.remove_step(step) {
-                problem = Some(error.to_string());
+                problems.push(error.to_string());
                 break;
             }
-            done.extend(step.snapshots.iter().map(|s| s.id.clone()));
+            done.extend(step.snapshots.iter().map(|s| s.id.as_str()));
         }
         // Timeshift and Snapper can leave one there and still say all's well.
         let after = self.survey(&tools);
-        let (gone, left): (Vec<String>, Vec<String>);
-        if let Some(unread) = after.unread.iter().find(|u| tools.contains(&u.tool)) {
-            (gone, left) = ids.into_iter().partition(|id| done.contains(id));
-            problem.get_or_insert_with(|| {
-                format!("Whether they're really gone couldn't be checked. {}: {}", unread.tool.title(), unread.why)
-            });
-        } else {
-            let is_there = |id: &String| after.snapshots.iter().any(|s| s.id == *id);
-            (left, gone) = ids.into_iter().partition(is_there);
-            let stayed: Vec<&str> = left.iter().filter(|id| done.contains(*id)).map(String::as_str).collect();
-            if !stayed.is_empty() {
-                problem.get_or_insert_with(|| {
-                    format!("The tool reported no problem, but still there: {}.", stayed.join(", "))
-                });
-            }
+        let is_there = |s: &Snapshot| after.snapshots.iter().any(|o| o.id == s.id);
+        // The newest of a place always stays, so a place that was read is there.
+        let was_read = |s: &Snapshot| after.snapshots.iter().any(|o| (o.tool, &o.place) == (s.tool, &s.place));
+        let unread = |s: &Snapshot| after.unread.iter().find(|u| u.tool == s.tool && !was_read(s));
+        let is_done = |s: &Snapshot| done.contains(s.id.as_str());
+        let (left, gone): (Vec<&Snapshot>, Vec<&Snapshot>) =
+            all().partition(|s| is_there(s) || (unread(s).is_some() && !is_done(s)));
+        let ids = |list: Vec<&Snapshot>| list.into_iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let stayed: Vec<&Snapshot> = left.iter().copied().filter(|s| is_done(s)).collect();
+        if !stayed.is_empty() {
+            problems.push(format!("The tool reported no problem, but still there: {}.", ids(stayed).join(", ")));
         }
+        if let Some(unread) = gone.iter().find_map(|s| unread(s)) {
+            let (tool, why) = (unread.tool.title(), &unread.why);
+            problems.push(format!("Whether they're all really gone couldn't be checked. {tool}: {why}"));
+        }
+        let (gone, left, problem) = (ids(gone), ids(left), (!problems.is_empty()).then(|| problems.join(" ")));
         Ok(Removed { gone, left, problem, freed: (free() - before).max(0) })
     }
 
-    /// Where the space these take comes back.
-    fn folders(&self, steps: &[Step]) -> BTreeSet<String> {
+    /// Where the space these take comes back, one folder for each disk: the
+    /// parts of a Btrfs share theirs.
+    fn folders(&self, steps: &[Step]) -> Vec<String> {
         let places = steps.iter().flat_map(|s| &s.snapshots).filter_map(|s| match s.tool {
             Tool::Snapper => Some(s.place.clone()),
             Tool::SystemRestore | Tool::ShadowCopies => Some(format!("{}/", s.place)),
             _ => None,
         });
-        places.collect()
+        let mounts = self.mounts();
+        let disk = |folder: &String| mount_of(folder, &mounts).map_or_else(|| folder.clone(), |m| m.source.clone());
+        places.map(|folder| (disk(&folder), folder)).collect::<BTreeMap<_, _>>().into_values().collect()
     }
 
     fn remove_step(&self, step: &Step) -> Result<()> {

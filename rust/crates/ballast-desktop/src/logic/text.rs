@@ -1,6 +1,7 @@
 //! Words the pages share.
 
 use ballast_core::paths;
+pub use ballast_core::text::as_administrator;
 
 /// What this system calls it.
 pub const TRASH: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
@@ -65,19 +66,6 @@ pub fn command() -> String {
         [folder.join(name), folder.join("cli").join(name)].into_iter().find(|p| p.is_file())
     });
     beside.and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| "ballast".into())
-}
-
-/// A line for a terminal that belongs to an administrator.
-pub fn as_administrator(program: &str, arguments: &[&str]) -> String {
-    let is_plain = |c: char| c.is_alphanumeric() || "/\\:._-@+=".contains(c);
-    let quoted = |part: &&str| match () {
-        // A backslash means something else to a shell than to Windows.
-        () if part.chars().all(|c| is_plain(c) && (cfg!(windows) || c != '\\')) => (*part).to_owned(),
-        () if cfg!(windows) => format!("\"{part}\""),
-        () => format!("'{}'", part.replace('\'', r"'\''")),
-    };
-    let line: Vec<String> = [&program].into_iter().chain(arguments).map(quoted).collect();
-    format!("{}{}", if cfg!(windows) { "" } else { "sudo " }, line.join(" "))
 }
 
 #[cfg(test)]

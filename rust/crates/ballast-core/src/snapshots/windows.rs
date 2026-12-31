@@ -7,11 +7,12 @@ use serde::Deserialize;
 use super::*;
 
 /// The classes themselves: `vssadmin` translates what it says. Dates and
-/// drives are spelled out, since both come as objects.
+/// drives are spelled out, since both come as objects. Thailand's calendar,
+/// for one, would have another year.
 const READ: &str = "$ErrorActionPreference = 'Stop'; \
 $drives = @{}; Get-CimInstance Win32_Volume | ForEach-Object { $drives[$_.DeviceID] = $_.Name }; \
 $copies = @(Get-CimInstance Win32_ShadowCopy | ForEach-Object { @{ id = $_.ID; drive = $drives[$_.VolumeName]; \
-taken = $_.InstallDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); visible = [bool]$_.ClientAccessible; \
+taken = $_.InstallDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture); visible = [bool]$_.ClientAccessible; \
 plain = [bool]$_.NoWriters; exposed = [bool]($_.ExposedName -or $_.ExposedPath); state = [int]$_.State } }); \
 $space = @(Get-CimInstance Win32_ShadowStorage | ForEach-Object { @{ drive = $drives[$_.Volume.DeviceID]; \
 used = [double]$_.UsedSpace; most = [double]$_.MaxSpace } }); \
@@ -133,18 +134,25 @@ pub(super) fn read(text: &str, startup: &str) -> Option<Survey> {
     for copy in &answer.copies {
         let taken = dates::from_iso(&copy.taken);
         let place = drive(copy.drive.as_ref());
-        // The restore point stands for its shadow copy.
-        let point = survey.snapshots.iter_mut().find(|p| {
-            let is_near = p.taken.zip(taken).is_some_and(|(p, t)| (p - t).abs() <= TOGETHER);
-            copy.visible && !copy.plain && p.tool == Tool::SystemRestore && place == startup && is_near
-        });
+        let apart = |p: &Snapshot| p.taken.zip(taken).map_or(i64::MAX, |(p, t)| (p - t).abs());
+        let points = survey.snapshots.iter_mut().filter(|p| p.tool == Tool::SystemRestore);
+        let point = points.min_by_key(|p| apart(p)).filter(|p| copy.visible && !copy.plain && apart(p) <= TOGETHER);
         let is_busy = copy.exposed || copy.state != CREATED;
         let busy = "A program is using it.";
+        let mut made_with = None;
         if let Some(point) = point {
             if is_busy {
                 point.keep(busy);
             }
-            continue;
+            // The restore point stands for its shadow copy. Those of other
+            // drives are made with it, and Windows doesn't say if they stay.
+            if place == startup {
+                continue;
+            }
+            if !point.along.contains(&place) {
+                point.along.push(place.clone());
+            }
+            made_with = Some(format!("It was made with {}, and may go with it.", point.id));
         }
         let is_known = copy.visible && copy.plain && copy.drive.is_some() && is_guid(&copy.id);
         let (tool, key) =
@@ -153,6 +161,7 @@ pub(super) fn read(text: &str, startup: &str) -> Option<Survey> {
         if is_busy {
             snapshot.keep(busy);
         }
+        snapshot.kept = snapshot.kept.or(made_with);
         survey.snapshots.push(snapshot);
     }
     for storage in &answer.space {
@@ -228,6 +237,22 @@ pub(super) fn remove_restore_point(_: u32) -> Result<()> {
 #[cfg(all(test, windows))]
 mod real {
     use super::*;
+
+    /// With made-up answers from Windows, in a region with its own calendar.
+    #[test]
+    fn dates_are_read_the_same_everywhere() {
+        let made_up = r"[Threading.Thread]::CurrentThread.CurrentCulture = 'th-TH';
+            function Get-CimInstance($ClassName, $Namespace) { switch ($ClassName) {
+                Win32_Volume { [pscustomobject]@{ DeviceID = 'v'; Name = 'C:\' } }
+                Win32_ShadowCopy { [pscustomobject]@{ ID = '{1}'; VolumeName = 'v'; State = 12; ClientAccessible = $true
+                    InstallDate = [datetime]::new(2026, 12, 1, 10, 0, 20, [DateTimeKind]::Utc) } }
+            } };";
+        let script = format!("{made_up} {READ}");
+        let output = Host::current().run("powershell", &["-NoProfile", "-Command", &script], Duration::from_secs(60));
+        let output = output.unwrap();
+        let found = read(&output.text(), "C:").unwrap_or_else(|| panic!("{} {}", output.text(), output.errors()));
+        assert_eq!(found.snapshots[0].taken.map(dates::to_iso).unwrap(), "2026-12-01T10:00:20Z");
+    }
 
     /// Makes two shadow copies of the drive Windows is on and removes them,
     /// as an administrator, so only on a machine that's thrown away.

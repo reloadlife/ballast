@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use ballast_core::snapshots::{self, Removed, Snapshot, Space, Step, Survey, Tool, Unread};
 use ballast_core::sync::CancelFlag;
 use ballast_core::text::plain;
-use ballast_core::{Result, dates, format, platform, readings, status};
+use ballast_core::{Result, dates, format, platform};
 
 use super::text;
 
@@ -71,10 +71,16 @@ pub fn word(steps: &[Step]) -> String {
     }
 }
 
-/// Every one that goes, for the question.
+/// Every one that goes, and what may go with it, for the question.
 pub fn listed(steps: &[Step]) -> Vec<[String; 2]> {
-    let line = |s: &Snapshot| [format!("{} · {}", plain(&s.id), title(s)), taken(s)];
-    steps.iter().flat_map(|s| &s.snapshots).map(line).collect()
+    let lines = |s: &Snapshot| {
+        let along = s
+            .along
+            .iter()
+            .map(|drive| [format!("{} · the copy made with {}", plain(drive), plain(&s.id)), "may go too".into()]);
+        [[format!("{} · {}", plain(&s.id), title(s)), taken(s)]].into_iter().chain(along).collect::<Vec<_>>()
+    };
+    steps.iter().flat_map(|s| &s.snapshots).flat_map(lines).collect()
 }
 
 /// The line that does the same as an administrator.
@@ -121,12 +127,7 @@ pub fn remove(steps: &[Step], stop: &CancelFlag, progress: impl Fn(String, f32))
     let step = |index: usize, step: &Step| {
         progress(format!("{} of {count}: {}", index + 1, plain(&step.name())), index as f32 / count as f32);
     };
-    let removed = snapshots::remove(steps, step, || stop.is_set())?;
-    // As the command does: elsewhere space comes back later, or by itself.
-    if let Some(capacity) = status::capacity().filter(|_| cfg!(windows) && removed.freed > 0) {
-        readings::record(capacity.free, Some(removed.freed))?;
-    }
-    Ok(removed)
+    Ok(snapshots::remove(steps, step, || stop.is_set())?.noted())
 }
 
 /// How it went. The error is for what should have gone and didn't.
@@ -190,6 +191,15 @@ mod tests {
         assert_eq!(word(&step("snapper:root:12")), "snapper:root:12");
         assert_eq!(word(&step("a\u{202E}b")), "remove 1");
         assert!(by_hand("ballast", &step("snapper:root:12")).ends_with("ballast snapshots remove snapper:root:12"));
+    }
+
+    #[test]
+    fn what_may_go_along_is_in_the_list() {
+        let mut point = Snapshot::example("restore-point:42", "C:");
+        point.along = vec!["D:".into()];
+        let steps = [Step { tool: Tool::SystemRestore, snapshots: vec![point] }];
+        assert_eq!(listed(&steps)[1], ["D: · the copy made with restore-point:42", "may go too"].map(str::to_owned));
+        assert_eq!((count(&steps), word(&steps)), (1, "restore-point:42".into()));
     }
 
     fn removed(gone: &[&str], left: &[&str], problem: Option<&str>) -> Removed {

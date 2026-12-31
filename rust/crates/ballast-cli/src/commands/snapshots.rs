@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use ballast_core::snapshots::{self, Snapshot, Space, Step, Tool, Unread};
 use ballast_core::system::System;
-use ballast_core::text::plain;
-use ballast_core::{Error, Result, dates, format, platform, readings, status};
+use ballast_core::text::{self, plain};
+use ballast_core::{Error, Result, dates, format, platform};
 use serde::Serialize;
 
 use super::person;
@@ -88,6 +88,8 @@ fn print(snapshot: &Snapshot) {
     println!("            {}", plain(&format!("{title}{note}")));
     if let Some(why) = &snapshot.kept {
         println!("            Stays. {}", plain(why));
+    } else if !snapshot.along.is_empty() {
+        println!("            The copies made with it may go too: {}", plain(&snapshot.along.join(", ")));
     }
 }
 
@@ -112,26 +114,26 @@ pub fn print_unread(unread: &[Unread], command: &str) {
         }
     }
     if !unread.is_empty() && !platform::is_administrator() {
-        println!("As an administrator, Ballast shows all of them: {}", as_administrator(command));
+        println!("As an administrator{TERMINAL}, Ballast shows all of them: {}", as_administrator(&[command]));
     }
 }
 
-fn as_administrator(rest: &str) -> String {
+/// PowerShell reads the line another way.
+const TERMINAL: &str = if cfg!(windows) { " in a Command Prompt" } else { "" };
+
+fn as_administrator(arguments: &[&str]) -> String {
     // sudo doesn't look into folders people install things in themselves.
     let program = std::env::current_exe().ok().and_then(|p| p.into_os_string().into_string().ok());
-    let program = program.unwrap_or_else(|| "ballast".into());
-    if cfg!(windows) { format!("\"{program}\" {rest}") } else { format!("sudo '{program}' {rest}") }
+    text::as_administrator(program.as_deref().unwrap_or("ballast"), arguments)
 }
 
 fn remove(ids: &[String], oldest: Option<u32>) -> Result<()> {
     person::required()?;
     let survey = snapshots::survey();
-    let again = || match oldest {
-        Some(count) => as_administrator(&format!("snapshots remove --oldest {count}")),
-        None => {
-            let ids: Vec<String> = ids.iter().map(|id| format!("'{id}'")).collect();
-            as_administrator(&format!("snapshots remove {}", ids.join(" ")))
-        }
+    let again = || {
+        let count = oldest.map(|count| count.to_string());
+        let chosen = count.iter().flat_map(|count| ["--oldest", count]).chain(ids.iter().map(String::as_str));
+        as_administrator(&["snapshots", "remove"].into_iter().chain(chosen).collect::<Vec<_>>())
     };
     let steps = match oldest {
         Some(count) => snapshots::oldest(&survey, count as usize),
@@ -139,7 +141,7 @@ fn remove(ids: &[String], oldest: Option<u32>) -> Result<()> {
             let is_hidden = !survey.unread.is_empty() && !platform::is_administrator();
             snapshots::plan(&survey, ids).map_err(|e| {
                 let more = if is_hidden {
-                    format!(" Some only show for an administrator: {}", again())
+                    format!(" Some only show for an administrator{TERMINAL}: {}", again())
                 } else {
                     String::new()
                 };
@@ -155,7 +157,7 @@ fn remove(ids: &[String], oldest: Option<u32>) -> Result<()> {
     let all = || steps.iter().flat_map(|s| &s.snapshots);
     all().for_each(print);
     if snapshots::need_administrator(&steps) {
-        return Err(Error::other(plain(&format!("Only an administrator may remove these: {}", again()))));
+        return Err(Error::other(plain(&format!("Only an administrator{TERMINAL} may remove these: {}", again()))));
     }
     println!(
         "Each goes through the tool that made it, never to the Trash. Files only a snapshot still has are gone for good."
@@ -172,12 +174,8 @@ fn remove(ids: &[String], oldest: Option<u32>) -> Result<()> {
     println!("Control-C stops after the one that's going.");
     let interrupt = Interrupt::catch();
     let progress = |index: usize, step: &Step| println!("{} of {}: {}", index + 1, steps.len(), plain(&step.name()));
-    let done = snapshots::remove(&steps, progress, || interrupt.wait(Duration::ZERO))?;
+    let done = snapshots::remove(&steps, progress, || interrupt.wait(Duration::ZERO))?.noted();
     println!("{}", done.message());
-    // With sudo this would be the administrator's history, not the person's.
-    if let Some(capacity) = status::capacity().filter(|_| cfg!(windows) && done.freed > 0) {
-        readings::record(capacity.free, Some(done.freed))?;
-    }
     if !done.left.is_empty() {
         println!("Still there: {}", plain(&done.left.join(", ")));
     }

@@ -76,10 +76,11 @@ Rules for changing it:
 | Anything else | `btrfs subvolume list`, `zfs list`, WMI | Never: only shown | Where it's known |
 
 - **Snapper's own "used space" is never asked for.** Working it out starts a quota rescan, which reads all of a disk's metadata. The kernel keeps the same figures in `/sys/fs/btrfs/<id>/qgroups`. Nothing switches quota groups on, and figures marked inconsistent, or of the simple kind, count as unknown.
-- **What always stays:** the newest of each tool and place, so also the last restore point; what's marked important, mounted, started from or next to be, held or cloned; copies that can be written to; and the first half of a change that began less than a day ago. A pre/post pair goes in one piece.
-- **It can't be undone,** so a person types it. Right before the first one goes, everything is looked at again, and a mount in between keeps a snapshot. Control-C stops before the next one; a tool is never cut off halfway.
+- **What always stays:** the newest of each tool and place, so also the last restore point; what's marked important, mounted, started from or next to be, held or cloned; copies that can be written to, or that nobody can tell about; and the first half of a change that began less than a day ago. A pre/post pair goes in one piece.
+- **It can't be undone,** so a person types it. Right before the first one goes, everything is looked at again: anything that isn't as it was shown stops it, since Snapper gives numbers out again. A mount in between keeps a snapshot. Control-C stops before the next one; a tool is never cut off halfway.
 - **The tools are asked again afterwards.** Timeshift and Snapper can report success for a snapshot that's still there.
-- **A tool that isn't set up isn't started,** and without an administrator Ballast shows the exact command. It never uses sudo itself. Where sudo started Ballast, the programs that called it are checked for an AI agent too, since sudo hides an agent's mark.
+- **A tool that isn't set up isn't started,** and without an administrator Ballast shows the exact command. It never uses sudo itself. Where sudo started Ballast, the programs that called it are checked for an AI agent too, since sudo hides an agent's mark. run0 hides those programs as well, so it's refused with a pointer to sudo. On macOS they can't be checked: an agent that may use sudo and has a terminal passes for a person there.
+- **A restore point may take other drives' copies along.** Windows doesn't say, so the ones made at the same moment are named before anything goes.
 - **`timeshift --list` mounts its disk for a moment and writes a small log,** as always. There's no other way to its tags and notes.
 
 ## Uninstalling on Linux and Windows
