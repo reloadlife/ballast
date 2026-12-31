@@ -1,18 +1,30 @@
 mod clean;
+mod disks;
+mod drive;
+mod duplicates;
 mod explain;
+mod export;
 mod folder;
+mod grew;
+mod hotspots;
+mod large;
 mod list;
 mod mcp;
+mod measure;
+mod overview;
 mod person;
 mod scan;
+mod search;
 mod status;
 mod undo;
 
 use ballast_core::apps::Inventory;
+use ballast_core::cleaner::PlanItem;
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Rules;
 use ballast_core::suggestions::{self, Suggestion};
+use ballast_core::unshared::UnsharedStore;
 use ballast_core::{Error, Result, paths};
 use clap::Subcommand;
 
@@ -26,6 +38,24 @@ pub enum Command {
     List(list::Options),
     /// What fills a folder
     Folder(folder::Options),
+    /// What's on a disk, folder by folder from the top
+    Overview(overview::Options),
+    /// Folders anywhere with this in their name, largest first
+    Search(search::Options),
+    /// The largest files
+    Large(large::Options),
+    /// Folders where space concentrates
+    Hotspots(hotspots::Options),
+    /// Which folders grew
+    Grew(grew::Options),
+    /// Large files with the same contents
+    Duplicates(duplicates::Options),
+    /// Find out how much of what `list` shows nothing else shares
+    Measure(measure::Options),
+    /// A folder list as a CSV or JSON file
+    Export(export::Options),
+    /// The disks, connected or not, and their indexes
+    Disks(disks::Options),
     /// What a path is, and whether removing it is safe
     Explain(explain::Options),
     /// Bring the index up to date
@@ -43,6 +73,15 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Status => status::run(output),
         Command::List(options) => list::run(&options, output),
         Command::Folder(options) => folder::run(&options, output),
+        Command::Overview(options) => overview::run(&options, output),
+        Command::Search(options) => search::run(&options, output),
+        Command::Large(options) => large::run(&options, output),
+        Command::Hotspots(options) => hotspots::run(&options, output),
+        Command::Grew(options) => grew::run(&options, output),
+        Command::Duplicates(options) => duplicates::run(&options, output),
+        Command::Measure(options) => measure::run(&options, output),
+        Command::Export(options) => export::run(&options, output),
+        Command::Disks(options) => disks::run(&options, output),
         Command::Explain(options) => explain::run(&options, output),
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
@@ -94,7 +133,20 @@ impl Session {
 
     /// What could be cleaned. `live_tools` also asks Docker and the like.
     fn suggestions(&self, reader: &Reader, live_tools: bool) -> Result<Vec<Suggestion>> {
-        suggestions::current(reader, &self.preferences, &self.rules, live_tools)
+        let mut list = suggestions::current(reader, &self.preferences, &self.rules, live_tools)?;
+        UnsharedStore::load().attach(&mut list);
+        Ok(list)
+    }
+
+    /// Build folders on another drive, biggest first.
+    fn suggestions_on_drive(&self, reader: &Reader) -> Result<Vec<Suggestion>> {
+        let found = suggestions::on_drive(reader)?.into_iter();
+        let mut list: Vec<Suggestion> = found
+            .filter_map(|found| PlanItem::from_found(&found, &self.rules).map(|item| Suggestion { found, item }))
+            .collect();
+        UnsharedStore::load().attach(&mut list);
+        list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
+        Ok(list)
     }
 }
 

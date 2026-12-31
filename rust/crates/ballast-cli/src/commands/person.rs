@@ -27,6 +27,22 @@ pub fn agrees(question: &str) -> Result<bool> {
     Ok(is_yes(&answer))
 }
 
+/// Asks for one of the numbers from 1 to `most`; None for Enter alone.
+pub fn number(question: &str, most: usize) -> Result<Option<usize>> {
+    required()?;
+    loop {
+        eprint!("{question} [1-{most}, Enter for none] ");
+        std::io::stderr().flush()?;
+        let mut answer = String::new();
+        if std::io::stdin().read_line(&mut answer)? == 0 || answer.trim().is_empty() {
+            return Ok(None);
+        }
+        if let Some(number) = answer.trim().parse().ok().filter(|n| (1..=most).contains(n)) {
+            return Ok(Some(number));
+        }
+    }
+}
+
 fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }

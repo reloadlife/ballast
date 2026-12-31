@@ -192,13 +192,26 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
 }
 
 fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
+    logged(permanently, origin, session, |cleaner, each| Ok(cleaner.clean(items, each)))
+}
+
+/// Called for an item with None before it's cleaned, and with how it went.
+pub(super) type Each<'a> = dyn FnMut(&PlanItem, Option<&Outcome>) + 'a;
+
+/// Runs a cleanup so that it can be undone, and brings the index up to date.
+pub(super) fn logged(
+    permanently: bool,
+    origin: Origin,
+    session: &Session,
+    run: impl FnOnce(&mut Cleaner, &mut Each) -> Result<Vec<Outcome>>,
+) -> Result<Vec<Outcome>> {
     let mut cleaner = Cleaner::current(&session.preferences);
     cleaner.permanently = permanently;
     let cancel = cleaner.cancel.clone();
     let log = TrashLog::default();
     let mut record = CleanupRecord::new(permanently, origin);
     let mut problem = None;
-    let outcomes = cleaner.clean(items, |item, outcome| {
+    let outcomes = run(&mut cleaner, &mut |item, outcome| {
         // Logged after every item, so a run stopped halfway can be undone.
         if outcome.is_some_and(|o| record.add(o))
             && let Err(error) = log.save(&record)
@@ -209,7 +222,7 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
             ));
             cancel.set();
         }
-    });
+    })?;
     // What macOS hid in a partly emptied folder would be indexed as gone.
     let full = platform::has_full_disk_access();
     let mut touched: Vec<String> = outcomes

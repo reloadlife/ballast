@@ -30,6 +30,8 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 |---|---|
 | `walker`, `scan`, `index`, `changelog` | Measuring a disk and keeping its index current |
 | `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
+| `duplicates`, `growth`, `export` | Files with the same contents, what grew since an earlier day, and lists as files |
+| `sharing`, `unshared` | Clones and hard links, and what cleaning something really gives back |
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
@@ -56,4 +58,7 @@ Rules for changing it:
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
+- **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Growth writes only sizes that changed**, not the whole day's list again.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.

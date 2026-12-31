@@ -35,6 +35,7 @@ pub struct Sharing {
 
 impl Sharing {
     /// On a file system where files never share blocks.
+    #[cfg(not(target_os = "macos"))]
     fn separate(bytes: i64) -> Self {
         Self { private_bytes: bytes, clone_id: None, clone_count: Some(1), shares_all: false }
     }
