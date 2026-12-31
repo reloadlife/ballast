@@ -27,7 +27,7 @@ use objc2_image_capture_core::{
     ICOverwrite, ICSaveAsFilename, ICTransportTypeUSB,
 };
 
-use super::{Device, Item, file_name};
+use super::{Device, Item, Reading, file_name};
 use crate::sync::CancelFlag;
 use crate::{Error, Result};
 
@@ -192,14 +192,6 @@ fn is_apple(camera: &ICCameraDevice) -> bool {
     names.into_iter().any(|n| ["iphone", "ipad", "ipod"].iter().any(|a| n.contains(a)))
 }
 
-/// Where reading a phone is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reading {
-    /// Locked, or its owner hasn't said to trust this Mac.
-    Locked,
-    Percent(usize),
-}
-
 /// A phone on a cable.
 pub struct CablePhone {
     camera: Retained<ICCameraDevice>,
@@ -243,9 +235,21 @@ impl CablePhone {
         }
     }
 
-    pub fn uses_icloud_photos(&self) -> bool {
+    /// Why nothing can be deleted from it, for a person to read.
+    pub fn why_not_delete(&self) -> Option<String> {
+        (!self.can_delete()).then(|| {
+            if self.uses_icloud_photos() == Some(true) {
+                "iCloud Photos is on, so this phone only lets photos be copied. Delete them on the phone.".into()
+            } else {
+                super::ONLY_COPIES.into()
+            }
+        })
+    }
+
+    /// None where it can't be known.
+    pub fn uses_icloud_photos(&self) -> Option<bool> {
         // SAFETY: a plain question.
-        unsafe { self.camera.iCloudPhotosEnabled() }
+        Some(unsafe { self.camera.iCloudPhotosEnabled() })
     }
 
     fn is_locked(&self) -> bool {
@@ -358,6 +362,7 @@ impl CablePhone {
                     is_video: text(file.UTI()).map_or(file.duration() > 0.0, |t| is_movie(&t)),
                     burst: text(file.burstUUID()),
                     is_burst_pick: file.burstPicked() || file.burstFavorite() || file.firstPicked(),
+                    is_screenshot: None,
                     id: id.clone(),
                 });
                 self.files.insert(id, file);

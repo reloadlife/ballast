@@ -1,21 +1,69 @@
 //! Photos and videos on a phone connected by cable: what there is, copying
 //! it here, and deleting the originals once their copies are complete.
 //!
-//! macOS reads phones itself, through what Image Capture uses. Nothing else
-//! on a phone can be seen, on any system.
+//! | System | How it asks | Deleting |
+//! |---|---|---|
+//! | macOS | ImageCaptureCore, as Image Capture does | unless iCloud Photos is on |
+//! | Linux | GVfs, as file managers do: PTP and MTP | Android and cameras |
+//! | Windows | Its portable devices API: PTP and MTP | Android and cameras |
+//!
+//! An iPhone's photos are only copied on Linux and Windows. It may convert
+//! them on the way, and there nothing says whether it did, so no copy can be
+//! known to stand for its original.
+//!
+//! # For an app
+//!
+//! The same calls on all three systems. A phone stays on the thread it was
+//! found on; on macOS that has to be the main one.
+//!
+//! 1. [`connected`] finds the phones. It asks them nothing, and with none on
+//!    a cable it starts nothing. Call it when a person opens the page or
+//!    asks again, not on a timer.
+//! 2. [`CablePhone::read`] lists every photo and video. It takes as long as
+//!    the phone does and reports [`Reading`]; a locked phone is an error on
+//!    Linux and Windows whose text says what to tap. Show it as it is.
+//! 3. [`Groups::new`] sorts them for the page.
+//! 4. [`check_room`], then [`transfer`] copies, one `progress` for each item.
+//!    The flag given to `read` stops a copy half-way too.
+//! 5. Offer to delete only while [`CablePhone::can_delete`]; otherwise show
+//!    [`CablePhone::why_not_delete`]. Deleting is for good, so a person types
+//!    it out first, for `transfer` with `then_delete` as for [`delete`].
 
+#[cfg(not(target_os = "macos"))]
+mod cable;
+#[cfg(target_os = "linux")]
+mod gio;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod wpd;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::sync::CancelFlag;
 use crate::{Error, Result, format, paths, platform};
 
+#[cfg(not(target_os = "macos"))]
+pub use cable::CablePhone;
+#[cfg(target_os = "linux")]
+pub use gio::connected;
 #[cfg(target_os = "macos")]
-pub use macos::{CablePhone, Reading, connected};
+pub use macos::{CablePhone, connected};
+#[cfg(windows)]
+pub use wpd::connected;
+
+/// Where reading a phone is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// Locked, or its owner hasn't said to trust this Mac. Only macOS waits
+    /// for that.
+    Locked,
+    Percent(usize),
+}
+
+const ONLY_COPIES: &str = "This phone only lets photos be copied, not deleted.";
 
 /// A photo or video on a connected phone.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -32,6 +80,9 @@ pub struct Item {
     pub burst: Option<String>,
     /// The frame Photos shows for its burst, or one its owner picked.
     pub is_burst_pick: bool,
+    /// Known from its name or folder on a phone that isn't Apple's. None
+    /// goes by the kind of file.
+    pub is_screenshot: Option<bool>,
 }
 
 /// Every item in exactly one group.
@@ -60,9 +111,10 @@ impl Groups {
         }
         for item in items {
             let has_pick = item.burst.as_ref().is_some_and(|b| bursts[b]);
+            let is_png = item.name.to_lowercase().ends_with(".png");
             let group = if item.is_video && item.bytes >= LARGE_VIDEO {
                 &mut groups.videos
-            } else if !item.is_video && item.burst.is_none() && item.name.to_lowercase().ends_with(".png") {
+            } else if !item.is_video && item.burst.is_none() && item.is_screenshot.unwrap_or(is_png) {
                 &mut groups.screenshots
             } else if has_pick && !item.is_burst_pick {
                 &mut groups.burst_extras
@@ -88,6 +140,10 @@ pub trait Device {
     fn copy(&mut self, id: &str, folder: &str) -> Result<String>;
     /// Deletes for good. Returns the ones the phone says are gone.
     fn delete(&mut self, ids: &[String]) -> Result<HashSet<String>>;
+    /// Why the last `delete` left some.
+    fn problem(&self) -> Option<String> {
+        None
+    }
 }
 
 /// How a copy, move or delete went.
@@ -159,6 +215,14 @@ pub fn transfer(
             }
             is_there
         });
+        if !safe.is_empty() && !keeps_names(folder) {
+            let name = paths::name(folder);
+            outcome.problem.get_or_insert(format!(
+                "{name} doesn't say when copies are on the disk itself, so nothing was deleted"
+            ));
+            outcome.kept += safe.len();
+            safe.clear();
+        }
     }
     if then_delete && !safe.is_empty() && !cancel.is_set() {
         let safe: Vec<Item> = safe.iter().map(|(index, _)| items[*index].clone()).collect();
@@ -168,6 +232,12 @@ pub fn transfer(
         outcome.problem = outcome.problem.or(deletion.problem);
     }
     outcome
+}
+
+/// Whether the names of what was just written are on the disk too, not only
+/// the contents. On Linux that's asked apart; elsewhere it comes with them.
+fn keeps_names(folder: &str) -> bool {
+    !cfg!(target_os = "linux") || std::fs::File::open(paths::native(folder)).and_then(|f| f.sync_all()).is_ok()
 }
 
 /// The files in a folder, by name and by which file it is: two spellings can
@@ -222,7 +292,7 @@ impl Taken {
 pub fn delete(items: &[Item], device: &mut dyn Device) -> Outcome {
     let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
     let (gone, problem) = match device.delete(&ids) {
-        Ok(gone) => (gone, None),
+        Ok(gone) => (gone, device.problem()),
         Err(error) => (HashSet::new(), Some(error.to_string())),
     };
     let deleted: Vec<&Item> = items.iter().filter(|i| gone.contains(&i.id)).collect();
