@@ -196,6 +196,47 @@ fn a_repositorys_config_never_runs_commands() {
     assert!(!paths::exists(&marker), "something in the repository's config ran");
 }
 
+/// A missing object makes Git ask a partial clone's remote for it, over
+/// whatever command the repository names for ssh.
+#[test]
+fn a_missing_object_is_never_fetched() {
+    let test = Repository::new();
+    let (marker, side) = (test.path("ran"), test.path("work/side"));
+    test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &side]);
+    test.write("work/side/new", "new\n");
+    test.commit(&side);
+    let missing = test.git(&side, &["rev-parse", "HEAD^{tree}"]);
+    // Something staged, so Git compares with that tree.
+    test.write("work/side/staged", "x\n");
+    test.git(&side, &["add", "."]);
+    for (name, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ssh://ballast.invalid/x"),
+        ("protocol.ssh.allow", "always"),
+        ("core.sshCommand", &format!("touch '{marker}'; false")),
+    ] {
+        test.git(&test.main, &["config", name, value]);
+    }
+    let object = test.path(&format!("main/.git/objects/{}/{}", &missing[..2], &missing[2..]));
+    let mut permissions = std::fs::metadata(&object).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&object, permissions).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    Command::new("git").args(["-C", &side, "status", "--porcelain"]).output().unwrap();
+    assert!(paths::exists(&marker), "the trap itself must work");
+    std::fs::remove_file(&marker).unwrap();
+
+    let git = Git::default();
+    let tree = test.worktree("work/side");
+    git.pushed(&tree);
+    let verdict = git.check(&tree, &rules(&test));
+    assert!(!matches!(verdict, Ok(None)), "what can't be read isn't clean");
+    assert!(!paths::exists(&marker), "something was fetched");
+}
+
 #[test]
 fn only_the_repositorys_own_filters_are_turned_off() {
     assert!(filter_overrides("global\0filter.lfs.clean\0local\0core.bare\0").unwrap().is_empty());

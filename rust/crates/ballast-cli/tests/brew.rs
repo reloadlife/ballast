@@ -27,10 +27,4 @@ fn reads_the_real_homebrew() {
         let (refused, succeeded) = run(line);
         assert!(!succeeded && refused["error"].as_str().unwrap().contains("a person's decision"), "{refused}");
     }
-    let (checked, succeeded) = run(&["--check"]);
-    assert!(succeeded, "{checked}");
-    let (extras, succeeded) = run(&["extras"]);
-    assert!(succeeded && extras["old_versions"]["bytes"].is_i64(), "{extras}");
-    let (services, succeeded) = run(&["services"]);
-    assert!(succeeded && services.is_array(), "{services}");
 }

@@ -86,6 +86,9 @@ impl Git {
         // passwords, and drops the caller's own GIT_ variables.
         let mut environment = environment::tools();
         environment.insert("GIT_NO_LAZY_FETCH".into(), "1".into());
+        // For versions that don't know the one above. Nothing here needs a
+        // remote, and this beats what the repository's config allows.
+        environment.insert("GIT_ALLOW_PROTOCOL".into(), "none".into());
         let arguments = [&["-C", folder], &INERT[..], arguments].concat();
         let run = Run::new(executable(), arguments).environment(environment).timeout(timeout).cancel(&self.cancel);
         let output = run.output().map_err(|e| Error::other(e.to_string()))?;
