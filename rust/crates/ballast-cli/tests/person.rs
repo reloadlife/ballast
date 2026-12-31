@@ -345,6 +345,14 @@ fn snapshots_go_only_when_a_person_says_so() {
     let mut agent = home.command(&line);
     let agent = agent.env("AI_AGENT", "1").stdin(Stdio::null()).output().unwrap();
     assert!(!agent.status.success());
+    // As run0 leaves it, and then as sudo does.
+    #[cfg(target_os = "linux")]
+    {
+        let shown = home.answer_to(home.command(&line).env_remove("SUDO_COMMAND").env("SUDO_UID", "1000"), "n");
+        assert!(shown.contains("run0 hides who started it"), "{shown}");
+        let shown = home.answer_to(home.command(&line).env("SUDO_COMMAND", "x").env("SUDO_UID", "1000"), "");
+        assert!(!shown.contains("run0"), "{shown}");
+    }
     for both in [
         &["snapshots", "remove"][..],
         &["snapshots", "remove", "--oldest", "0"],
