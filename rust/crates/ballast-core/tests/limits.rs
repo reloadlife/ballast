@@ -10,6 +10,8 @@ use ballast_core::scan::{self, IndexTarget, Job};
 use ballast_core::walker;
 
 const FOLDERS: i64 = 40_000;
+/// Names of hard-linked files, as pnpm and Homebrew leave by the hundred thousand.
+const LINKS: i64 = 80_000;
 
 /// Most memory this process has used, in bytes.
 fn peak_memory() -> i64 {
@@ -44,6 +46,9 @@ fn a_scan_stays_within_its_limits() {
             for name in ["index.js", "readme.md"] {
                 std::fs::write(folder.join(name), "x").unwrap();
             }
+            for name in ["linked.js", "linked.d.ts"] {
+                std::fs::hard_link(folder.join("index.js"), folder.join(name)).unwrap();
+            }
         }
     }
     let target = IndexTarget {
@@ -64,8 +69,9 @@ fn a_scan_stays_within_its_limits() {
         size / 1000
     );
     assert!(folders > FOLDERS * 9 / 10);
-    // SQLite's cache and the threads' buffers, then a little for each folder.
-    assert!(memory < 16_000_000 + folders * 100, "{memory} bytes of memory");
+    // SQLite's cache and the threads' buffers, then a little for each folder
+    // and each name of a linked file.
+    assert!(memory < 5_000_000 + folders * 70 + LINKS * 30, "{memory} bytes of memory");
     assert!(size < folders * 160, "{size} bytes of index");
     // The index once, and its log at most once more.
     assert!(wrote < size * 5 / 2, "{wrote} bytes written for an index of {size}");

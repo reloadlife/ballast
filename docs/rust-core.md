@@ -13,14 +13,14 @@ The Swift engine in `Sources/Ballast/Engine` is what it's checked against. On ma
 
 ## It must not wear out the machine
 
-This is a requirement, checked like any other: `tests/limits.rs` fails when a scan uses more memory or writes more than it should. Scanning 40,000 folders takes 6 MB of memory and writes the 3.6 MB index once; asking questions writes nothing.
+This is a requirement, checked like any other: `tests/limits.rs` fails when a scan uses more memory or writes more than it should. Scanning 40,000 folders with 80,000 names of hard-linked files takes 6 MB of memory and writes the 3.6 MB index once; asking questions writes nothing.
 
 | Resource | Rule |
 |---|---|
 | Hard disk | A spinning disk is read by one thread: parallel reads make the head seek. |
 | SSD | Scanning writes nothing, not even access times. A full scan writes the index once, in order. An update writes only rows that changed. Small files are saved only when their content differs. |
 | Processor | At most half the cores, 8 at the most. Small updates start no threads. Unattended runs use idle priority for processor and disk. |
-| Memory | About 90 bytes for each folder during a scan, plus SQLite's cache. Files are counted, not kept, except those with several names, which have to be told apart. A whole Mac disk with 409,000 folders and 253,000 such files peaked at 107 MB. |
+| Memory | About 24 bytes and the name for each folder during a scan, 16 for each name of a file that has several, plus SQLite's cache. Other files are counted, not kept. 419,000 folders with 500,000 such names peak at 38 MB on Linux. |
 | Graphics | The core and the command line never use it. |
 | Battery | Nothing polls. Work happens when asked for, or on a schedule the person turned on. |
 
