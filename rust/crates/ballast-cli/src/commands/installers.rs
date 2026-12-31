@@ -44,7 +44,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     let folders = installers::folders(paths::home());
     let found = installers::scan(&folders, &apps, System::CURRENT, Reader::startup().ok().as_ref());
     if options.review {
-        return clean::decide(found.iter().map(|i| i.item(&session.rules)).collect(), false, &session);
+        return clean::decide(found.iter().map(|i| i.item(&session.rules)).collect(), false, &session, None);
     }
     let line = |installer: &Installer| {
         let safety = installer.item(&session.rules).safety;

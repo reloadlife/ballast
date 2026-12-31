@@ -11,14 +11,16 @@ use std::collections::{BTreeMap, HashMap};
 
 use rustc_hash::FxHashMap;
 
-use crate::catalog::CleanAction;
+use crate::catalog::{Catalog, CleanAction};
 use crate::cleaner::{Cleaner, Outcome, PlanItem};
 use crate::history::{Origin, TrashLog};
 use crate::reader::BigFile;
+use crate::safety::{Level, Rules};
 use crate::sharing::{Sharing, Volume};
+use crate::suggestions::Suggestion;
 use crate::sync::CancelFlag;
 use crate::system::System;
-use crate::{Error, Result, paths, platform, trash};
+use crate::{Error, Result, paths, platform, temporary, trash};
 
 pub use contents::Stamp;
 
@@ -32,6 +34,9 @@ pub struct Copy {
     /// Unix seconds.
     pub modified: i64,
     pub sharing: Option<Sharing>,
+    /// It's somewhere a cleanup may empty (see [`cleaned_places`]), so it
+    /// can't be the last one.
+    pub may_be_cleaned: bool,
     /// What the file was when its contents were compared.
     pub stamp: Stamp,
 }
@@ -50,10 +55,15 @@ impl Copy {
         is_in_trash(&self.path)
     }
 
-    /// Copies in Downloads, on the Desktop or in the Trash are the likely
-    /// strays; the default keeps one that's somewhere on purpose.
+    /// Whether a copy here is there to stay.
+    fn is_lasting(&self) -> bool {
+        !self.may_be_cleaned && !self.is_in_trash()
+    }
+
+    /// Copies in Downloads or on the Desktop are the likely strays; the
+    /// default keeps one that's somewhere on purpose.
     fn is_stray(&self, home: &str) -> bool {
-        self.is_in_trash()
+        !self.is_lasting()
             || ["Downloads", "Desktop"].iter().any(|f| paths::is_inside(&self.path, &paths::join(home, f)))
     }
 }
@@ -65,11 +75,30 @@ fn is_in_trash(path: &str) -> bool {
         || paths::is_inside(path, &trash::home())
 }
 
+/// Whether something is where a cleanup may take it: a known location or a
+/// suggestion of any kind, what tools make again, build output, temporary
+/// files. A copy kept there would go with the next one, and be the last.
+pub fn cleaned_places<'a>(
+    rules: &'a Rules,
+    catalog: &'a Catalog,
+    list: &'a [Suggestion],
+) -> impl Fn(&str) -> bool + 'a {
+    let listed = catalog.targets.iter().filter(|t| t.action.is_some()).map(|t| &t.path);
+    let temporary = temporary::shared_roots(rules.system).iter().copied().chain([rules.temporary.as_str()]);
+    let places = listed.map(String::as_str).chain(list.iter().map(|s| s.item.path.as_str())).chain(temporary);
+    // What holds the whole home folder says nothing about what's in it.
+    let places: Vec<&str> = places.filter(|p| !p.is_empty() && !rules.within(&rules.home, p)).collect();
+    move |path| {
+        places.iter().any(|place| rules.within(path, place))
+            || rules.known(path).is_some_and(|known| known.level() == Level::Safe)
+            || std::iter::successors(Some(path), |p| paths::parent(p)).any(|p| rules.build_output(p).is_some())
+    }
+}
+
 /// Files with the same contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
-    /// Oldest copy outside Downloads, the Desktop and the Trash first: the
-    /// one kept unless someone picks another.
+    /// The one to keep first: the oldest that's somewhere on purpose.
     pub copies: Vec<Copy>,
     /// Logical size of each copy.
     pub size: i64,
@@ -87,12 +116,21 @@ enum Unit<'a> {
 
 impl Group {
     pub fn new(mut copies: Vec<Copy>, size: i64, hash: String, home: &str) -> Self {
-        copies.sort_by_cached_key(|c| (c.is_stray(home), c.modified, c.path.chars().count(), c.path.clone()));
+        copies.sort_by_cached_key(|c| {
+            (!c.is_lasting(), c.is_stray(home), c.modified, c.path.chars().count(), c.path.clone())
+        });
         Self { copies, size, hash }
     }
 
-    pub fn suggested_keep(&self) -> &str {
-        &self.copies[0].path
+    /// None when every copy is somewhere a cleanup may take it: then there's
+    /// nothing to suggest removing.
+    pub fn suggested_keep(&self) -> Option<&str> {
+        self.copies.first().filter(|c| c.is_lasting()).map(|c| c.path.as_str())
+    }
+
+    /// What removing every copy but the suggested one frees.
+    pub fn suggested_saving(&self) -> i64 {
+        self.suggested_keep().map_or(0, |kept| self.reclaimable(kept))
     }
 
     fn unit<'a>(&self, copy: &'a Copy) -> Unit<'a> {
@@ -147,6 +185,9 @@ impl Group {
                 if copy.path == keep.path || copy.stamp.identity.is_same_file(&keep.stamp.identity) =>
             {
                 "That's the copy to keep."
+            }
+            (Some(keep), Some(copy)) if keep.may_be_cleaned && !copy.may_be_cleaned => {
+                "The copy to keep is where a cleanup may take it, and it would be the last one. Keep this one instead."
             }
             (_, Some(copy)) if copy.is_in_trash() => "It's already in the Trash.",
             (_, Some(copy)) if !copy.stamp.still_describes(&copy.path) => {
@@ -208,7 +249,7 @@ pub struct Report {
 
 impl Report {
     pub fn reclaimable(&self) -> i64 {
-        self.groups.iter().map(|g| g.reclaimable(g.suggested_keep())).sum()
+        self.groups.iter().map(Group::suggested_saving).sum()
     }
 
     /// What was left out, and why.
@@ -268,6 +309,7 @@ struct Candidate<'a> {
 pub fn find(
     files: &[BigFile],
     is_protected: impl Fn(&str) -> bool,
+    may_be_cleaned: impl Fn(&str) -> bool,
     home: &str,
     cancel: &CancelFlag,
     mut progress: impl FnMut(Progress),
@@ -349,6 +391,7 @@ pub fn find(
                     path: file.path.clone(),
                     bytes,
                     modified: file.row.file.modified,
+                    may_be_cleaned: may_be_cleaned(&file.path),
                     sharing: Volume::holding(&native).sharing(&native, bytes),
                     stamp: *stamp,
                 }
@@ -357,6 +400,6 @@ pub fn find(
         }
     }
     (report.cloned, report.groups) = groups.into_iter().partition(Group::shares_storage);
-    report.groups.sort_by_cached_key(|g| std::cmp::Reverse(g.reclaimable(g.suggested_keep())));
+    report.groups.sort_by_cached_key(|g| std::cmp::Reverse(g.suggested_saving()));
     Ok(report)
 }

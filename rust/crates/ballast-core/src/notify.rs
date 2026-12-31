@@ -97,4 +97,17 @@ mod tests {
             }
         }
     }
+
+    /// Only on CI's temporary machines: it would appear on someone's screen.
+    #[test]
+    #[ignore = "shows a real notification"]
+    fn the_system_takes_a_real_one() {
+        if std::env::var_os("BALLAST_TEST_REAL_SCHEDULER").is_none() {
+            return eprintln!("not on CI, so nothing was shown");
+        }
+        if System::CURRENT == System::Linux {
+            return eprintln!("NOT TESTED: a server has nothing that shows notifications");
+        }
+        post("Ballast", "A test: 12 GB & \"more\" <left>").unwrap();
+    }
 }

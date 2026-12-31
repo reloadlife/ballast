@@ -504,3 +504,24 @@ fn a_virtual_machines_files_wait_for_its_app() {
         assert!(!rules(System::Mac, Inventory::default(), &[]).assess(&path, false).stops(), "{path}");
     }
 }
+
+/// Taking a file out of an app breaks it, wherever the app is.
+#[test]
+fn files_inside_an_app_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let make = |path: &str| {
+        let path = format!("{root}/{path}");
+        std::fs::create_dir_all(paths::native(&path)).unwrap();
+        path
+    };
+    let resources = make("Applications/Foo.app/Contents/Resources");
+    let project = make("work/site.app/node_modules");
+    make("work/site.app/src");
+    std::fs::write(paths::native(&format!("{root}/work/site.app/package.json")), "{}").unwrap();
+    let rules = Rules::new(System::CURRENT, &root, Inventory::default(), &[]);
+    assert_eq!(rules.assess(&format!("{resources}/x.bin"), false).level, Blocked);
+    assert_eq!(rules.assess(&resources, true).level, Blocked);
+    assert_eq!(rules.assess(&format!("{root}/Applications/Foo.app"), true).level, Caution);
+    assert_eq!(rules.assess(&project, true).level, Safe, "a project with that name");
+}

@@ -157,13 +157,15 @@ extension RustEngine {
     /// until it's gone; these make things stricter, never looser.
     static let onlyInRust = [
         "Your IDE's Local History", "Holds an IDE's Local History",
-        "Logs. Most can go, but some programs, chats above all",
+        "Logs. Most can go, but some programs, chats above all", "Removing pieces of an app breaks it",
+        // The Rust engine's own command, which asks about more files.
+        "Runs `git lfs prune`: removes old local copies",
     ]
 
-    /// How two verdicts differ, or nil. Stricter in Rust for one of
-    /// `onlyInRust` is meant to be.
+    /// How two verdicts differ, or nil. One of `onlyInRust` is meant to,
+    /// as long as it isn't laxer.
     static func difference(_ swift: Safety, _ rust: Safety) -> String? {
-        if onlyInRust.contains(where: rust.reason.hasPrefix), swift.stricter(rust) == rust { return nil }
+        if onlyInRust.contains(where: rust.reason.contains), swift.stricter(rust).level == rust.level { return nil }
         if swift.level == rust.level, swift.reason == rust.reason, swift.app?.bundleID == rust.app?.bundleID { return nil }
         return "Swift says \(swift.level) (\(swift.reason)), Rust says \(rust.level) (\(rust.reason))"
     }

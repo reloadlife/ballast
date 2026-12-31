@@ -5,7 +5,7 @@ use ballast_core::safety::Level;
 use ballast_core::scan::Job;
 use ballast_core::schedule::{self, Task};
 use ballast_core::sync::unix_now;
-use ballast_core::{Error, Result, dates, format, notify, platform};
+use ballast_core::{Error, Result, dates, format, notify, paths, platform};
 use serde::Serialize;
 
 use super::{Session, person, scan::refresh_status, settings::mention_open_app};
@@ -134,6 +134,11 @@ fn clean(dry_run: bool, scheduled: bool, output: &Output) -> Result<()> {
             person::required()?;
         } else if !settings.background {
             return Err(Error::other("Auto-clean isn't turned on. A person can do that: `ballast auto-clean on`."));
+        } else if !paths::uses_account_settings() {
+            // Anyone can write rules somewhere else and point this at them.
+            return Err(Error::other(
+                "These aren't your account's own auto-clean rules, so they don't run without a person: `ballast auto-clean run`.",
+            ));
         }
     }
     let attended = !dry_run && !scheduled;

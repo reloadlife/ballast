@@ -182,15 +182,17 @@ import Testing
     }
 
     /// Where the Rust rules are stricter on purpose: an IDE's Local History,
-    /// and a tool's logs.
+    /// a tool's logs, and the inside of an app.
     @Test func onlyTheRustRulesKnow() throws {
         let root = URL(fileURLWithPath: Self.home).appending(path: "ballast-rust-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root.appending(path: "JetBrains/PyCharm2026.1/LocalHistory"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appending(path: "Foo.app/Contents/Resources"), withIntermediateDirectories: true)
         let rules = RustEngine.Rules.of(apps: AppInventory(running: [], installed: []), protected: [],
                                         temporaryDirectory: TemporarySuggestions.userTemporaryDirectory)
         for (path, level) in [
-            (root.path + "/JetBrains/PyCharm2026.1/LocalHistory", Safety.Level.blocked), (root.path + "/JetBrains/PyCharm2026.1", .caution),
+            (root.path + "/Foo.app/Contents/Resources", Safety.Level.blocked), (root.path + "/Foo.app", .caution),
+            (root.path + "/JetBrains/PyCharm2026.1/LocalHistory", .blocked), (root.path + "/JetBrains/PyCharm2026.1", .caution),
             (root.path + "/JetBrains", .caution), (Self.home + "/.sometool/logs", .caution),
         ] {
             #expect(rules.assess(path, isDirectory: true).level == level, "\(path)")

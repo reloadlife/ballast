@@ -32,9 +32,9 @@ pub fn home_from_user_database() -> Option<String> {
     {
         unix::home_from_user_database()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        None
+        windows::home_from_user_database()
     }
 }
 

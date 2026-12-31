@@ -36,7 +36,7 @@ pub fn run(options: &Options) -> Result<()> {
         app.measure(reader.as_ref());
         items.push(app.item(&session.rules));
     }
-    clean::decide(items, false, &session)
+    clean::decide(items, false, &session, None)
 }
 
 fn find<'a>(asked: &str, installed: &'a [App]) -> Result<Vec<&'a App>> {

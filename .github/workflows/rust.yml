@@ -38,6 +38,21 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # These schedule a real job and show a real notification, so they only
+      # run here, on a machine that's thrown away.
+      - name: Real scheduler and notifications
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo loginctl enable-linger "$USER"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          fi
+          cargo build --locked -p ballast-cli
+          export BALLAST_TEST_REAL_SCHEDULER="$PWD/target/debug/ballast"
+          if [ "$RUNNER_OS" = Windows ]; then
+            BALLAST_TEST_REAL_SCHEDULER="$(cygpath -m "$PWD")/target/debug/ballast.exe"
+          fi
+          cargo test --locked -p ballast-core --lib -- --ignored --nocapture _real_
 
   parity:
     # The same folders measured by both walkers: totals have to be equal.

@@ -24,14 +24,16 @@ use std::collections::HashSet;
 
 use crate::catalog::{Catalog, Category, CleanAction, Found, Target};
 use crate::cleaner::{PlanItem, can_remove};
+use crate::homebrew;
 use crate::index::DirRow;
 use crate::paths::{self, is_inside};
 use crate::preferences::Preferences;
 use crate::reader::Reader;
-use crate::reclaim::Reach;
+use crate::reclaim::{Reach, Reclaim};
 use crate::safety::{Level, Rules, library_bundle};
 use crate::sync::unix_now;
 use crate::system::System;
+use crate::unshared::UnsharedStore;
 use crate::{Result, platform, walker};
 
 /// Smaller build folders aren't worth a row.
@@ -165,6 +167,15 @@ fn known(context: &Context, dynamic: &[Found]) -> Result<Vec<Found>> {
                 }
             }
         }
+        // Homebrew's own preview, once it has run, says what goes.
+        if target.name == "Homebrew"
+            && let Some(bytes) = homebrew::known_cleanup(&target.path)
+        {
+            if bytes < ARTIFACT_FLOOR {
+                continue;
+            }
+            result.measured = Some(Reclaim::new(None, Some(bytes)));
+        }
         if result.bytes > 0 {
             found.push(result);
         }
@@ -181,7 +192,7 @@ fn is_replaced(path: &str, home: &str, dynamic: &[Found]) -> bool {
 
 /// "app/node_modules" for projects in ~/projects, "~/…" elsewhere at home,
 /// the full path anywhere else.
-fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
+pub fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
     let projects = format!("{home}/projects/");
     let rows = reader.artifacts()?.iter().filter(|a| a.bytes >= ARTIFACT_FLOOR).map(|a| {
         let name = a.path.strip_prefix(&projects).map_or_else(|| short(&a.path, home), str::to_owned);
@@ -270,7 +281,7 @@ impl Suggestion {
 pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_tools: bool) -> Result<Vec<Suggestion>> {
     let context = Context { reader, home: &rules.home, system: rules.system, live_tools };
     let found = all(&context, preferences.stale_months, rules)?;
-    let mut list: Vec<Suggestion> = found
+    let list: Vec<Suggestion> = found
         .into_iter()
         .filter_map(|found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item }))
         // Build folders of installed software (/opt, /usr/lib) aren't a project's.
@@ -279,8 +290,20 @@ pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_t
             !is_build || s.item.safety.level != Level::Blocked || is_inside(&s.item.path, &rules.home)
         })
         .collect();
+    Ok(finished(list))
+}
+
+/// Build folders on another drive, biggest first.
+pub fn current_on_drive(reader: &Reader, rules: &Rules) -> Result<Vec<Suggestion>> {
+    let judged = |found: Found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item });
+    Ok(finished(on_drive(reader)?.into_iter().filter_map(judged).collect()))
+}
+
+/// In order, and with what was measured of them.
+fn finished(mut list: Vec<Suggestion>) -> Vec<Suggestion> {
+    UnsharedStore::load().attach(&mut list);
     list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
-    Ok(list)
+    list
 }
 
 /// What cleaning everything safe at once would take: outermost first, so

@@ -80,6 +80,23 @@ fn lists_known_places_and_build_folders_once() {
     assert!((expected..expected + MB as i64).contains(&total), "{total}");
 }
 
+/// Never "0 to clean" beside a list of safe things: unmeasured, it's the most
+/// they can give back.
+#[test]
+fn safe_items_always_add_up_to_something() {
+    let disk = Disk::new(&[("projects/app/package.json", 10), ("projects/app/node_modules/a", 3 * MB)]);
+    let mut list = disk.list(System::CURRENT);
+    let catalog = Catalog::new(System::CURRENT, &disk.root);
+    let build = paths::join(&disk.root, "projects/app/node_modules");
+    let safe = crate::status::safe_to_clean(&list, &catalog);
+    assert!(safe.certain() == 0 && safe.most() >= 3 * MB as i64, "{safe:?}");
+    assert!(safe.phrase().unwrap().starts_with("up to"));
+    let mut store = UnsharedStore::at(&paths::join(&disk.root, "unshared.json"));
+    store.set(2 * MB as i64, &build, &CleanAction::Remove, crate::sync::unix_now_f64());
+    store.attach(&mut list);
+    assert_eq!(crate::status::safe_to_clean(&list, &catalog).certain(), 2 * MB as i64);
+}
+
 #[test]
 fn answers_questions_about_the_index() {
     let disk = Disk::new(&[("a/big/file", 12 * MB), ("a/small/file", MB), ("b_1/file", 11 * MB)]);

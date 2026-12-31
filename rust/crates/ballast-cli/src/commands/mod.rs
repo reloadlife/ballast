@@ -1,15 +1,20 @@
 mod admin_scan;
+mod alerts;
 mod apps;
 mod auto_clean;
+mod brew;
 mod check_space;
 mod clean;
 mod disks;
 mod drive;
 mod duplicates;
+mod eject;
 mod explain;
 mod export;
+mod fans;
 mod folder;
 mod grew;
+mod health;
 mod history;
 mod hotspots;
 mod installers;
@@ -18,25 +23,31 @@ mod list;
 mod mcp;
 mod measure;
 mod media;
+mod monitor;
+mod next;
 mod open_deleted;
 mod overview;
 mod person;
+mod phone;
+mod projects;
 mod put_back;
 mod scan;
 mod search;
+mod sensors;
 mod settings;
 mod status;
 mod system_data;
+mod thin_snapshots;
+mod top;
 mod undo;
 mod uninstall;
+mod worktrees;
 
 use ballast_core::apps::Inventory;
-use ballast_core::cleaner::PlanItem;
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Rules;
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::unshared::UnsharedStore;
 use ballast_core::{Error, Result, paths};
 use clap::Subcommand;
 
@@ -46,6 +57,8 @@ use crate::output::Output;
 pub enum Command {
     /// Free space, what's safe to clean, and how old the figures are
     Status,
+    /// What's worth doing now, most pressing first
+    Next(next::Options),
     /// What can be cleaned, largest first, with a verdict for each
     List(list::Options),
     /// What fills a folder
@@ -76,6 +89,26 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// Processor, memory, disk, network, battery and heat, right now
+    Monitor(monitor::Options),
+    /// The apps that use most, and quitting them
+    Top(top::Options),
+    /// What slowed the computer down lately
+    Alerts(alerts::Options),
+    /// Every temperature and fan this computer reports
+    Sensors,
+    /// Fans, and holding them at a speed
+    Fans(fans::Options),
+    /// Projects, with their build folders, worktrees and last change
+    Projects(projects::Options),
+    /// Git worktrees, and which can go without losing anything
+    Worktrees(worktrees::Options),
+    /// Homebrew: what's installed, updates, and what it can clean up
+    Brew(brew::Options),
+    /// Drives, encryption, firewall and updates; known vulnerabilities too, if asked
+    Health(health::Options),
+    /// Photos and videos on a phone connected by cable
+    Phone(phone::Options),
     /// Apps nobody has opened in a while (macOS)
     Apps(apps::Options),
     /// Move apps and their data to the Trash, at a terminal (macOS)
@@ -86,6 +119,10 @@ pub enum Command {
     Media(media::Options),
     /// What "System Data" is made of
     SystemData,
+    /// Remove Time Machine's local snapshots, at a terminal (macOS)
+    ThinSnapshots,
+    /// Eject a mounted disk image, at a terminal (macOS)
+    Eject(eject::Options),
     /// Deleted files programs still have open, which keeps their space taken
     OpenDeleted,
     /// The last cleanups, and which can be put back
@@ -107,6 +144,7 @@ pub enum Command {
 pub fn run(command: Command, output: &Output) -> Result<()> {
     match command {
         Command::Status => status::run(output),
+        Command::Next(options) => next::run(&options, output),
         Command::List(options) => list::run(&options, output),
         Command::Folder(options) => folder::run(&options, output),
         Command::Overview(options) => overview::run(&options, output),
@@ -122,11 +160,23 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::Monitor(options) => monitor::run(&options, output),
+        Command::Top(options) => top::run(&options, output),
+        Command::Alerts(options) => alerts::run(&options, output),
+        Command::Sensors => sensors::run(output),
+        Command::Fans(options) => fans::run(&options, output),
+        Command::Projects(options) => projects::run(&options, output),
+        Command::Worktrees(options) => worktrees::run(&options, output),
+        Command::Brew(options) => brew::run(&options, output),
+        Command::Health(options) => health::run(&options, output),
+        Command::Phone(options) => phone::run(&options, output),
         Command::Apps(options) => apps::run(&options, output),
         Command::Uninstall(options) => uninstall::run(&options),
         Command::Installers(options) => installers::run(&options, output),
         Command::Media(options) => media::run(&options, output),
         Command::SystemData => system_data::run(output),
+        Command::ThinSnapshots => thin_snapshots::run(),
+        Command::Eject(options) => eject::run(&options),
         Command::OpenDeleted => open_deleted::run(output),
         Command::History => history::run(output),
         Command::PutBack(options) => put_back::run(&options),
@@ -181,20 +231,7 @@ impl Session {
 
     /// What could be cleaned. `live_tools` also asks Docker and the like.
     fn suggestions(&self, reader: &Reader, live_tools: bool) -> Result<Vec<Suggestion>> {
-        let mut list = suggestions::current(reader, &self.preferences, &self.rules, live_tools)?;
-        UnsharedStore::load().attach(&mut list);
-        Ok(list)
-    }
-
-    /// Build folders on another drive, biggest first.
-    fn suggestions_on_drive(&self, reader: &Reader) -> Result<Vec<Suggestion>> {
-        let found = suggestions::on_drive(reader)?.into_iter();
-        let mut list: Vec<Suggestion> = found
-            .filter_map(|found| PlanItem::from_found(&found, &self.rules).map(|item| Suggestion { found, item }))
-            .collect();
-        UnsharedStore::load().attach(&mut list);
-        list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
-        Ok(list)
+        suggestions::current(reader, &self.preferences, &self.rules, live_tools)
     }
 }
 

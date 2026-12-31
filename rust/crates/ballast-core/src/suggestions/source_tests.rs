@@ -620,12 +620,17 @@ fn git_lfs_checks_the_remote_first() {
         ("work/other/lfs/objects/blob", 120 * KB),
         ("work/theirs/.git/lfs/objects/ab/cd/blob", 120 * KB),
     ]);
-    let config = paths::join(&disk.root, "work/theirs/.git/config");
-    std::fs::write(paths::native(&config), "[core]\n\tsshCommand = ./evil\n").unwrap();
-    let found = ask(&disk, System::Mac, |c| lfs::find(c, FLOOR));
+    let repository = |name: &str, settings: &str| {
+        let settings = format!("{}{settings}", crate::lfs::tests::ORIGIN);
+        crate::lfs::tests::repository(&format!("{}/work/{name}", disk.root), &settings);
+    };
+    repository("it's mine", "");
+    repository("theirs", "[core]\n\tsshCommand = ./evil\n");
+    let found = ask(&disk, System::Mac, |c| lfs::find(c, FLOOR, || true));
+    assert!(ask(&disk, System::Mac, |c| lfs::find(c, FLOOR, || false)).is_empty(), "an older Git LFS");
     assert_eq!(names(&found), ["Git LFS cache (it's mine)"]);
     let quoted = crate::catalog::shell_quote(&format!("{}/work/it's mine", disk.root));
-    assert_eq!(command(&found[0]), format!("git -C {quoted} lfs prune --verify-remote"));
+    assert_eq!(command(&found[0]), format!("git -C {quoted} lfs prune --verify-remote --verify-unreachable"));
     assert_eq!(verdict(&disk, System::Mac, &found[0], &[]).level, Level::Caution);
 }
 

@@ -36,10 +36,16 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
+| `snapshots`, `disk_images` | Time Machine's local snapshots and mounted images, on macOS |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
+| `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
+| `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
+| `findings` | What's worth doing now, from what the others return |
+| `phone` | Photos and videos on a phone connected by cable (macOS) |
 | `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
 | `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
+| `monitor` | Load, memory, network, battery, heat and fans, the apps behind it, their history, and quitting them |
 
 Rules for changing it:
 
@@ -80,6 +86,24 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 
 `scripts/benchmark-scan.py` measures a full scan with each; the "Full scan benchmark" job has the figures.
 
+## Settings changed while the Mac app is open
+
+The app reads two files once, when it starts, and keeps them in memory. Another process changing them, such as `ballast settings`, goes unnoticed, with two effects until the app is reopened:
+
+- **It acts on old settings.** A folder protected elsewhere isn't protected in the app's own cleanups.
+- **It writes old settings back.** Changing any one setting in the app saves all of them from memory.
+
+Both files are in `~/Library/Application Support/Ballast`:
+
+| File | Written by the app | Keys | Lock |
+|---|---|---|---|
+| `settings.json` | `Preferences.save()` | All of them. Changed from here: `protectedFolders`, `excludedFolders`, `staleMonths`, `deletePermanentlyByDefault`, `lowSpaceAlert`, `lowSpaceThresholdGB`, `highCPUAlert`, `highCPUThreshold`, `highMemoryAlert`, `highMemoryThreshold`, `highTempAlert`, `highTempThresholdC`, `vulnerabilityAlert`, `showRemovableDrives` | The app takes none; this core holds `settings.json.lock` while it reads, changes and writes |
+| `autoclean.json` | `AutoCleanSettings.save()` | `background`, and every rule in `rules`: `kind`, `enabled`, `days`, `permanent` | Both hold `autoclean.json.lock`, the app only while it writes |
+
+The app also drops keys and rules it doesn't know when it saves. `trash-log.json` isn't affected: it's read again under its lock before every change.
+
+**Noticing a change.** Every writer makes a new file and renames it over the old one, so a changed file has another identity. Keep the device, inode, modification time (with nanoseconds) and size from `stat` when reading or writing; if any differs later, someone else wrote it. One `stat` is enough at the moments that matter, with no watcher and no timer: when the app becomes active, right before it saves, and right before it cleans. Compare inside the lock when saving. A missing file means the defaults.
+
 ## Stages
 
 1. **Core and command line**, with every engine feature of the Mac app.
@@ -89,20 +113,32 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 
 ## Differences from the Swift engine
 
-- **Rust keeps more.** An IDE's Local History is blocked, the folder around it and a tool's `logs` need a look, emptying a folder leaves what needs one, and a drive's `.Trashes` that is a link isn't followed. The Swift engine stays as it is until the port replaces it.
+- **Rust keeps more.** An IDE's Local History is blocked, the folder around it and a tool's `logs` need a look, the inside of an app is blocked wherever it is, emptying a folder leaves what needs one, and a drive's `.Trashes` that is a link isn't followed. The Swift engine stays as it is until the port replaces it.
 
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
+- **Protected folders and auto-clean's rules stay in one place** under the home folder on Linux and Windows. `XDG_DATA_HOME` and `LOCALAPPDATA` move everything else, not these, and the account's own protected folders always count too, even in a trial. `auto-clean run --scheduled` only follows the account's own rules.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
+- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
+- **The system's own processes can't be quit**, even those of this account, such as Finder.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
-- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
+- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings could, `ollama rm` with a remote `OLLAMA_HOST`.
+- **`git lfs prune` checks every object with the server**, those no commit uses any more too: otherwise it deletes the only copy of a file that was committed, amended away and never uploaded. It's offered only when Git LFS can do that and every setting of the repository is on a short list of harmless ones.
+- **Anything inside an app stays**, wherever the app is, not just in /Applications.
 - **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
-- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
+- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs).
 - **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
 - **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Never keep a copy that cleaning would take.** One in a cache, a build folder, a temporary folder or anything else on the list isn't kept by default, and is refused while another copy is somewhere lasting. If all of them are in such places, nothing is suggested. Swift only avoids Downloads, the Desktop and the Trash, so the kept copy can go with the next cleanup there; this is stricter on purpose.
 - **Growth writes only sizes that changed**, not the whole day's list again.
+- **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
+- **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
+- **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
+- **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
+- **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
 - **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.

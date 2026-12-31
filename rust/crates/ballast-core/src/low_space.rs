@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::preferences::Preferences;
+use crate::reclaim::Reclaim;
 use crate::status::Status;
 use crate::sync::unix_now;
 use crate::system::System;
@@ -28,10 +29,14 @@ pub fn should_notify(free: i64, threshold: i64, last: Option<Notified>, now: i64
 }
 
 /// Title and body.
-pub fn message(free: i64, volume: &str, safe_to_clean: i64) -> (&'static str, String) {
+pub fn message(free: i64, volume: &str, safe_to_clean: Option<Reclaim>) -> (&'static str, String) {
     let mut body = format!("Only {} left on {volume}.", format::bytes(free));
-    if safe_to_clean > 0 {
-        body += &format!(" {} is safe to clean.", format::bytes(safe_to_clean));
+    match safe_to_clean {
+        Some(safe) if safe.certain() > 0 => {
+            body += &format!(" {} is safe to clean.", format::bytes(safe.certain()));
+        }
+        Some(safe) if safe.most() > 0 => body += &format!(" Up to {} is safe to clean.", format::bytes(safe.most())),
+        _ => {}
     }
     ("Running out of space", body)
 }
@@ -46,7 +51,7 @@ pub fn check(preferences: &Preferences) -> Result<Option<i64>> {
     if moved {
         status::refresh_capacity()?;
     }
-    let safe = saved.as_ref().map_or(0, |s| s.safe_to_clean);
+    let safe = saved.as_ref().and_then(Status::safe);
     let volume = match System::CURRENT {
         System::Linux => "this computer".into(),
         _ => crate::platform::volume_name(),
@@ -59,7 +64,7 @@ fn check_in(
     preferences: &Preferences,
     free: i64,
     volume: &str,
-    safe: i64,
+    safe: Option<Reclaim>,
     post: impl Fn(&str, &str) -> Result<()>,
 ) -> Result<Option<i64>> {
     let last = std::fs::read(paths::native(path)).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -104,8 +109,10 @@ mod tests {
     #[test]
     fn the_message_names_the_disk_and_what_can_go() {
         let text = |safe| message(12 * GB, "Macintosh HD", safe).1;
-        assert_eq!(text(8 * GB), "Only 12 GB left on Macintosh HD. 8 GB is safe to clean.");
-        assert_eq!(text(0), "Only 12 GB left on Macintosh HD.");
+        let safe = |sure, most| Some(Reclaim::new(Some(sure), Some(most)));
+        assert_eq!(text(safe(8 * GB, 9 * GB)), "Only 12 GB left on Macintosh HD. 8 GB is safe to clean.");
+        assert_eq!(text(safe(0, 9 * GB)), "Only 12 GB left on Macintosh HD. Up to 9 GB is safe to clean.");
+        assert_eq!((text(None), text(safe(0, 0))), (text(None), "Only 12 GB left on Macintosh HD.".into()));
     }
 
     #[test]
@@ -118,8 +125,8 @@ mod tests {
             *shown.borrow_mut() += 1;
             Ok(())
         };
-        let check = |p: &Preferences, free| check_in(&path, p, free * GB, "Disk", 0, post).unwrap();
-        assert!(check_in(&path, &preferences, GB, "Disk", 0, |_, _| Err(Error::other("no"))).is_err());
+        let check = |p: &Preferences, free| check_in(&path, p, free * GB, "Disk", None, post).unwrap();
+        assert!(check_in(&path, &preferences, GB, "Disk", None, |_, _| Err(Error::other("no"))).is_err());
         let off = Preferences { low_space_alert: false, ..Preferences::default() };
         assert_eq!((check(&off, 15), check(&preferences, 30)), (None, None));
         assert_eq!((check(&preferences, 15), check(&preferences, 14)), (Some(15 * GB), None));

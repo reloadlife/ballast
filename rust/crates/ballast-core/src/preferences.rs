@@ -93,7 +93,7 @@ pub enum FolderList {
 
 impl Preferences {
     pub fn path() -> String {
-        paths::join(paths::support_dir(), "settings.json")
+        paths::join(&paths::settings_dir(), "settings.json")
     }
 
     /// The saved settings, or the defaults when there are none yet. A file
@@ -102,8 +102,8 @@ impl Preferences {
     pub fn load() -> Result<Self> {
         let mut own = Self::load_from(&Self::path())?;
         // Somewhere else for its data doesn't lift anyone's protection.
-        let usual = paths::join(&paths::default_support_dir(), "settings.json");
-        if usual != Self::path() {
+        let usual = paths::account_settings_dir().map(|dir| paths::join(&dir, "settings.json"));
+        if let Some(usual) = usual.filter(|usual| *usual != Self::path()) {
             for folder in Self::load_from(&usual)?.protected_folders {
                 if !own.protected_folders.contains(&folder) {
                     own.protected_folders.push(folder);

@@ -5,6 +5,7 @@
 //! (`--yes`). Everything else is listed with the reason and left to a person.
 
 mod commands;
+mod interrupt;
 mod output;
 
 use std::ffi::OsString;

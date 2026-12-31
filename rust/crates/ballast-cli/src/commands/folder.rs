@@ -1,7 +1,7 @@
 use ballast_core::{Error, Result, dates, format, paths};
 use serde::Serialize;
 
-use super::{absolute, drive::Which};
+use super::drive::{Which, path_on};
 use crate::output::{Output, date, scanned, size};
 
 #[derive(clap::Args)]
@@ -43,11 +43,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     let (reader, disk) = options.which.open()?;
     let path = match (&disk, options.path.as_deref()) {
         (Some(disk), None) => disk.path.clone(),
-        // Not a full path: a folder on the drive.
-        (Some(disk), Some(path)) if !std::path::Path::new(path).is_absolute() => {
-            absolute(&paths::join(&disk.path, path))?
-        }
-        (_, path) => paths::display(&absolute(path.unwrap_or("~"))?),
+        (disk, path) => paths::display(&path_on(disk.as_ref(), path.unwrap_or("~"))?),
     };
     let row = reader.folder(&path)?.ok_or_else(|| {
         Error::other(format!(
