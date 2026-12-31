@@ -320,14 +320,17 @@ fn agents_on_linux_and_windows_are_judged_like_on_the_mac() {
             (".codex/packages/a", 100 * KB),
             (".claude/projects/-home-me-app/a", 100 * KB),
             (&machine, 100 * KB),
+            (&format!("{support}/Claude/scratch-workspaces/a"), 100 * KB),
+            (&format!("{support}/Claude/claude-code-sessions/a"), 100 * KB),
+            (&format!("{support}/Claude/claude-code-fixed/a"), 100 * KB),
+            ("AppData/Local/Packages/Claude_x/LocalCache/Roaming/Claude/vm_bundles/a", 100 * KB),
         ]);
         let found = agent_items(&disk, system);
-        assert_eq!(found.len(), 7, "{system:?}");
+        assert_eq!(found.len(), if system == System::Windows { 11 } else { 10 }, "{system:?}");
         for item in &found {
             let open = verdict(&disk, system, item, &[("T3 Code", "t3code")]).level;
             let expected = match item.target.name.as_str() {
                 _ if item.target.category == Category::Caches => Level::QuitFirst,
-                "Codex downloaded packages" => Level::Blocked,
                 // Never without someone who looked.
                 _ => Level::Caution,
             };

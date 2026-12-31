@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Ballast
+GenericName=Disk Space Analyzer
+Comment=See what fills your disk and clean what's safe to remove
+Exec=ballast-desktop
+Icon=dev.mamad.ballast
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disk;space;storage;clean;cache;trash;usage;
+StartupWMClass=dev.mamad.ballast
+StartupNotify=true

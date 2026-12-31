@@ -20,7 +20,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | Hard disk | A spinning disk is read by one thread: parallel reads make the head seek. |
 | SSD | Scanning writes nothing, not even access times. A full scan writes the index once, in order. An update writes only rows that changed. Small files are saved only when their content differs. |
 | Processor | At most half the cores, 8 at the most. Small updates start no threads. Unattended runs use idle priority for processor and disk. |
-| Memory | About 60 bytes for each folder during a scan. Files are counted, not kept. |
+| Memory | About 90 bytes for each folder during a scan, plus SQLite's cache. Files are counted, not kept, except those with several names, which have to be told apart. A whole Mac disk with 409,000 folders and 253,000 such files peaked at 107 MB. |
 | Graphics | The core and the command line never use it. |
 | Battery | Nothing polls. Work happens when asked for, or on a schedule the person turned on. |
 

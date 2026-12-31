@@ -396,11 +396,43 @@ fn older_versions(id: &str, name: &str, path: &str, regenerates: &str) -> Entry 
     Entry { older_versions_safe: true, ..protected(id, name, path, Kind::Download, regenerates) }
 }
 
-/// The Linux virtual machine Claude's desktop app runs tasks in. It goes as a
-/// whole or not at all.
-fn claude_machine(id: &str, path: &str, owners: &[&str]) -> Entry {
-    let again = "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.";
-    review(id, "Claude's Linux VM image", path, Kind::Download, again).inside(Level::Blocked).owners(owners)
+/// What Claude's desktop app keeps for its tasks below `root`. Only the
+/// virtual machine goes as a whole or not at all.
+fn claude_tasks(suffix: &str, root: &str, owners: &[&str]) -> Vec<Entry> {
+    let look = |id: &str, name: &str, folder: &str, kind: Kind, regenerates: &str| {
+        review(&format!("{id}{suffix}"), name, &format!("{root}/{folder}"), kind, regenerates).owners(owners)
+    };
+    vec![
+        look(
+            "claude.vm-bundles",
+            "Claude's Linux VM image",
+            "vm_bundles",
+            Kind::Download,
+            "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.",
+        )
+        .inside(Level::Blocked),
+        look(
+            "claude.scratch-workspaces",
+            "Claude scratch workspaces",
+            "scratch-workspaces",
+            Kind::Cache,
+            "Temporary workspaces Claude Desktop created for tasks. Active sessions may still reference them.",
+        ),
+        look(
+            "claude.code-sessions",
+            "Claude Desktop Code sessions",
+            "claude-code-sessions",
+            Kind::Cache,
+            "Session state Claude Desktop kept for Claude Code runs. Removing it clears past session previews.",
+        ),
+        look(
+            "claude.code-fixed",
+            "Claude Code runtime copies",
+            "claude-code-fixed",
+            Kind::Download,
+            "Pinned Claude Code programs Claude Desktop downloaded. Claude downloads them again if needed.",
+        ),
+    ]
 }
 
 /// Files that may not have reached the server yet.
@@ -685,6 +717,14 @@ fn shared_developer_tools() -> Vec<Entry> {
             ".codex/sessions",
             Kind::Log,
             "Your conversations with Codex. Removing them clears that history.",
+        )
+        .owners(&["codex", "Codex"]),
+        review(
+            "codex.packages",
+            "Codex downloaded packages",
+            ".codex/packages",
+            Download,
+            "Packages Codex downloaded, and downloads again as needed. If Codex itself was installed here, it has to be installed again.",
         )
         .owners(&["codex", "Codex"]),
         review(

@@ -1,8 +1,7 @@
 use ballast_core::history::{CleanupRecord, TrashLog, TrashMove};
-use ballast_core::scan::{self, Job};
-use ballast_core::{Error, Result, autoclean, dates, format, platform, trash, volumes};
+use ballast_core::scan;
+use ballast_core::{Error, Result, autoclean, dates, format, platform};
 
-use super::clean::trash_folders;
 use super::history::{short, title};
 use super::{Session, person, scan::refresh_status};
 
@@ -69,14 +68,7 @@ pub fn restore(log: &TrashLog, mut record: CleanupRecord) -> Result<(Vec<TrashMo
     log.mark_restored(&record.id, &restored)?;
     if !restored.is_empty() {
         let session = Session::new()?;
-        // The items themselves, not the folders around them: those may hold
-        // things this process can't read.
-        let mut touched: Vec<String> = restored.iter().map(|m| m.from.clone()).collect();
-        if platform::has_full_disk_access() {
-            touched.push(trash::home());
-            touched.extend(trash_folders(restored.iter()));
-        }
-        scan::remeasure(&touched, &volumes::holding(&touched), &session.preferences, &Job::default());
+        scan::after_put_back(&restored, &session.preferences);
         // Without an index there are no figures to refresh.
         let _ = refresh_status(&session);
     }

@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
-use ballast_core::history::{Origin, TrashLog, TrashMove};
+use ballast_core::history::{Origin, TrashLog};
 use ballast_core::safety::Level;
-use ballast_core::scan::{self, Job};
+use ballast_core::scan;
 use ballast_core::suggestions::{self, Suggestion};
 use ballast_core::volumes::{self, MountedVolume};
-use ballast_core::{Error, Result, autoclean, format, paths, platform, readings, status, trash};
+use ballast_core::{Error, Result, autoclean, format, paths, platform, readings, status};
 use serde::Serialize;
 
 use super::drive::{self, Which, path_on};
@@ -248,35 +248,8 @@ fn clean(
         cleaner.check = Some(Box::new(|item| volumes::check_ready(volume, &item.path)));
     }
     let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
-    index_catches_up(&outcomes, session);
+    scan::after_cleanup(&outcomes, &session.preferences);
     problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
-}
-
-/// Measures again what a cleanup touched.
-pub(super) fn index_catches_up(outcomes: &[Outcome], session: &Session) {
-    // What macOS hid in a partly emptied folder would be indexed as gone.
-    let full = platform::has_full_disk_access();
-    let mut touched: Vec<String> = outcomes
-        .iter()
-        .filter(|o| (o.succeeded() || !o.moves.is_empty()) && (full || o.note.is_none()))
-        .map(|o| o.item.path.clone())
-        .collect();
-    // An app's data was in other folders.
-    let with_apps = outcomes.iter().filter(|o| o.item.action.is_always_trashed());
-    touched.extend(with_apps.flat_map(|o| &o.moves).map(|m| m.from.clone()));
-    if full && !touched.is_empty() {
-        touched.push(trash::home());
-        touched.extend(trash_folders(outcomes.iter().flat_map(|o| &o.moves)));
-    }
-    // The index catches up later when this fails; the cleanup still stands.
-    scan::remeasure(&touched, &volumes::holding(&touched), &session.preferences, &Job::default());
-}
-
-/// Where things went on other drives, each of which has its own Trash.
-pub(super) fn trash_folders<'a>(moves: impl Iterator<Item = &'a TrashMove>) -> Vec<String> {
-    let home = trash::home();
-    let folders = moves.filter_map(|m| paths::parent(&m.to)).filter(|f| *f != home && !paths::is_inside(f, &home));
-    folders.map(str::to_owned).collect()
 }
 
 #[cfg(test)]

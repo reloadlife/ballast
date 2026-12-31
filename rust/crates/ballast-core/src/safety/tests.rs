@@ -583,6 +583,8 @@ fn agents_data_needs_a_look_and_the_rest_of_it_stays() {
         let support = if system == System::Linux { "~/.config" } else { "~/AppData/Roaming" };
         let machines = format!("{support}/Claude/vm_bundles");
         let inside = format!("{machines}/rootfs.img");
+        let more = ["scratch-workspaces", "claude-code-sessions", "claude-code-fixed"];
+        let more = more.map(|folder| format!("{support}/Claude/{folder}"));
         check(
             system,
             &Inventory::default(),
@@ -594,6 +596,11 @@ fn agents_data_needs_a_look_and_the_rest_of_it_stays() {
                 ("~/.codex/archived_sessions", Caution),
                 ("~/.codex/auth.json", Blocked),
                 ("~/.codex", Blocked),
+                ("~/.codex/packages", Caution),
+                (&more[0], Caution),
+                (&more[1], Caution),
+                (&more[2], Caution),
+                (&format!("{support}/Claude/claude_desktop_config.json"), Blocked),
                 (&machines, Caution),
                 (&inside, Blocked),
                 // Nothing newer beside them.
