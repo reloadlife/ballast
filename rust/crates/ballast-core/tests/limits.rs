@@ -15,40 +15,28 @@ const FOLDERS: i64 = 40_000;
 /// Names of hard-linked files, as pnpm and Homebrew leave by the hundred thousand.
 const LINKS: i64 = 80_000;
 
-/// Most memory this process has used, in bytes.
-fn peak_memory() -> i64 {
-    // Linux's `getrusage` counts what this process was started from, too.
-    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
-        let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
-        return peak.trim().trim_end_matches(" kB").parse::<i64>().unwrap() * 1024;
-    }
-    // SAFETY: `usage` is plain data, filled in by the call.
-    let usage = unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut usage), 0);
-        usage
+/// Memory this process has now, and the most it has had, in bytes. On a Mac
+/// that's the footprint Activity Monitor shows: pages that were given back
+/// stay resident until something needs them.
+#[cfg(target_os = "macos")]
+fn memory() -> (i64, i64) {
+    // SAFETY: `info` is plain data of the kind asked for, filled in by the call.
+    let info = unsafe {
+        let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+        assert_eq!(libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut info).cast()), 0);
+        info
     };
-    usage.ru_maxrss
+    (info.ri_phys_footprint as i64, info.ri_lifetime_max_phys_footprint as i64)
 }
 
-/// Memory this process has now, in bytes.
-fn memory_now() -> i64 {
-    #[cfg(target_os = "macos")]
-    {
-        // SAFETY: `info` is plain data of the kind asked for, filled in by the call.
-        unsafe {
-            let mut info: libc::rusage_info_v4 = std::mem::zeroed();
-            let into = (&raw mut info).cast();
-            assert_eq!(libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, into), 0);
-            info.ri_resident_size as i64
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let now = status.lines().find_map(|l| l.strip_prefix("VmRSS:")).unwrap();
-        now.trim().trim_end_matches(" kB").parse::<i64>().unwrap() * 1024
-    }
+#[cfg(not(target_os = "macos"))]
+fn memory() -> (i64, i64) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let bytes = |key| {
+        let line = status.lines().find_map(|l| l.strip_prefix(key)).unwrap();
+        line.trim().trim_end_matches(" kB").parse::<i64>().unwrap() * 1024
+    };
+    (bytes("VmRSS:"), bytes("VmHWM:"))
 }
 
 /// Past the test runner, which hides what passing tests print: the figures
@@ -86,21 +74,21 @@ fn a_scan_stays_within_its_limits() {
         volume: None,
         excluded: Exclusions::default(),
     };
-    let (memory, before) = (peak_memory(), written());
+    let ((start, peak), before) = (memory(), written());
     // The most memory while measuring, and while saving the index.
-    let (phase, done, start) = (AtomicUsize::new(0), AtomicBool::new(false), memory_now());
+    let (phase, done) = (AtomicUsize::new(0), AtomicBool::new(false));
     let mut most = [0; 2];
     let folders = std::thread::scope(|threads| {
         threads.spawn(|| {
             while !done.load(Ordering::Relaxed) {
                 let most = &mut most[phase.load(Ordering::Relaxed)];
-                *most = (memory_now() - start).max(*most);
+                *most = (memory().0 - start).max(*most);
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });
         let report = |status: scan::ScanStatus| {
             if status.title == "Saving index" {
-                say(&format!("{} KB of memory between the two", (memory_now() - start) / 1000));
+                say(&format!("{} KB of memory between the two", (memory().0 - start) / 1000));
                 phase.store(1, Ordering::Relaxed);
             }
         };
@@ -108,9 +96,10 @@ fn a_scan_stays_within_its_limits() {
         done.store(true, Ordering::Relaxed);
         folders.unwrap() as i64
     });
-    let (memory, wrote) = (peak_memory() - memory, written() - before);
+    let (now, most_ever) = memory();
+    let (memory, wrote) = (most_ever - peak, written() - before);
     say(&format!("{} KB while measuring, {} KB while saving", most[0] / 1000, most[1] / 1000));
-    say(&format!("{} KB kept afterwards", (memory_now() - start) / 1000));
+    say(&format!("{} KB kept afterwards", (now - start) / 1000));
     let size = std::fs::metadata(&target.index).unwrap().len() as i64;
     say(&format!(
         "{folders} folders: {} KB of memory, {} KB written, {} KB index",
