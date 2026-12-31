@@ -186,6 +186,15 @@ fn tools() -> Vec<Tool> {
             |_| Ok(vec!["system-data".into()]),
         ),
         reading(
+            "list_snapshots",
+            "Snapshots",
+            "Snapshots by Snapper, Timeshift and ZFS on Linux, restore points and shadow copies on Windows: what each is of, why it \
+                stays if it has to, and what they take where that's known. On macOS, system_data has Time Machine's. A person removes \
+                them with `ballast snapshots remove`, for good; no tool here does.",
+            json!({}),
+            |_| Ok(vec!["snapshots".into()]),
+        ),
+        reading(
             "open_deleted_files",
             "Deleted files still open",
             "Deleted files that programs still have open. Their space comes back when the program is quit.",
@@ -490,6 +499,7 @@ mod tests {
             "--review",
             "--quit",
             "--forget",
+            "remove",
         ];
         for tool in tools().into_iter().filter(|t| t.destructive.is_none()) {
             let arguments = json!({"text": "--review", "path": if cfg!(windows) { "C:/a" } else { "/a" }});

@@ -35,6 +35,7 @@ mod scan;
 mod search;
 mod sensors;
 mod settings;
+mod snapshots;
 mod status;
 mod system_data;
 mod thin_snapshots;
@@ -119,6 +120,8 @@ pub enum Command {
     Media(media::Options),
     /// What "System Data" is made of
     SystemData,
+    /// Snapper, Timeshift and ZFS snapshots, restore points and shadow copies (Linux, Windows)
+    Snapshots(snapshots::Options),
     /// Remove Time Machine's local snapshots, at a terminal (macOS)
     ThinSnapshots,
     /// Eject a mounted disk image, at a terminal (macOS)
@@ -175,6 +178,7 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Installers(options) => installers::run(&options, output),
         Command::Media(options) => media::run(&options, output),
         Command::SystemData => system_data::run(output),
+        Command::Snapshots(options) => snapshots::run(&options, output),
         Command::ThinSnapshots => thin_snapshots::run(),
         Command::Eject(options) => eject::run(&options),
         Command::OpenDeleted => open_deleted::run(output),

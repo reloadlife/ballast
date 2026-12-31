@@ -4,6 +4,7 @@
 pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod mountinfo;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -48,6 +49,20 @@ pub fn user_id() -> u32 {
     #[cfg(not(unix))]
     {
         0
+    }
+}
+
+/// Whether this process may do what an administrator may.
+pub fn is_administrator() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: takes no arguments and can't fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: as above.
+        unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
     }
 }
 
