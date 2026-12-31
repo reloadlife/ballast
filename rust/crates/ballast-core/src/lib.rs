@@ -4,17 +4,39 @@
 //! macOS both read and write the same files in the same formats, so either
 //! can pick up where the other left off.
 
+pub mod apps;
+pub mod artifacts;
+pub mod catalog;
 pub mod changelog;
+pub mod cleaner;
+pub mod command;
+pub mod compaction;
+pub mod dates;
+pub mod disk_images;
+pub mod docker;
 pub mod error;
 pub mod exclusions;
 pub mod files;
+pub mod format;
+pub mod history;
 pub mod index;
+pub mod knowledge;
+pub mod locks;
 pub mod paths;
 pub mod platform;
 pub mod preferences;
+pub mod reader;
+pub mod readings;
+pub mod reclaim;
+pub mod safety;
 pub mod scan;
+pub mod status;
 pub mod storage;
+pub mod suggestions;
 pub mod sync;
+pub mod system;
+pub mod temporary;
+pub mod trash;
 pub mod volumes;
 pub mod walker;
 

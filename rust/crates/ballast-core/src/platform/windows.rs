@@ -2,14 +2,17 @@ use std::os::windows::ffi::OsStrExt;
 
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, OPEN_EXISTING,
+    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
     StorageDeviceSeekPenaltyProperty,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass, SetThreadPriority,
+    THREAD_MODE_BACKGROUND_BEGIN,
+};
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
@@ -58,6 +61,22 @@ pub(super) fn is_rotational(path: &str) -> Option<bool> {
 pub(super) fn run_in_background() {
     // SAFETY: the current process's own handle needs no closing.
     unsafe { SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN) };
+}
+
+pub(super) fn run_thread_in_background() {
+    // SAFETY: as above.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+pub(super) fn rename_without_replacing(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let (from, to) = (wide(from.as_ref()), wide(to.as_ref()));
+    // SAFETY: both are NUL-terminated. No flags: not over a file, and not by
+    // copying to another disk.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 pub(super) fn capacity(path: &str) -> Option<super::Capacity> {

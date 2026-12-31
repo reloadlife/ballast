@@ -50,6 +50,20 @@ pub(super) fn run_in_background() {
     unsafe { libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) };
 }
 
+pub(super) fn run_thread_in_background() {
+    const PRIO_DARWIN_THREAD: i32 = 3;
+    const PRIO_DARWIN_BG: i32 = 0x1000;
+    // SAFETY: as above.
+    unsafe { libc::setpriority(PRIO_DARWIN_THREAD, 0, PRIO_DARWIN_BG) };
+}
+
+pub(super) fn rename_without_replacing(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    super::unix::rename_without_replacing(from, to, |from, to| {
+        // SAFETY: both are NUL-terminated.
+        unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) }
+    })
+}
+
 pub(crate) type IoObject = u32;
 
 #[link(name = "IOKit", kind = "framework")]

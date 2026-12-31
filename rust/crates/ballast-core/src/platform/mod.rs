@@ -82,10 +82,24 @@ impl Drop for CloudFilesStay {
 }
 
 /// Free and total bytes of the volume holding `path`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Capacity {
     pub free: i64,
     pub total: i64,
+}
+
+/// What the startup disk is called.
+pub fn volume_name() -> String {
+    if cfg!(target_os = "macos") {
+        // /Volumes has a link to "/" under the startup disk's name.
+        let is_root =
+            |name: &String| std::fs::read_link(format!("/Volumes/{name}")).is_ok_and(|to| to.as_os_str() == "/");
+        crate::paths::names_in("/Volumes").into_iter().find(is_root).unwrap_or_else(|| "Macintosh HD".into())
+    } else if cfg!(windows) {
+        crate::paths::volume_root().trim_end_matches('/').to_owned()
+    } else {
+        "This computer".into()
+    }
 }
 
 pub fn capacity(path: &str) -> Option<Capacity> {
@@ -95,4 +109,22 @@ pub fn capacity(path: &str) -> Option<Capacity> {
 /// The volume's own identifier, as the system spells it.
 pub(crate) fn volume_id(path: &str) -> Option<String> {
     system::volume_id(path)
+}
+
+/// The same for this thread alone.
+pub(crate) fn run_thread_in_background() {
+    system::run_thread_in_background();
+}
+
+/// Moves `from` to `to`, on one disk. Fails with `AlreadyExists` when
+/// something is there: an ordinary rename would replace it.
+pub fn rename_without_replacing(from: &str, to: &str) -> std::io::Result<()> {
+    system::rename_without_replacing(&crate::paths::native(from), &crate::paths::native(to))
+}
+
+/// Whether macOS lets this process read everything it protects. True on
+/// systems without such protection.
+pub fn has_full_disk_access() -> bool {
+    // Readable only by processes with Full Disk Access.
+    !cfg!(target_os = "macos") || std::fs::File::open("/Library/Application Support/com.apple.TCC/TCC.db").is_ok()
 }

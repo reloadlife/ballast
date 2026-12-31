@@ -436,3 +436,36 @@ pub fn open_existing(path: &str) -> Result<IndexDb> {
     }
     IndexDb::open(path, Mode::Read)
 }
+
+/// Paths of many rows. They share ancestors, so each is looked up once.
+pub struct Ancestors<'a> {
+    db: &'a IndexDb,
+    rows: rustc_hash::FxHashMap<i64, DirRow>,
+    paths: rustc_hash::FxHashMap<i64, String>,
+}
+
+impl<'a> Ancestors<'a> {
+    pub fn new(db: &'a IndexDb) -> Self {
+        Self { db, rows: Default::default(), paths: Default::default() }
+    }
+
+    pub fn row(&mut self, id: i64) -> Result<DirRow> {
+        if let Some(row) = self.rows.get(&id) {
+            return Ok(row.clone());
+        }
+        let row = self.db.row(id)?.ok_or_else(|| Error::other(format!("the index has no folder {id}")))?;
+        self.rows.insert(id, row.clone());
+        Ok(row)
+    }
+
+    /// The row's index path. Only folders above it are remembered.
+    pub fn path(&mut self, row: &DirRow) -> Result<String> {
+        let Some(parent) = row.parent else { return Ok(row.name.clone()) };
+        if !self.paths.contains_key(&parent) {
+            let above = self.row(parent)?;
+            let path = self.path(&above)?;
+            self.paths.insert(parent, path);
+        }
+        Ok(paths::join(&self.paths[&parent], &row.name))
+    }
+}

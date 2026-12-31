@@ -1,0 +1,60 @@
+//! The real binary against a home folder of its own: scan, list, clean, undo.
+//! Linux only, where a scan needs no permission and Trash follows `$HOME`.
+#![cfg(target_os = "linux")]
+
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+
+struct Home(tempfile::TempDir);
+
+impl Home {
+    fn run(&self, line: &[&str]) -> (Value, bool) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ballast"));
+        command.arg("--json").args(line).env("HOME", self.0.path()).env("BALLAST_DATA_DIR", self.0.path().join("data"));
+        command.env_remove("XDG_DATA_HOME");
+        let output = command.output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("{line:?}: {e}: {text}")), output.status.success())
+    }
+
+    fn write(&self, path: &str, bytes: usize) -> String {
+        let path = self.0.path().canonicalize().unwrap().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, vec![7; bytes]).unwrap();
+        path.parent().unwrap().to_str().unwrap().to_owned()
+    }
+}
+
+#[test]
+fn scans_lists_cleans_and_puts_back() {
+    let home = Home(tempfile::tempdir().unwrap());
+    assert_eq!(
+        home.run(&["list"]),
+        (serde_json::json!({"error": "The disk hasn't been scanned yet. Run `ballast scan` first."}), false)
+    );
+    home.write("projects/app/package.json", 2);
+    let build = home.write("projects/app/node_modules/a", 5_000_000);
+    let keys = home.write(".ssh/id", 10);
+    assert!(home.run(&["scan"]).1);
+
+    let (list, _) = home.run(&["list", "--limit", "1000"]);
+    let item = list["items"].as_array().unwrap().iter().find(|i| i["path"] == *build).expect("listed");
+    assert_eq!((&item["verdict"], &item["can_clean"]), (&"safe".into(), &true.into()));
+
+    let (preview, _) = home.run(&["clean", &build, &keys]);
+    assert_eq!((&preview["preview"], preview["items"].as_array().unwrap().len()), (&true.into(), 1));
+    assert_eq!(preview["refused"][0]["path"], *keys);
+    assert!(Path::new(&build).exists(), "a preview changes nothing");
+
+    let (cleaned, _) = home.run(&["clean", "--yes", &build]);
+    assert_eq!(cleaned["items"][0]["path"], *build);
+    assert!(!Path::new(&build).exists());
+    let (list, _) = home.run(&["list", "--limit", "1000"]);
+    assert!(!list.to_string().contains(&format!("\"{build}\"")), "the index knows");
+
+    assert_eq!(home.run(&["undo"]).0["restored"][0], *build);
+    assert!(Path::new(&build).join("a").exists());
+    assert!(!home.run(&["undo"]).1, "only once");
+}

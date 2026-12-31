@@ -1,0 +1,80 @@
+use super::*;
+use crate::apps::Inventory;
+use crate::exclusions::Exclusions;
+use crate::index;
+use crate::scan::{IndexTarget, Job, full_scan};
+
+/// A disk of its own: a home folder that's scanned for real.
+struct Disk {
+    _dir: tempfile::TempDir,
+    root: String,
+}
+
+impl Disk {
+    fn new(files: &[(&str, usize)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+        for (file, size) in files {
+            let path = paths::join(&root, file);
+            std::fs::create_dir_all(paths::native(paths::parent(&path).unwrap())).unwrap();
+            std::fs::write(paths::native(&path), vec![7; *size]).unwrap();
+        }
+        Self { _dir: dir, root }
+    }
+
+    fn reader(&self) -> Reader {
+        let target = IndexTarget {
+            index: paths::join(&self.root, "x.sqlite"),
+            root: self.root.clone(),
+            device: crate::walker::device(&self.root).unwrap(),
+            volume: None,
+            excluded: Exclusions::default(),
+        };
+        full_scan(&target, &Job::default()).unwrap();
+        // Paths in it are real ones, whatever the system.
+        Reader::new(index::open_existing(&target.index).unwrap(), false)
+    }
+
+    fn list(&self, system: System) -> Vec<Suggestion> {
+        let rules = Rules::new(system, &self.root, Inventory::default(), &[]);
+        current(&self.reader(), &Preferences::default(), &rules, false).unwrap()
+    }
+}
+
+const MB: usize = 1 << 20;
+
+#[test]
+fn lists_known_places_and_build_folders_once() {
+    let disk = Disk::new(&[
+        ("projects/app/package.json", 10),
+        ("projects/app/node_modules/x/a", 3 * MB),
+        ("projects/app/node_modules/x/node_modules/a", MB),
+        (".cache/uv/a", 2 * MB),
+        (".cache/other/a", 2 * MB),
+        ("Documents/letter", 4 * MB),
+    ]);
+    let list = disk.list(System::Linux);
+    let row = |path: &str| list.iter().find(|s| s.item.path == paths::join(&disk.root, path));
+    let build = row("projects/app/node_modules").expect("the build folder is listed");
+    assert_eq!((build.item.name.as_str(), build.can_clean()), ("app/node_modules", true));
+    assert!(row("projects/app/node_modules/x/node_modules").is_none() && row("Documents").is_none());
+    assert!(row(".cache/uv").is_some());
+    if let Some(cache) = row(".cache") {
+        assert!(cache.item.bytes < 3 * MB as i64, "uv's cache has its own row");
+    }
+    let catalog = Catalog::new(System::Linux, &disk.root);
+    let total: i64 = safe(&list, &catalog).iter().map(|s| s.item.bytes).sum();
+    assert!((8 * MB as i64..9 * MB as i64).contains(&total), "{total}");
+}
+
+#[test]
+fn answers_questions_about_the_index() {
+    let disk = Disk::new(&[("a/big/file", 12 * MB), ("a/small/file", MB), ("b_1/file", 11 * MB)]);
+    let reader = disk.reader();
+    assert_eq!(reader.overview().unwrap().top.len(), 2);
+    assert_eq!(reader.child_names(&paths::join(&disk.root, "a")).unwrap(), ["big", "small"]);
+    assert_eq!(reader.size(&paths::join(&disk.root, "nope")), None);
+    assert_eq!(reader.search("B_", 10).unwrap()[0].path, paths::join(&disk.root, "b_1"));
+    let hot: Vec<String> = reader.hotspots(10, 1).unwrap().into_iter().map(|f| f.path).collect();
+    assert_eq!(hot, [paths::join(&disk.root, "a/big"), paths::join(&disk.root, "b_1")]);
+}

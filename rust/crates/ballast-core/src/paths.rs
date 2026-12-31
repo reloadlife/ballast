@@ -217,14 +217,37 @@ pub fn canonical(path: &str) -> String {
             part => resolved = join(&resolved, part),
         }
     }
-    if cfg!(target_os = "macos") {
-        for alias in ["/var", "/tmp", "/etc"] {
-            if resolved == alias || is_inside(&resolved, alias) {
-                return format!("/private{resolved}");
-            }
-        }
+    if cfg!(target_os = "macos") { unaliased(&resolved).into_owned() } else { resolved }
+}
+
+/// macOS: "/var", "/tmp" and "/etc" as the "/private/…" they link to, with
+/// no other link followed and no trailing slash.
+pub fn unaliased(path: &str) -> Cow<'_, str> {
+    let path = crate::changelog::trimmed(path);
+    if ["/var", "/tmp", "/etc"].iter().any(|alias| path == *alias || is_inside(path, alias)) {
+        Cow::Owned(format!("/private{path}"))
+    } else {
+        Cow::Borrowed(path)
     }
-    resolved
+}
+
+/// "dmg" for "Setup.DMG"; empty when there is none.
+pub fn extension(path: &str) -> String {
+    let name = name(path);
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name[dot + 1..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+pub fn exists(path: &str) -> bool {
+    native(path).exists()
+}
+
+/// The names in a folder that are valid Unicode; empty when it can't be read.
+pub fn names_in(folder: &str) -> Vec<String> {
+    let entries = std::fs::read_dir(native(folder)).into_iter().flatten().flatten();
+    entries.filter_map(|e| e.file_name().into_string().ok()).collect()
 }
 
 /// "~/projects" for "/Users/me/projects".

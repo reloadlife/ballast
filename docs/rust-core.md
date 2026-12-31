@@ -24,6 +24,26 @@ This is a requirement, checked like any other.
 | Graphics | The core and the command line never use it. |
 | Battery | Nothing polls. Work happens when asked for, or on a schedule the person turned on. |
 
+## Where things are
+
+| Module | What it does |
+|---|---|
+| `walker`, `scan`, `index`, `changelog` | Measuring a disk and keeping its index current |
+| `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
+| `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
+| `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
+| `status`, `readings`, `dates`, `format` | Figures other surfaces show |
+| `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
+
+Rules for changing it:
+
+- **Safety first.** Verdicts come from `safety::Rules` and are checked again by `cleaner::Cleaner` right before anything goes. Nothing else removes files. No code path skips the Trash unless a person chose that.
+- **The three systems are values.** `System` is passed in, so the rules for all three are tested on every machine. `cfg` is for system calls only.
+- **Nothing reads the disk when the index knows.** Folder sizes come from `Reader`, never from a walk. No polling, no background threads that outlive the work, nothing written unless its content changed.
+- **Files shared with the Mac app keep their format.** Unknown keys survive. Every read-modify-write holds a `FileLock` on that file.
+- **Programs are run through `command::Run`**, with a time limit, never through a shell unless the command is one of Ballast's own strings. Never run what a repository's Git configuration names.
+- **A command's JSON** has snake_case keys, sizes in bytes beside readable ones, and dates as ISO 8601.
+
 ## Stages
 
 1. **Core and command line**, with every engine feature of the Mac app.

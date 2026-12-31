@@ -1,7 +1,28 @@
-//! Volumes other than the startup disk, each with an index of its own.
+//! Volumes: the startup disk's neighbours, each with an index of its own,
+//! and what the safety rules need to know about the drive holding a path.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+use linux as system;
+#[cfg(target_os = "macos")]
+use macos as system;
+#[cfg(windows)]
+use windows as system;
+
+use serde::Serialize;
+
+use crate::paths::{self, is_inside, join};
+use crate::{Error, Result};
 
 /// A mounted volume that Ballast can index.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MountedVolume {
     /// See [`crate::paths::canonical_volume_id`].
     pub id: String,
@@ -20,8 +41,293 @@ pub struct MountedVolume {
     pub device: u64,
 }
 
+/// One the list names but can't index, with why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedVolume {
+    pub name: String,
+    pub path: String,
+    pub reason: String,
+}
+
 /// The identifier of the volume holding `path`: what tells a drive from
 /// another one mounted at the same place.
 pub fn identifier(path: &str) -> Option<String> {
-    crate::platform::volume_id(path).and_then(|id| crate::paths::canonical_volume_id(&id))
+    crate::platform::volume_id(path).and_then(|id| paths::canonical_volume_id(&id))
+}
+
+/// One line of the system's own list of mounts, answered from memory: a dead
+/// network share can't hold it up.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Mount {
+    pub path: String,
+    /// "/dev/disk5s1", "/dev/sda1", "server:/share".
+    pub source: String,
+    /// "apfs", "ext4", "nfs".
+    pub format: String,
+    pub is_local: bool,
+    pub is_read_only: bool,
+}
+
+/// What the safety rules need to know about the drive holding a path that
+/// isn't on the startup disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriveFacts {
+    pub mount: String,
+    pub name: String,
+    pub is_connected: bool,
+    pub is_read_only: bool,
+    pub is_local: bool,
+    /// A Time Machine drive.
+    pub is_backup: bool,
+    /// The system installed on it ("macOS"), if any.
+    pub holds_system: Option<&'static str>,
+}
+
+impl DriveFacts {
+    pub fn new(mount: &str, name: &str) -> Self {
+        Self {
+            mount: mount.into(),
+            name: name.into(),
+            is_connected: true,
+            is_read_only: false,
+            is_local: true,
+            is_backup: false,
+            holds_system: None,
+        }
+    }
+}
+
+/// A reading of the mounts, for judging many paths.
+pub struct MountTable(Vec<Mount>);
+
+impl MountTable {
+    pub fn read() -> Self {
+        Self(system::mounts())
+    }
+
+    pub fn mounts(&self) -> &[Mount] {
+        &self.0
+    }
+
+    /// The mount holding `path`: the deepest one, and of those stacked on
+    /// one folder the last, which hides the others.
+    pub fn of(&self, path: &str) -> Option<&Mount> {
+        self.0.iter().filter(|m| m.path == path || is_inside(path, &m.path)).max_by_key(|m| m.path.len())
+    }
+
+    /// The drive holding `path`; None for paths on the startup disk. A path
+    /// whose drive isn't mounted gets `is_connected == false`.
+    pub fn drive(&self, path: &str) -> Option<DriveFacts> {
+        system::drive(self, path)
+    }
+
+    /// Something else mounted inside `folder`: removing the folder would
+    /// reach into it.
+    pub fn inside(&self, folder: &str) -> Option<&Mount> {
+        self.0.iter().find(|m| is_inside(&paths::display(&m.path), folder))
+    }
+
+    /// This account's Trash folders on connected, writable drives.
+    pub fn trashes(&self) -> Vec<String> {
+        system::trashes(self)
+    }
+}
+
+/// Volumes worth listing, and the ones that can't be indexed.
+pub fn mounted() -> (Vec<MountedVolume>, Vec<UnsupportedVolume>) {
+    let (mut indexable, unsupported) = system::mounted(&MountTable::read());
+    indexable.sort_by_key(|v| v.name.to_lowercase());
+    (indexable, unsupported)
+}
+
+/// Short names for the formats people know.
+pub fn format_name(kind: &str) -> String {
+    match kind.to_lowercase().as_str() {
+        "apfs" => "APFS",
+        "hfs" | "hfsplus" => "Mac OS Extended",
+        "exfat" => "exFAT",
+        "msdos" | "vfat" | "fat32" => "FAT32",
+        "ntfs" | "ntfs3" | "fuseblk" => "NTFS",
+        "refs" => "ReFS",
+        "btrfs" => "Btrfs",
+        "xfs" => "XFS",
+        "zfs" => "ZFS",
+        _ => return kind.to_owned(),
+    }
+    .to_owned()
+}
+
+/// A volume with an index, connected or not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownVolume {
+    pub id: String,
+    pub name: String,
+    pub format: String,
+    /// Where it was mounted when last scanned.
+    pub last_path: String,
+    pub scanned_at: Option<i64>,
+    pub is_journaled: bool,
+    pub is_removable: bool,
+    /// Capacity when last seen, for the list while it's unplugged.
+    pub total: i64,
+}
+
+/// Every volume with an index in `directory` (`paths::volumes_dir()`).
+pub fn known(directory: &str) -> Vec<KnownVolume> {
+    let mut found: Vec<KnownVolume> = paths::names_in(directory)
+        .into_iter()
+        .filter(|name| paths::canonical_volume_id(name).as_ref() == Some(name))
+        .filter_map(|id| {
+            let index = join(&join(directory, &id), "index.sqlite");
+            let db = crate::index::open_existing(&index).ok()?;
+            let meta = |key: &str| db.meta(key).ok().flatten();
+            let path = meta("mountPath")?;
+            Some(KnownVolume {
+                name: meta("volumeName").unwrap_or_else(|| paths::name(&path).to_owned()),
+                format: meta("format").unwrap_or_default(),
+                scanned_at: meta("scannedAt").and_then(|t| t.parse::<f64>().ok()).map(|t| t as i64),
+                is_journaled: meta("journaled").as_deref() == Some("1"),
+                is_removable: meta("removable").as_deref() != Some("0"),
+                total: meta("totalBytes").and_then(|t| t.parse().ok()).unwrap_or(0),
+                last_path: path,
+                id,
+            })
+        })
+        .collect();
+    found.sort_by_key(|v| v.name.to_lowercase());
+    found
+}
+
+/// Deletes a volume's index folder, and nothing outside `directory`.
+pub fn forget(id: &str, directory: &str) -> Result<()> {
+    let folder =
+        paths::volume_dir(id, directory).ok_or_else(|| Error::other(format!("not a volume identifier: {id}")))?;
+    match std::fs::remove_dir_all(paths::native(&folder)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// A volume in the list of disks: connected, indexed, or both.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Disk {
+    pub id: String,
+    pub name: String,
+    pub format: String,
+    /// Where it's mounted, or was when last seen.
+    pub path: String,
+    pub is_removable: bool,
+    pub is_journaled: bool,
+    pub is_read_only: bool,
+    pub scanned_at: Option<i64>,
+    pub total: i64,
+    /// Set while it's connected.
+    pub free: Option<i64>,
+    #[serde(skip)]
+    pub mounted: Option<MountedVolume>,
+}
+
+/// Connected volumes first, then unplugged ones with an index.
+pub fn disks(mounted: Vec<MountedVolume>, known: Vec<KnownVolume>) -> Vec<Disk> {
+    let ids: Vec<String> = mounted.iter().map(|m| m.id.clone()).collect();
+    let connected = mounted.into_iter().map(|m| Disk {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        format: m.format.clone(),
+        path: m.path.clone(),
+        is_removable: m.is_removable,
+        is_journaled: m.is_journaled,
+        is_read_only: m.is_read_only,
+        scanned_at: known.iter().find(|k| k.id == m.id).and_then(|k| k.scanned_at),
+        total: m.total,
+        free: Some(m.free),
+        mounted: Some(m),
+    });
+    let unplugged = known.iter().filter(|k| !ids.contains(&k.id)).map(|k| Disk {
+        id: k.id.clone(),
+        name: k.name.clone(),
+        format: k.format.clone(),
+        path: k.last_path.clone(),
+        is_removable: k.is_removable,
+        is_journaled: k.is_journaled,
+        is_read_only: false,
+        scanned_at: k.scanned_at,
+        total: k.total,
+        free: None,
+        mounted: None,
+    });
+    connected.chain(unplugged).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(mounts: &[(&str, bool)]) -> MountTable {
+        MountTable(
+            mounts.iter().map(|(p, local)| Mount { path: (*p).into(), is_local: *local, ..Mount::default() }).collect(),
+        )
+    }
+
+    #[test]
+    fn the_deepest_mount_holds_a_path() {
+        let table = table(&[("/", true), ("/a/b", true), ("/a", false)]);
+        assert_eq!(table.of("/a/b/c").unwrap().path, "/a/b");
+        assert_eq!(table.of("/a/bc").unwrap().path, "/a");
+        assert_eq!(table.of("/x").unwrap().path, "/");
+        assert_eq!(table.inside("/a").unwrap().path, "/a/b");
+        assert!(table.inside("/a/b").is_none());
+    }
+
+    #[test]
+    fn forgetting_only_takes_identifiers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::from_native(dir.path()).unwrap();
+        assert!(forget("..", &root).is_err() && forget("", &root).is_err());
+        let folder = join(&root, "12AB-34CD");
+        std::fs::create_dir(paths::native(&folder)).unwrap();
+        forget("12ab-34cd", &root).unwrap();
+        assert!(!paths::exists(&folder));
+        forget("12ab-34cd", &root).unwrap();
+    }
+
+    #[test]
+    fn unplugged_disks_follow_connected_ones() {
+        let known = |id: &str| KnownVolume {
+            id: id.into(),
+            name: id.into(),
+            format: String::new(),
+            last_path: String::new(),
+            scanned_at: Some(5),
+            is_journaled: false,
+            is_removable: true,
+            total: 1,
+        };
+        let mounted = MountedVolume {
+            id: "B".into(),
+            name: "b".into(),
+            path: "/b".into(),
+            format: "ext4".into(),
+            is_read_only: false,
+            is_journaled: false,
+            is_removable: true,
+            total: 9,
+            free: 3,
+            device: 1,
+        };
+        let disks = disks(vec![mounted], vec![known("A"), known("B")]);
+        let seen: Vec<_> = disks.iter().map(|d| (d.id.as_str(), d.free, d.scanned_at)).collect();
+        assert_eq!(seen, [("B", Some(3), Some(5)), ("A", None, Some(5))]);
+    }
+
+    #[test]
+    fn the_startup_disk_is_not_a_drive() {
+        let table = MountTable::read();
+        assert!(!table.mounts().is_empty());
+        assert_eq!(table.drive(paths::home()), None);
+        mounted();
+    }
 }

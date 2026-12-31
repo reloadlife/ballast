@@ -28,3 +28,25 @@ pub(super) fn capacity(path: &str) -> Option<super::Capacity> {
     let unit = fs.f_frsize as i64;
     Some(super::Capacity { free: fs.f_bavail as i64 * unit, total: fs.f_blocks as i64 * unit })
 }
+
+/// A rename the kernel itself refuses when `to` exists; where the file system
+/// can't do that, a look first.
+pub(super) fn rename_without_replacing(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    exclusive: impl Fn(&CStr, &CStr) -> i32,
+) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = |p: &std::path::Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+    if exclusive(&path(from)?, &path(to)?) == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if !matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
+        return Err(error);
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}

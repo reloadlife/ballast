@@ -100,6 +100,28 @@ pub(super) fn run_in_background() {
     }
 }
 
+/// Linux keeps both priorities per thread, so this is the same call.
+pub(super) fn run_thread_in_background() {
+    run_in_background();
+}
+
+pub(super) fn rename_without_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    super::unix::rename_without_replacing(from, to, |from, to| {
+        // SAFETY: both are NUL-terminated. Called by number: musl and older
+        // C libraries have no function for it.
+        unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                from.as_ptr(),
+                libc::AT_FDCWD,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            ) as i32
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
