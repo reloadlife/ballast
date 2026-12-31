@@ -272,7 +272,8 @@ fn uninstall(
     let task = move |_: &(dyn Fn(_) + Sync)| logic::uninstall(&preview, &listing);
     model.begin(Work::Change, &title, None, cx, task, move |model, result, cx| {
         match result {
-            Ok((removed, left)) => {
+            Ok(None) => model.notice = Some("Nothing was changed: the administrator's password wasn't given.".into()),
+            Ok(Some((removed, left))) => {
                 let text = plain(&removed.message);
                 if removed.is_gone {
                     model.notice = Some(text);

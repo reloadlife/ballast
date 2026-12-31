@@ -9,6 +9,13 @@ use ballast_core::{Result, dates, format, platform, readings, status};
 
 use super::text;
 
+/// Windows answers slowly, and is asked again around a removal.
+pub const LOOKING: &str = if cfg!(windows) {
+    "Asking Windows. That can take a quarter of a minute."
+} else {
+    "Asking the tools that make them…"
+};
+
 /// By id. One half of a pair never goes without the other.
 #[derive(Default)]
 pub struct Ticked(BTreeSet<String>);
@@ -110,6 +117,7 @@ pub fn unread(unread: &Unread) -> String {
 pub fn remove(steps: &[Step], stop: &CancelFlag, progress: impl Fn(String, f32)) -> Result<Removed> {
     platform::check_account()?;
     let count = steps.len();
+    progress(LOOKING.into(), 0.);
     let step = |index: usize, step: &Step| {
         progress(format!("{} of {count}: {}", index + 1, plain(&step.name())), index as f32 / count as f32);
     };

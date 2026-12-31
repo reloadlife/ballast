@@ -558,7 +558,7 @@ impl Root {
                     .rounded(px(12.))
                     .bg(t.shoal)
                     .text_color(t.text)
-                    .child("Finishing the item being cleaned, then closing…"),
+                    .child("Finishing what's under way, then closing…"),
             )
     }
 }

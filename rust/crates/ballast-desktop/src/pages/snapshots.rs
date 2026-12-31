@@ -306,7 +306,7 @@ impl Render for Snapshots {
         let job = self.model.read(cx).job.as_ref().filter(|j| j.title == TITLE);
         let instead = match (job, &self.survey) {
             (Some(job), _) => Some(ui::working(job, self.model.clone(), cx)),
-            (None, None) => Some(surface(cx).p_4().child(quiet("Asking the tools that make them…", cx))),
+            (None, None) => Some(surface(cx).p_4().child(quiet(logic::LOOKING, cx))),
             (None, Some(survey)) if survey.snapshots.is_empty() && survey.unread.is_empty() => {
                 let text = "Ballast looks for those of Snapper, Timeshift, ZFS and Btrfs, and for Windows' restore points and shadow copies.";
                 Some(surface(cx).child(ui::empty("camera", "There are no snapshots", text, None, cx)))

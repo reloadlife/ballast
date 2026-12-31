@@ -25,15 +25,16 @@ pub fn preview(program: &Program, listing: &Listing) -> Result<Preview> {
         .map_err(|e| Error::Other(plain(&format!("{} stays: {e}", program.name))))
 }
 
-/// Uninstalls it, and finds the data it leaves behind, for the Trash.
-pub fn uninstall(preview: &Preview, listing: &Listing) -> Result<(Removed, Option<PlanItem>)> {
+/// Uninstalls it, and finds the data it leaves behind, for the Trash. None
+/// when the administrator's password wasn't given: nothing changed then.
+pub fn uninstall(preview: &Preview, listing: &Listing) -> Result<Option<(Removed, Option<PlanItem>)>> {
     let (programs, rules) = (Programs::current(), rules()?);
-    let removed = programs.uninstall(preview, listing, &rules).map_err(|error| match error {
-        Error::Cancelled => Error::other("Nothing was changed: the administrator's password wasn't given."),
-        error => Error::Other(plain(&error.to_string())),
-    })?;
+    let removed = match programs.uninstall(preview, listing, &rules) {
+        Err(Error::Cancelled) => return Ok(None),
+        removed => removed.map_err(|error| Error::Other(plain(&error.to_string())))?,
+    };
     let left = if removed.is_gone { programs.leftovers(&preview.program, &rules) } else { None };
-    Ok((removed, left))
+    Ok(Some((removed, left)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +110,7 @@ pub fn title(preview: &Preview) -> String {
 pub fn text(preview: &Preview) -> Vec<String> {
     let mut lines: Vec<String> = preview.notes.iter().map(|note| plain(note)).collect();
     lines.extend(preview.command.as_ref().map(|command| format!("Runs: {}", plain(&command.join(" ")))));
+    lines.push("Once it has begun it can't be stopped: half an app removed is worse than either.".into());
     lines.push("It's removed for good, not to the Trash, and isn't in Ballast's History.".into());
     lines
 }
