@@ -363,6 +363,7 @@ enum Cleaner {
             let url = URL(fileURLWithPath: item.path)
             var skipped: [String] = []
             var keptCount = 0
+            var unsure = 0
             var removed = 0
             var denied = 0
             var failed: [String] = []
@@ -382,6 +383,7 @@ enum Cleaner {
                 }
                 let childSafety = SafetyCheck.assess(child.path, isDirectory: isDirectory, apps: apps, protected: protected)
                 if childSafety.level == .blocked || childSafety.level == .quitFirst { keptCount += 1; continue }
+                if childSafety.level == .caution, item.safety.level != .caution { unsure += 1; continue }
                 do {
                     try remove(child, forever: permanently, big: item.bytes >= run.stagingThreshold)
                     removed += 1
@@ -407,6 +409,7 @@ enum Cleaner {
             var notes: [String] = []
             if !skipped.isEmpty { notes.append("Kept caches of open apps: \(skipped.joined(separator: ", "))") }
             if keptCount > 0 { notes.append("Kept \(keptCount) item\(keptCount == 1 ? "" : "s") protected by your settings or safety rules") }
+            if unsure > 0 { notes.append("Kept \(unsure) item\(unsure == 1 ? "" : "s") to look at first") }
             if denied > 0 { notes.append("Kept \(denied) item\(denied == 1 ? "" : "s") macOS protects") }
             if !failed.isEmpty {
                 notes.append("Couldn't remove \(failed.count) item\(failed.count == 1 ? "" : "s"): \(failed.prefix(3).joined(separator: ", "))")

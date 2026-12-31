@@ -144,6 +144,35 @@ import Testing
         #expect(level("/.m2/settings.xml", directory: false) == .caution)
     }
 
+    /// JetBrains and Android Studio keep Local History beside their caches.
+    @Test func localHistoryIsNotACache() throws {
+        let parent = URL(fileURLWithPath: home).appending(path: "ballast-test-\(UUID().uuidString)")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: parent) }
+        for folder in ["PyCharm2026.1/LocalHistory", "PyCharm2026.1/caches", "GoLand2026.1/caches"] {
+            try fm.createDirectory(at: parent.appending(path: "Caches/JetBrains/" + folder), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: parent.appending(path: "Caches/JetBrains/" + folder + "/file"))
+        }
+        func level(_ path: String) -> Safety.Level {
+            SafetyCheck.assess(parent.path + "/Caches/" + path, isDirectory: true, apps: nobody, protected: []).level
+        }
+        #expect(level("JetBrains/PyCharm2026.1/LocalHistory") == .blocked)
+        #expect(level("JetBrains/PyCharm2026.1/LocalHistory/file") == .blocked)
+        #expect(level("JetBrains/PyCharm2026.1") == .caution)
+        #expect(level("JetBrains") == .caution)
+        #expect(level("JetBrains/PyCharm2026.1/caches") == .safe)
+        #expect(level("JetBrains/GoLand2026.1") == .safe)
+
+        // Emptying the folder around it leaves it.
+        let item = PlanItem(name: "x", path: parent.path + "/Caches", bytes: 1, action: .contents, isDirectory: true,
+                            safety: .safe("cache"), included: true)
+        try Data("x".utf8).write(to: parent.appending(path: "Caches/junk"))
+        let outcome = Cleaner.clean([item], permanently: true, apps: nobody, protected: [], cancel: CancelFlag()) { _, _ in }
+        #expect(outcome.first?.note?.contains("to look at first") == true)
+        #expect(fm.fileExists(atPath: parent.path + "/Caches/JetBrains/PyCharm2026.1/LocalHistory/file"))
+        #expect(!fm.fileExists(atPath: parent.path + "/Caches/junk"))
+    }
+
     @Test func xcodeAndOllamaMustQuitFirst() {
         let xcode = RunningApp(name: "Xcode", bundleID: "com.apple.dt.Xcode", pid: 1, bundlePath: "/Applications/Xcode.app")
         let ollama = RunningApp(name: "Ollama", bundleID: "com.electron.ollama", pid: 2, bundlePath: "/Applications/Ollama.app")

@@ -176,6 +176,11 @@ enum SafetyCheck {
         return name.contains("cache") || ["tmp", "temp", "logs", "log", "crashpad", "crash reports"].contains(name)
     }
 
+    /// "logs": usually nobody's, but chat programs call conversations that too.
+    static func isLogName(_ component: Substring) -> Bool {
+        ["logs", "log"].contains(component.lowercased())
+    }
+
     /// Safety of removing `path` (a display path) entirely. `protected` are
     /// the folders the user marked as never-clean in Settings.
     ///
@@ -226,7 +231,15 @@ enum SafetyCheck {
             ?? rules(path, isDirectory: isDirectory, apps: apps, temporaryDirectory: temporaryDirectory)
         let originalVerdict = drives(original).map { drive($0, rules: original, isDirectory: isDirectory) }
             ?? rules(original, isDirectory: isDirectory, apps: apps, temporaryDirectory: temporaryDirectory)
-        let verdict = originalVerdict.level > resolvedVerdict.level ? originalVerdict : resolvedVerdict
+        var verdict = originalVerdict.level > resolvedVerdict.level ? originalVerdict : resolvedVerdict
+        if verdict.level == .safe || verdict.level == .caution {
+            if LocalHistory.isPart(path) {
+                return .blocked("Your IDE's Local History: every change it saw, committed or not. Often the only copy of lost work.")
+            }
+            if isDirectory, verdict.level == .safe, LocalHistory.isHeld(by: path) {
+                verdict = .caution("Holds an IDE's Local History, which can have code you never committed. Its caches and index folders can go.")
+            }
+        }
         // A running app inside an otherwise removable item (e.g.
         // ~/Applications/Foo.app) must be quit first. This only ever makes
         // things stricter: protected stays protected.
@@ -425,8 +438,12 @@ enum SafetyCheck {
         if first.hasPrefix(".") {
             if secretFolders.contains(String(first)) { return .blocked("\(first) holds keys or credentials.") }
             if first == ".Trash" { return .safe("Already in the Trash.") }
-            if first == ".cache" || first == ".npm" || parts.dropFirst().contains(where: isCacheName) {
+            let below = parts.dropFirst()
+            if first == ".cache" || first == ".npm" || below.contains(where: { isCacheName($0) && !isLogName($0) }) {
                 return .safe("Tool cache, downloaded again when needed.")
+            }
+            if below.contains(where: isLogName) {
+                return .caution("Logs. Most can go, but some programs, chats above all, keep what you wrote in theirs.")
             }
             let tool = first.dropFirst()
             if let app = apps.runningOwner(of: [String(tool)]) { return .quit(app, "\(first)") }
@@ -716,6 +733,28 @@ enum SafetyCheck {
             }
         }
         return nil
+    }
+}
+
+/// Where IDEs on the IntelliJ platform keep every change to a file, commits
+/// or not. It's in ~/Library/Caches, beside their caches, and nothing makes
+/// it again.
+enum LocalHistory {
+    static let folder = "LocalHistory"
+
+    static func isPart(_ path: String) -> Bool {
+        let parts = path.lowercased().split(separator: "/")
+        return parts.contains(Substring(folder.lowercased()))
+            && parts.contains { $0.contains("jetbrains") || $0.contains("androidstudio") }
+    }
+
+    /// Whether an IDE's folder for one version, or the one around those,
+    /// has it.
+    static func isHeld(by path: String) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: path + "/" + folder) { return true }
+        guard ["jetbrains", "google"].contains((path as NSString).lastPathComponent.lowercased()) else { return false }
+        return ((try? fm.contentsOfDirectory(atPath: path)) ?? []).contains { fm.fileExists(atPath: path + "/" + $0 + "/" + folder) }
     }
 }
 
