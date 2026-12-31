@@ -4,9 +4,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::catalog::Found;
+use crate::cleaner::can_remove;
 use crate::paths::{self, join};
 use crate::reader::Reader;
 use crate::reclaim::Reclaim;
+use crate::safety::Rules;
 use crate::text::natural;
 use crate::{Result, suggestions, worktrees};
 
@@ -65,9 +67,11 @@ struct Lookup<'a> {
     git: &'a dyn Fn(&str) -> Option<GitLink>,
 }
 
-/// Every project in an index.
-pub fn all(reader: &Reader) -> Result<Vec<Project>> {
-    let folders = suggestions::build_folders(reader, paths::home())?;
+/// Every project in an index. `rules` needn't know what's running.
+pub fn all(reader: &Reader, rules: &Rules) -> Result<Vec<Project>> {
+    let mut folders = suggestions::build_folders(reader, &rules.home)?;
+    // Installed software (/opt, /usr/lib) isn't anyone's project.
+    folders.retain(|f| paths::is_inside(&f.target.path, &rules.home) || can_remove(rules, &f.target.path));
     Ok(on_disk(folders, &worktrees::repositories(reader)?))
 }
 

@@ -30,13 +30,19 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 |---|---|
 | `walker`, `scan`, `index`, `changelog` | Measuring a disk and keeping its index current |
 | `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
+| `duplicates`, `growth`, `export` | Files with the same contents, what grew since an earlier day, and lists as files |
+| `sharing`, `unshared` | Clones and hard links, and what cleaning something really gives back |
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
+| `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
+| `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
 | `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
 | `findings` | What's worth doing now, from what the others return |
 | `phone` | Photos and videos on a phone connected by cable (macOS) |
+| `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
+| `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
 
 Rules for changing it:
@@ -47,6 +53,10 @@ Rules for changing it:
 - **Files shared with the Mac app keep their format.** Unknown keys survive. Every read-modify-write holds a `FileLock` on that file.
 - **Programs are run through `command::Run`**, with a time limit, never through a shell unless the command is one of Ballast's own strings. Never run what a repository's Git configuration names.
 - **A command's JSON** has snake_case keys, sizes in bytes beside readable ones, and dates as ISO 8601.
+- Clean through `Cleaner::clean_logged`, never `clean` alone: it writes each move down as it happens, so a cleanup that's cut off can still be undone. Note what came back with `TrashLog::mark_restored`.
+- A folder is emptied without what needs a look, even when the folder itself is safe. A disk mounted at a folder counts as inside it.
+- An IDE's `LocalHistory` is never a cache. On macOS this is stricter than the app's own rules.
+- What's in the Trash under a name may not be what was put there: check with `trash::is_from` before moving it back.
 
 ## Stages
 
@@ -60,7 +70,20 @@ Rules for changing it:
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
+- **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
+- **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
+- **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
+- **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
+- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
+- **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
+- **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Growth writes only sizes that changed**, not the whole day's list again.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
 - **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
 - **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
 - **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
+- **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
+- **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
+- **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
+- **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.
+- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned.

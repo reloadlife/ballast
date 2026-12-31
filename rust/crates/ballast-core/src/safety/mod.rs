@@ -30,7 +30,7 @@ use crate::volumes::DriveFacts;
 
 pub use bundles::{LibraryBundle, held_library_bundle, library_bundle};
 pub use macos::is_system_owned;
-pub use versions::newer_sibling;
+pub use versions::{newer as newer_version, newer_sibling};
 
 /// How risky removing something is. The stricter one wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -148,6 +148,38 @@ const VM_APPS: [&str; 14] = [
     "vmmem",
     "Docker Desktop",
 ];
+
+const LOGS: &str = "Logs. Most can go, but some programs, chats above all, keep what you wrote in theirs.";
+
+/// "logs": usually nobody's, but chat programs call conversations that too.
+fn is_log_name(component: &str) -> bool {
+    matches!(component.to_lowercase().as_str(), "logs" | "log")
+}
+
+/// "Cache", "Code Cache", "tmp": a cache whatever app it belongs to.
+fn is_plain_cache_name(component: &str) -> bool {
+    is_cache_name(component) && !is_log_name(component)
+}
+
+/// Where IDEs on the IntelliJ platform keep every change to a file, commits
+/// or not. It's beside their caches, and nothing makes it again.
+const LOCAL_HISTORY: &str = "LocalHistory";
+
+/// Whether an IDE's folder for one version, or one around those, has it.
+fn holds_local_history(path: &str) -> bool {
+    let has = |folder: &str| paths::exists(&join(folder, LOCAL_HISTORY));
+    let in_versions = |vendor: &str| paths::names_in(vendor).iter().any(|name| has(&join(vendor, name)));
+    let is_vendor = |name: &str| name.eq_ignore_ascii_case("JetBrains") || name.eq_ignore_ascii_case("Google");
+    if has(path) || (is_vendor(paths::name(path)) && in_versions(path)) {
+        return true;
+    }
+    // A sandboxed IDE has a cache folder of its own.
+    (path.contains("/.var/app/") || path.contains("/snap/"))
+        && ["", "cache", ".cache", "common/.cache"].iter().any(|below| {
+            let folder = if below.is_empty() { path.to_owned() } else { join(path, below) };
+            ["JetBrains", "Google"].iter().any(|vendor| in_versions(&join(&folder, vendor)))
+        })
+}
 
 /// "Cache", "Code Cache", "tmp", "logs": what apps call things they can
 /// make again.
@@ -316,6 +348,17 @@ impl<'a> Rules<'a> {
         if verdict.stops() {
             return verdict;
         }
+        let is_ide = |part: &str| ["jetbrains", "androidstudio"].iter().any(|i| part.to_lowercase().contains(i));
+        if resolved.split('/').any(|part| self.same(part, LOCAL_HISTORY)) && resolved.split('/').any(is_ide) {
+            return Safety::blocked(
+                "Your IDE's Local History: every change it saw, committed or not. Often the only copy of lost work.",
+            );
+        }
+        if is_directory && verdict.level == Level::Safe && holds_local_history(&resolved) {
+            verdict = Safety::caution(
+                "Holds an IDE's Local History, which can have code you never committed. Its caches and index folders can go.",
+            );
+        }
         // Only ever stricter: protected stays protected.
         let inside = |app: &&RunningApp| !app.path.is_empty() && self.within(&app.path, &resolved);
         if let Some(app) = self.apps.running.iter().find(inside) {
@@ -423,6 +466,10 @@ impl<'a> Rules<'a> {
                 "{first} is how the system keeps track of this drive or what's installed on it. Removing it can damage its index, backups or apps."
             ));
         }
+        #[cfg(target_os = "linux")]
+        if self.system == System::Linux && paths::exists(path) && !temporary::is_owned_by_user(path) {
+            return Safety::blocked("Owned by another account or a system service.");
+        }
         if let Some(bundle) = library_bundle(path).filter(|b| b.is_inside) {
             return Safety::blocked(bundle.inside_reason());
         }
@@ -496,11 +543,14 @@ impl<'a> Rules<'a> {
         if tool == "Trash" {
             return Safety::safe("Already in the Trash.");
         }
-        if tool == "cache" || tool == "npm" || parts[1..].iter().any(|p| is_cache_name(p)) {
+        if tool == "cache" || tool == "npm" || parts[1..].iter().any(|p| is_plain_cache_name(p)) {
             return Safety::safe("Tool cache, downloaded again when needed.");
         }
         if let Some(app) = self.apps.running_owner(&[tool]) {
             return Safety::quit(app, &format!(".{tool}"));
+        }
+        if parts[1..].iter().any(|p| is_log_name(p)) {
+            return Safety::caution(LOGS);
         }
         Safety::caution(format!("Belongs to {tool}. Removing it may break that tool until you reinstall it."))
     }

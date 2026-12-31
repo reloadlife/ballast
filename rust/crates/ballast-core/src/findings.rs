@@ -5,17 +5,19 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::apps::Inventory;
+use crate::apps::{Inventory, Locations, unused};
 use crate::catalog::{Catalog, CleanAction, DOCKER_PRUNE, Found};
 use crate::format::{bytes, count};
+use crate::growth::{self, GrowthStore};
 use crate::health::{Report, State};
 use crate::platform::{self, Capacity};
 use crate::reader::Reader;
 use crate::reclaim::Reclaim;
 use crate::safety::Level;
 use crate::suggestions::{self, Suggestion};
+use crate::sync::{unix_now, unix_now_f64};
 use crate::system::{System, plural};
-use crate::{Result, dates, locks::FileLock, paths, storage, text, trash};
+use crate::{Result, dates, installers, locks::FileLock, paths, storage, text, trash};
 
 /// What's at risk, what hurts now, space that's ready, then what needs a
 /// step from the person first.
@@ -151,6 +153,16 @@ pub struct Grown {
     pub since: Option<i64>,
 }
 
+/// The folder that grew most lately; None without a history.
+fn grown() -> Option<Grown> {
+    let store = GrowthStore::existing(&paths::growth()).ok()??;
+    let root = paths::display(paths::volume_root());
+    let report = growth::summary(&store, &root, None, 1, unix_now_f64()).ok()?.report?;
+    let row = report.grew.first()?;
+    let name = growth::name(&row.path);
+    Some(Grown { path: row.path.clone(), name, bytes: row.bytes, since: Some(report.since as i64) })
+}
+
 /// What the findings are worked out from. What isn't known stays at its
 /// default, which finds nothing.
 #[derive(Debug, Clone)]
@@ -234,14 +246,32 @@ impl Inputs {
         self.quit_first = Reclaim::total(waiting.iter().map(|s| s.item.reclaim));
         self.stopped_tool = StoppedTool::find(list.iter().map(|s| &s.found), apps);
         self.trash = reader.size(&trash::home()).unwrap_or(0);
-        // Elsewhere there's no access to give: such folders are the system's.
+        let overview = reader.overview()?;
+        self.locked_by_permissions = overview.locked_by_permissions;
+        // Elsewhere there's no such access to give.
         if self.system == System::Mac {
-            let overview = reader.overview()?;
             self.locked_by_privacy = overview.locked_by_privacy;
-            self.locked_by_permissions = overview.locked_by_permissions;
             self.has_full_disk_access = platform::has_full_disk_access();
         }
         Ok(self)
+    }
+
+    /// What people leave behind, and what grew: looked up on the disk, but
+    /// measured by the index.
+    pub fn left_behind(mut self, reader: &Reader, home: &str, stale_months: i64, apps: &Inventory) -> Self {
+        let names: Vec<String> = apps.installed.iter().map(|a| a.name.clone()).collect();
+        let found = installers::scan(&installers::folders(home), &names, self.system, Some(reader));
+        self.installers = Pile { count: found.len(), bytes: found.iter().map(|i| i.bytes).sum() };
+        // Only macOS records when an app was last opened.
+        if self.system == System::Mac {
+            let mut unused = unused::removable(&Locations::of(home), platform::has_full_disk_access());
+            unused.retain(|app| app.is_unused(stale_months, unix_now()));
+            unused.iter_mut().for_each(|app| app.measure(Some(reader)));
+            let bytes = unused.iter().map(|a| a.bytes + a.data_bytes).sum();
+            self.unused_apps = Pile { count: unused.len(), bytes };
+        }
+        self.growth = grown();
+        self
     }
 }
 

@@ -23,6 +23,7 @@ pub(super) fn entries() -> Vec<Entry> {
         ("obsidian", "Obsidian", "AppData/Roaming/obsidian", &["Obsidian"]),
         ("teams.classic", "Teams (classic)", "AppData/Roaming/Microsoft/Teams", &["Teams"]),
         ("claude.desktop", "Claude", "AppData/Roaming/Claude", &["claude"]),
+        ("t3code.v2", "T3 Code", "AppData/Roaming/t3code-v2", &["t3code", "T3 Code"]),
     ] {
         all.extend(electron(id, app, root, owners));
     }
@@ -43,6 +44,26 @@ pub(super) fn entries() -> Vec<Entry> {
             "Web content apps downloaded.",
         )
         .action(CleanAction::Contents),
+        protected(
+            "outlook.attachments",
+            "Attachments opened in Outlook",
+            "AppData/Local/Microsoft/Windows/INetCache/Content.Outlook",
+            UserData,
+            "An attachment you opened, changed and saved is only in here.",
+        )
+        .guidance("Copy what you need to another folder first."),
+        synced(
+            "office.unsaved",
+            "Office's upload queue",
+            "AppData/Local/Microsoft/Office/*/OfficeFileCache*",
+            "Changes to shared documents that may not have been uploaded yet.",
+        ),
+        synced(
+            "onenote.cache",
+            "OneNote's notebooks",
+            "AppData/Local/Microsoft/OneNote",
+            "Notes that may not have synced yet.",
+        ),
         cache(
             "windows.wer",
             "Crash reports",

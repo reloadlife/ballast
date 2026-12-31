@@ -130,15 +130,20 @@ pub fn rebuild(reader: &Reader, list: &[Suggestion]) -> Result<Status> {
     Ok(status)
 }
 
-/// Applications, the home folder split into caches, build files and the
-/// rest, and everything else that's used.
-pub fn segments(overview: &Overview, list: &[Suggestion], used: i64, system: System, home: &str) -> Vec<Segment> {
-    let applications: &[&str] = match system {
+/// What the folders programs are installed in hold.
+pub(crate) fn applications_size(overview: &Overview, system: System) -> i64 {
+    let folders: &[&str] = match system {
         System::Mac => &["Applications"],
         System::Linux => &["opt", "snap"],
         System::Windows => &["Program Files", "Program Files (x86)"],
     };
-    let apps: i64 = overview.top.iter().filter(|r| applications.contains(&r.name.as_str())).map(|r| r.total).sum();
+    overview.top.iter().filter(|r| folders.contains(&r.name.as_str())).map(|r| r.total).sum()
+}
+
+/// Applications, the home folder split into caches, build files and the
+/// rest, and everything else that's used.
+pub fn segments(overview: &Overview, list: &[Suggestion], used: i64, system: System, home: &str) -> Vec<Segment> {
+    let apps = applications_size(overview, system);
     let catalog = Catalog::new(system, home);
     let in_home = |category: Category| {
         let mut rows: Vec<&Suggestion> = list
@@ -181,5 +186,13 @@ mod tests {
         assert!(serde_json::to_string(&status).unwrap().contains(r#""scannedAt":"2026-12-30T00:00:00Z""#));
         let after = status.updated(&Capacity { free: 30, total: 100 });
         assert_eq!((after.used(), after.segments[1].bytes), (70, 50));
+    }
+
+    #[test]
+    fn a_disk_never_scanned_round_trips() {
+        let text = r#"{"date":"2026-12-31T10:00:00Z","freeBytes":40,"freedLastWeek":0,"safeToClean":0,"segments":[],"totalBytes":100,"volumeName":"Disk"}"#;
+        let status: Status = serde_json::from_str(text).unwrap();
+        assert_eq!((status.scanned_at, status.segments.len()), (None, 0));
+        assert!(!serde_json::to_string(&status).unwrap().contains("scannedAt"));
     }
 }

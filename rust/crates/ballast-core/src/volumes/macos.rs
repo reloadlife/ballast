@@ -198,5 +198,9 @@ pub(super) fn trashes(table: &MountTable) -> Vec<String> {
     // SAFETY: takes no arguments and can't fail.
     let user = unsafe { libc::getuid() };
     let mounts = table.mounts().iter().filter(|m| m.path.starts_with("/Volumes/") && m.is_local && !m.is_read_only);
-    mounts.map(|m| join(&m.path, &format!(".Trashes/{user}"))).filter(|t| paths::exists(t)).collect()
+    mounts
+        .filter(|m| crate::trash::is_real_folder(&join(&m.path, ".Trashes")))
+        .map(|m| join(&m.path, &format!(".Trashes/{user}")))
+        .filter(|t| crate::trash::is_real_folder(t))
+        .collect()
 }

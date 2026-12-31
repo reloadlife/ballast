@@ -1,7 +1,10 @@
+use ballast_core::apps::Inventory;
 use ballast_core::artifacts::ArtifactKind;
 use ballast_core::catalog::Found;
+use ballast_core::preferences::Preferences;
 use ballast_core::projects::{self, Project, Sort};
 use ballast_core::reader::Reader;
+use ballast_core::safety::Rules;
 use ballast_core::sync::unix_now;
 use ballast_core::text::plain;
 use ballast_core::{Result, dates, format};
@@ -91,7 +94,8 @@ struct Answer {
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let reader = Reader::startup()?;
-    let mut list = projects::all(&reader)?;
+    let rules = Rules::current(Inventory::default(), &Preferences::load()?);
+    let mut list = projects::all(&reader, &rules)?;
     if let Some(days) = options.idle {
         let now = unix_now();
         list.retain(|p| p.is_idle(days.into(), now));

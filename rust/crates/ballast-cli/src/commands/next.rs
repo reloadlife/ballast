@@ -4,7 +4,7 @@ use ballast_core::reader::Reader;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::system::System;
 use ballast_core::text::plain;
-use ballast_core::{Error, Result, catalog::shell_quote, health, status, trash};
+use ballast_core::{Error, Result, catalog::shell_quote, health, paths, status, trash};
 use serde::Serialize;
 
 use super::{Session, person};
@@ -68,13 +68,11 @@ fn command(action: &Action) -> Option<String> {
         Action::LargestFiles => "ballast folder".into(),
         Action::HealthChecks => "ballast health".into(),
         Action::RescanLocked => "ballast scan --full".into(),
-        Action::StartApp(_)
-        | Action::Installers
-        | Action::UnusedApps
-        | Action::Growth
-        | Action::Activity
-        | Action::FullDiskAccess
-        | Action::AdminScan => return None,
+        Action::Installers => "ballast installers".into(),
+        Action::UnusedApps => "ballast apps".into(),
+        Action::Growth => "ballast grew".into(),
+        Action::AdminScan => "ballast admin-scan".into(),
+        Action::StartApp(_) | Action::Activity | Action::FullDiskAccess => return None,
     })
 }
 
@@ -89,7 +87,13 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     let reader = Reader::startup().ok();
     if let Some(reader) = &reader {
         let list = session.suggestions(reader, false)?;
-        inputs = inputs.disk(reader, &list, Catalog::current(), &session.rules.apps)?;
+        let apps = &session.rules.apps;
+        inputs = inputs.disk(reader, &list, Catalog::current(), apps)?.left_behind(
+            reader,
+            paths::home(),
+            session.preferences.stale_months,
+            apps,
+        );
     }
     let found = findings::all(&inputs);
     let now = unix_now();
