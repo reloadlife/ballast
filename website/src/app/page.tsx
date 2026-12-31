@@ -154,7 +154,7 @@ export default function Home() {
               </div>
             </dl>
             <p className="fine">
-              From three scans of a virtual M1 Mac’s disk with 1.8 million
+              From six scans of a virtual M1 Mac’s disk with 1.8 million
               files. Yours will differ. A hard drive is read by one thread, so
               its head doesn’t jump around.
             </p>
