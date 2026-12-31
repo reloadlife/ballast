@@ -12,13 +12,17 @@ enum EngineChoice: Sendable {
     }
 }
 
-/// The Rust engine, through its C interface: rust/crates/ballast-ffi. This
-/// is the only file that touches a C pointer.
+/// The Rust engine, through its C interface: rust/crates/ballast-ffi. Only
+/// the RustEngine files touch a C pointer.
 enum RustEngine {
     /// What can be switched on by itself, in settings.json: `"rustEngine": ["scan"]`.
     enum Part: String, CaseIterable, Sendable {
         /// Full scans, updates and rescans.
         case scan
+        /// Questions about an index, and the suggestion list.
+        case reading
+        /// Verdicts, where the stricter engine's stands, and cleaning.
+        case cleaning
     }
 
     /// `BALLAST_RUST=scan,…` or `all`, for tests and trials.
@@ -42,7 +46,7 @@ enum RustEngine {
 
     /// A `CancelFlag` as the library sees it.
     final class Cancel: @unchecked Sendable {
-        fileprivate let handle = ballast_cancel_new()
+        let handle = ballast_cancel_new()
         func set() { ballast_cancel_set(handle) }
         deinit { ballast_cancel_free(handle) }
     }
@@ -106,7 +110,7 @@ enum RustEngine {
     // MARK: Calls
 
     /// Runs one call, and throws what the Swift engine would for its code.
-    private static func call(_ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> Int32) throws {
+    static func call(_ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> Int32) throws {
         var error: UnsafeMutablePointer<CChar>?
         let code = try body(&error)
         guard code != BALLAST_OK else { return }
@@ -125,13 +129,24 @@ enum RustEngine {
         }
     }
 
+    /// Runs one call that answers in JSON.
+    static func ask<Answer: Decodable>(
+        _ type: Answer.Type = Answer.self,
+        _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> Int32
+    ) throws -> Answer {
+        var answer: UnsafeMutablePointer<CChar>?
+        try call { try body(&answer, $0) }
+        guard let answer else { throw Failed(message: "The Rust engine gave no answer.") }
+        return try JSONDecoder().decode(type, from: Data(take(answer).utf8))
+    }
+
     /// Copies text the library made, and gives it back.
     private static func take(_ text: UnsafeMutablePointer<CChar>) -> String {
         defer { ballast_string_free(text) }
         return String(cString: text)
     }
 
-    private static func json(_ value: some Encodable) throws -> String {
+    static func json(_ value: some Encodable) throws -> String {
         String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
     }
 

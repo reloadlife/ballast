@@ -44,13 +44,13 @@ extension PlanItem {
         name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
         apps: AppInventory, protected: [String],
         temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory,
-        measured: Reclaim? = nil
+        measured: Reclaim? = nil, engine: EngineChoice = .current(.cleaning)
     ) -> PlanItem {
-        let safety: Safety
+        var safety: Safety
         switch action {
         case .remove:
             safety = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected,
-                                        temporaryDirectory: temporaryDirectory)
+                                        temporaryDirectory: temporaryDirectory, engine: engine)
         case .command:
             if let verdict = SafetyCheck.userProtection(path, protected: protected) {
                 safety = verdict
@@ -93,6 +93,11 @@ extension PlanItem {
                 : "Permanently deletes what's in the Trash, including the Trash on connected drives.")
         case .uninstall(let bundleID, let data):
             safety = SafetyCheck.uninstall(path, bundleID: bundleID, data: data, apps: apps, protected: protected)
+        }
+        // Removing a path has been through both already.
+        if engine == .rust, action != .remove {
+            let rules = RustEngine.Rules.of(apps: apps, protected: protected, temporaryDirectory: temporaryDirectory)
+            safety = RustEngine.reconcile(safety, rules.assess(path, action: action), about: path)
         }
         return PlanItem(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
                         safety: safety, included: safety.level == .safe,
@@ -157,8 +162,15 @@ enum Cleaner {
         stagingRoot: String = Cleaner.stagingRoot,
         temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory,
         cancel: CancelFlag,
+        engine: EngineChoice = .current(.cleaning),
         progress: (Int, PlanItem) -> Void
     ) -> [CleanOutcome] {
+        if engine == .rust {
+            return RustEngine.clean(
+                items, permanently: permanently, apps: apps, protected: protected, kept: kept, locations: locations,
+                stagingThreshold: stagingThreshold, stagingRoot: stagingRoot, temporaryDirectory: temporaryDirectory,
+                cancel: cancel, progress: progress)
+        }
         let run = Run(cancel: cancel, purge: Purge(root: stagingRoot), stagingThreshold: permanently ? stagingThreshold : .max)
         // What a crash or quit left behind last time.
         if permanently { run.purge.sweep() }

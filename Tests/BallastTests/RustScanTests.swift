@@ -156,42 +156,50 @@ import Testing
         chmod(drive.path("locked"), 0o755)
     }
 
-    /// Both read the system's own change log, so this waits for it to have
-    /// the changes. When it has no history here, both must say so.
+    /// Both read the system's own change log, one after the other. With other
+    /// tests busy on the same disk macOS sometimes drops events in between,
+    /// which only one of them then sees: start over with a new folder.
     @Test func updatesStoreTheSame() throws {
+        for _ in 0..<8 where try compareUpdates() { return }
+        Issue.record("The change log never held long enough to compare the engines")
+    }
+
+    /// False when the log lost track of the changes.
+    private func compareUpdates() throws -> Bool {
         let drive = try Drive()
         defer { drive.remove() }
         try populate(drive)
-        for engine in [EngineChoice.swift, .rust] { _ = try drive.scan(engine) }
+        let engines = [EngineChoice.swift, .rust]
+        for engine in engines { _ = try drive.scan(engine) }
         try change(drive)
-        func update(_ engine: EngineChoice) throws -> FullScanReason? {
-            do {
-                try ScanEngine.update(try drive.target(engine), report: { _ in }, cancel: CancelFlag(), engine: engine)
-                return nil
-            } catch ScanEngine.Failure.needsFullScan(let reason) {
-                return reason
-            }
-        }
-        let deadline = Date.now.addingTimeInterval(30)
+        let deadline = Date.now.addingTimeInterval(20)
         while true {
-            let swift = try update(.swift), rust = try update(.rust)
-            #expect(rust == swift)
-            guard swift == nil, rust == nil else { return }
-            let seen = try [EngineChoice.swift, .rust].allSatisfy {
-                let rows = try drive.contents($0).rows
-                return rows["/projects/p1"] == nil && rows["/new/deep/er"] != nil && rows["/videos"]?.large.count == 1
-                    && rows["/locked"]?.err == 0 && rows["/projects/p2/src"]?.ownFiles == 13
+            for engine in engines {
+                do {
+                    try ScanEngine.update(try drive.target(engine), report: { _ in }, cancel: CancelFlag(), engine: engine)
+                } catch ScanEngine.Failure.needsFullScan(let reason) {
+                    #expect(reason == .historyLost)
+                    return false
+                }
             }
-            if seen || Date.now > deadline { break }
+            // The log has them a moment after they're made.
+            let arrived = try engines.allSatisfy {
+                let rows = try drive.contents($0).rows
+                return rows["/projects/p1"] == nil && rows["/new/deep/er"] != nil && rows["/locked"]?.err == 0
+                    && rows["/projects/p2/src"]?.ownFiles == 13 && rows["/videos"]?.ownFiles == 1
+            }
+            if arrived || Date.now > deadline { break }
             usleep(500_000)
         }
         try expectEqual(drive, "update")
+        return true
     }
 
     @Test func failuresAreTheSame() throws {
         let drive = try Drive()
         defer { drive.remove() }
-        try drive.write("a", bytes: 1)
+        // Swift looks at the flag every thousand files or so.
+        for file in 0..<1_100 { try drive.write("many/\(file)", bytes: 1) }
         for engine in [EngineChoice.swift, .rust] {
             #expect(throws: ScanEngine.Failure.needsFullScan(.noIndex)) {
                 try ScanEngine.update(try drive.target(engine), report: { _ in }, cancel: CancelFlag(), engine: engine)

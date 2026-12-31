@@ -42,6 +42,20 @@ jobs:
       - name: Test
         run: swift test
 
+      - name: Test again with the Rust engine
+        # Every verdict any test asks for comes from both engines then. One
+        # they don't agree on is a bug.
+        env:
+          BALLAST_RUST: all
+          BALLAST_DISAGREEMENTS: ${{ runner.temp }}/disagreements.txt
+        run: |
+          swift test --skip-build
+          if [ -s "$BALLAST_DISAGREEMENTS" ]; then
+            sort -u "$BALLAST_DISAGREEMENTS"
+            echo "::error::The Swift and Rust engines disagree about $(sort -u "$BALLAST_DISAGREEMENTS" | wc -l) verdicts"
+            exit 1
+          fi
+
       - name: Build app bundle
         run: |
           ./scripts/bundle.sh

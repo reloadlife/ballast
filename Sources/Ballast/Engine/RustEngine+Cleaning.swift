@@ -1,0 +1,284 @@
+import CBallast
+import Foundation
+import os
+
+/// Verdicts and cleaning. While both engines exist, neither can allow what
+/// the other refuses.
+extension RustEngine {
+    /// The Rust rules for one moment: these apps, these protected folders.
+    final class Rules: @unchecked Sendable {
+        struct Facts: Encodable, Equatable {
+            struct App: Encodable, Equatable {
+                let name, id: String
+                var pid: Int32?
+                var path: String?
+            }
+
+            let home: String
+            let temporary: String
+            let protected: [String]
+            let running: [App]
+            let installed: [App]
+
+            init(apps: AppInventory, protected: [String], temporaryDirectory: String) {
+                home = NSHomeDirectory()
+                temporary = temporaryDirectory
+                self.protected = protected
+                running = apps.running.map { App(name: $0.name, id: $0.bundleID, pid: $0.pid, path: $0.bundlePath) }
+                installed = apps.installed.map { App(name: $0.name, id: $0.bundleID) }
+            }
+        }
+
+        private let facts: Facts
+        /// Nil when the library couldn't take the facts: everything's blocked.
+        private let handle: OpaquePointer?
+
+        private init(_ facts: Facts) {
+            self.facts = facts
+            var handle: OpaquePointer?
+            do {
+                try call { ballast_rules_new(try json(facts), &handle, $0) }
+            } catch {
+                ScanEngine.log.error("The Rust rules didn't start: \(error.localizedDescription, privacy: .public)")
+            }
+            self.handle = handle
+        }
+
+        deinit { ballast_rules_free(handle) }
+
+        /// The last few, newest first: a list of paths is judged with the
+        /// same apps, and canRemove(_:) with none.
+        private static let recent = OSAllocatedUnfairLock(initialState: [Rules]())
+
+        static func of(apps: AppInventory, protected: [String], temporaryDirectory: String) -> Rules {
+            let facts = Facts(apps: apps, protected: protected, temporaryDirectory: temporaryDirectory)
+            if let known = recent.withLock({ $0.first { $0.facts == facts } }) { return known }
+            let made = Rules(facts)
+            recent.withLock { $0 = [made] + $0.prefix(3) }
+            return made
+        }
+
+        func assess(_ path: String, isDirectory: Bool) -> Safety {
+            verdict { ballast_assess(handle, path, isDirectory, $0, $1) }
+        }
+
+        func assess(_ path: String, action: CleanAction) -> Safety {
+            verdict { ballast_assess_action(handle, path, try json(ActionJSON(action)), $0, $1) }
+        }
+
+        /// No answer is a no.
+        private func verdict(
+            _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws -> Int32
+        ) -> Safety {
+            do {
+                return try ask(VerdictJSON.self, body).safety
+            } catch {
+                return .blocked("Ballast couldn't check this: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private struct VerdictJSON: Decodable {
+        struct App: Decodable {
+            let name, id, path: String
+            let pid: Int32
+        }
+
+        let level, reason: String
+        let app: App?
+
+        var safety: Safety {
+            Safety(level: Safety.Level(word: level), reason: reason,
+                   app: app.map { RunningApp(name: $0.name, bundleID: $0.id, pid: $0.pid, bundlePath: $0.path) })
+        }
+    }
+
+    /// `CleanAction` as the library reads and writes it.
+    struct ActionJSON: Codable {
+        let type: String
+        var command: String?
+        var owners: [String]?
+        var requiresReview: Bool?
+        var bundleId: String?
+        var data: [String]?
+
+        init(_ action: CleanAction) {
+            switch action {
+            case .remove: type = "remove"
+            case .contents: type = "contents"
+            case .emptyTrash: type = "emptyTrash"
+            case .command(let command): (type, self.command) = ("command", command)
+            case .vacuum(let owners, let requiresReview):
+                (type, self.owners, self.requiresReview) = ("vacuum", owners, requiresReview)
+            case .uninstall(let bundleID, let data): (type, bundleId, self.data) = ("uninstall", bundleID, data)
+            }
+        }
+
+        /// Nil for one this version doesn't know.
+        var action: CleanAction? {
+            switch type {
+            case "remove": .remove
+            case "contents": .contents
+            case "emptyTrash": .emptyTrash
+            case "command": command.map(CleanAction.command)
+            case "vacuum": .vacuum(owners: owners ?? [], requiresReview: requiresReview ?? true)
+            case "uninstall": bundleId.map { .uninstall(bundleID: $0, data: data ?? []) }
+            default: nil
+            }
+        }
+    }
+
+    // MARK: Disagreements
+
+    /// The stricter verdict. Any difference is a bug in one of the engines,
+    /// so it's logged, and written to the file `BALLAST_DISAGREEMENTS` names.
+    static func reconcile(_ swift: Safety, _ rust: Safety, about path: String) -> Safety {
+        if let difference = difference(swift, rust) {
+            ScanEngine.log.fault("Engines disagree about \(path, privacy: .private): \(difference, privacy: .private)")
+            if let file = ProcessInfo.processInfo.environment["BALLAST_DISAGREEMENTS"] {
+                disagreements.withLock { _ in
+                    let line = Data("\(path): \(difference)\n".utf8)
+                    if let handle = FileHandle(forWritingAtPath: file) {
+                        defer { try? handle.close() }
+                        _ = try? handle.seekToEnd()
+                        try? handle.write(contentsOf: line)
+                    } else {
+                        _ = FileManager.default.createFile(atPath: file, contents: line)
+                    }
+                }
+            }
+        }
+        return swift.stricter(rust)
+    }
+
+    private static let disagreements = OSAllocatedUnfairLock(initialState: ())
+
+    /// How two verdicts differ, or nil.
+    static func difference(_ swift: Safety, _ rust: Safety) -> String? {
+        if swift.level == rust.level, swift.reason == rust.reason, swift.app?.bundleID == rust.app?.bundleID { return nil }
+        return "Swift says \(swift.level) (\(swift.reason)), Rust says \(rust.level) (\(rust.reason))"
+    }
+
+    // MARK: Cleaning
+
+    private struct ItemJSON: Encodable {
+        let name, path: String
+        let bytes: Int64
+        let action: ActionJSON
+        let isDirectory: Bool
+        let level, reason: String
+        let included: Bool
+    }
+
+    private struct OptionsJSON: Encodable {
+        let permanently: Bool
+        let kept, roots: [String]
+        let library, staging: String
+        let stagingThreshold: Int64
+        let waitSeconds: Double
+    }
+
+    private struct OutcomeJSON: Decodable {
+        struct Move: Decodable { let from, to: String }
+        let item: Int
+        let error, note: String?
+        let moves: [Move]
+    }
+
+    /// What the library asks back during a cleanup.
+    private final class Overseer {
+        let next: (Int) -> Void
+        /// Item (or nil for a path of its own), path, is a folder, and
+        /// whether protected folders count.
+        let judge: (Int?, String, Bool, Bool) -> Safety
+
+        init(next: @escaping (Int) -> Void, judge: @escaping (Int?, String, Bool, Bool) -> Safety) {
+            self.next = next
+            self.judge = judge
+        }
+    }
+
+    /// `Cleaner.clean`, done by the Rust engine. The Swift rules are asked
+    /// before each item and before each thing inside a folder being emptied.
+    static func clean(
+        _ items: [PlanItem], permanently: Bool, apps: AppInventory, protected: [String], kept: [String],
+        locations: AppLocations, stagingThreshold: Int64, stagingRoot: String, temporaryDirectory: String,
+        cancel: CancelFlag, progress: (Int, PlanItem) -> Void
+    ) -> [CleanOutcome] {
+        func judge(_ index: Int?, _ path: String, _ isDirectory: Bool, _ mindsProtection: Bool) -> Safety {
+            guard let index else {
+                return SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: mindsProtection ? protected : [],
+                                          temporaryDirectory: temporaryDirectory, engine: .swift)
+            }
+            let item = items[index]
+            if case .uninstall(let bundleID, let data) = item.action {
+                return SafetyCheck.uninstall(item.path, bundleID: bundleID, data: data, apps: apps, protected: protected,
+                                             locations: locations)
+            }
+            return PlanItem.assess(name: item.name, path: item.path, bytes: item.bytes, action: item.action,
+                                   isDirectory: item.isDirectory, apps: apps, protected: protected,
+                                   temporaryDirectory: temporaryDirectory, engine: .swift).safety
+        }
+
+        do {
+            let options = OptionsJSON(permanently: permanently, kept: kept, roots: locations.roots, library: locations.library,
+                                      staging: stagingRoot, stagingThreshold: stagingThreshold, waitSeconds: 10)
+            let list = items.map {
+                ItemJSON(name: $0.name, path: $0.path, bytes: $0.bytes, action: ActionJSON($0.action), isDirectory: $0.isDirectory,
+                         level: $0.safety.level.word, reason: $0.safety.reason, included: $0.included)
+            }
+            // The library is done with both once the call returns.
+            let outcomes = try withoutActuallyEscaping(progress) { progress in
+                let overseer = Overseer(next: { progress($0, items[$0]) }, judge: judge)
+                var cleaning = BallastCleaning(
+                    context: Unmanaged.passUnretained(overseer).toOpaque(),
+                    next: { context, item in
+                        guard let context else { return }
+                        Unmanaged<Overseer>.fromOpaque(context).takeUnretainedValue().next(Int(item))
+                    },
+                    judge: { context, item, path, isDirectory, mindsProtection, verdict in
+                        guard let context, let path else { return }
+                        let overseer = Unmanaged<Overseer>.fromOpaque(context).takeUnretainedValue()
+                        let safety = overseer.judge(item < 0 ? nil : Int(item), String(cString: path), isDirectory, mindsProtection)
+                        ballast_verdict_set(verdict, Int32(safety.level.rawValue), safety.reason)
+                    },
+                    cancel: cancel.rust.handle)
+                return try withExtendedLifetime((overseer, cancel)) {
+                    try ask([OutcomeJSON].self) {
+                        ballast_clean(try json(Rules.Facts(apps: apps, protected: protected, temporaryDirectory: temporaryDirectory)),
+                                      try json(list), try json(options), &cleaning, $0, $1)
+                    }
+                }
+            }
+            return outcomes.map { outcome in
+                CleanOutcome(item: items[outcome.item], error: outcome.error, note: outcome.note,
+                             moves: outcome.moves.map { TrashMove(from: $0.from, to: $0.to) })
+            }
+        } catch {
+            // What did go isn't known: the next scan finds out.
+            ScanEngine.log.error("Cleaning with the Rust engine failed: \(error.localizedDescription, privacy: .public)")
+            return items.filter(\.isReady).map { CleanOutcome(item: $0, error: error.localizedDescription) }
+        }
+    }
+}
+
+extension Safety.Level {
+    /// The name the library uses. A word it doesn't know blocks.
+    init(word: String) {
+        self = switch word {
+        case "safe": .safe
+        case "quitFirst": .quitFirst
+        case "caution": .caution
+        default: .blocked
+        }
+    }
+
+    var word: String {
+        switch self {
+        case .safe: "safe"
+        case .quitFirst: "quitFirst"
+        case .caution: "caution"
+        case .blocked: "blocked"
+        }
+    }
+}
