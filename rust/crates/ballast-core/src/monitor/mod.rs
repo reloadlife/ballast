@@ -9,6 +9,7 @@
 pub mod alerts;
 pub mod groups;
 pub mod history;
+pub mod hold_lock;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -335,6 +336,12 @@ mod tests {
 
     use super::*;
 
+    /// The apps sample away from the thread that draws.
+    const _: () = {
+        const fn can_move<T: Send>() {}
+        can_move::<Monitor>();
+    };
+
     /// A real sample of this computer, whichever it is.
     #[test]
     fn this_computer_can_be_measured() {
@@ -375,12 +382,6 @@ mod tests {
 
         let details = stop::inspect(own);
         assert!(!details.arguments.is_empty() && details.user_seconds.is_some_and(|s| s > 0.0), "{details:?}");
-    }
-
-    #[test]
-    fn an_app_can_sample_off_its_ui_thread() {
-        let mut monitor = Monitor::new();
-        std::thread::spawn(move || drop(monitor.sample())).join().unwrap();
     }
 
     #[test]

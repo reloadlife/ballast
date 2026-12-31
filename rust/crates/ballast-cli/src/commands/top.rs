@@ -216,9 +216,7 @@ fn act(who: &str, action: Action) -> Result<()> {
         println!("Nothing was changed.");
         return Ok(());
     }
-    for process in &processes {
-        stop::act(process, action)?;
-    }
+    stop::act_all(&processes, action)?;
     match action {
         Action::Pause => println!("{name} is paused. `ballast top --resume \"{who}\"` lets it run again."),
         Action::Resume => println!("{name} runs again."),

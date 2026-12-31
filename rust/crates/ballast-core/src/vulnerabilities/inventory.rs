@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use serde_json::Value;
 
 use super::lockfiles::LOCKFILES;
+use super::origins::{NPM, Origins, is_on};
 use super::{Ecosystem, Package};
 use crate::paths::{self, join};
 use crate::{Error, Result};
@@ -50,19 +51,21 @@ impl Inventory {
     /// Everything installed for this account, and what the lockfiles in the
     /// usual project folders and `more` pin.
     pub fn read(home: &str, more: &[String]) -> Result<Self> {
-        Self::read_from(home, &HOMEBREW.map(String::from), more)
+        let prefixes = HOMEBREW.map(String::from);
+        let origins = Origins::read(home, &prefixes, &|name| std::env::var(name).ok());
+        Self::read_from(home, &prefixes, more, &origins)
     }
 
-    pub(super) fn read_from(home: &str, prefixes: &[String], more: &[String]) -> Result<Self> {
+    pub(super) fn read_from(home: &str, prefixes: &[String], more: &[String], origins: &Origins) -> Result<Self> {
         let mut found = Found::default();
         for prefix in prefixes {
             homebrew(prefix, &mut found);
         }
-        node(home, prefixes, &mut found);
-        python(home, prefixes, &mut found);
-        cargo(home, &mut found);
-        ruby(home, prefixes, &mut found);
-        projects(PROJECTS.iter().map(|p| join(home, p)).chain(more.iter().cloned()), &mut found);
+        node(home, prefixes, origins, &mut found);
+        python(home, prefixes, origins, &mut found);
+        cargo(home, origins, &mut found);
+        ruby(home, prefixes, origins, &mut found);
+        projects(PROJECTS.iter().map(|p| join(home, p)).chain(more.iter().cloned()), origins, &mut found);
         if found.packages.is_empty() && found.excluded == 0 {
             return Err(Error::other(
                 "No supported packages were found in Homebrew, npm, PyPI, Cargo, Go, or RubyGems.",
@@ -124,7 +127,7 @@ pub(super) fn is_core(version: &str, receipt: &Value) -> bool {
     source["tap"] == "homebrew/core" && source["spec"] == "stable" && !version.starts_with("HEAD")
 }
 
-fn node(home: &str, prefixes: &[String], found: &mut Found) {
+fn node(home: &str, prefixes: &[String], origins: &Origins, found: &mut Found) {
     let mut roots: Vec<(String, String)> =
         prefixes.iter().map(|p| (join(p, "lib/node_modules"), "Global npm".into())).collect();
     for folder in [".npm-global/lib/node_modules", "AppData/Roaming/npm/node_modules"] {
@@ -143,19 +146,34 @@ fn node(home: &str, prefixes: &[String], found: &mut Found) {
             } else {
                 vec![folder]
             };
-            for package in packages.iter().filter_map(|p| json(&join(p, "package.json"), 256_000)) {
-                let field = |key: &str| package[key].as_str().unwrap_or("");
-                if package["private"] == true {
+            for folder in packages {
+                let Some(package) = json(&join(&folder, "package.json"), 256_000) else { continue };
+                let name = package["name"].as_str().unwrap_or("");
+                // A link is to someone's own working copy.
+                let is_link = std::fs::symlink_metadata(paths::native(&folder)).is_ok_and(|i| i.is_symlink());
+                if is_link || !is_published(&package) || !origins.is_public_npm(name) {
                     found.excluded += 1;
                 } else {
-                    found.add(Ecosystem::Npm, field("name"), field("version"), &source);
+                    found.add(Ecosystem::Npm, name, package["version"].as_str().unwrap_or(""), &source);
                 }
             }
         }
     }
 }
 
-fn python(home: &str, prefixes: &[String], found: &mut Found) {
+/// Nothing in its package.json says it isn't for everyone.
+fn is_published(package: &Value) -> bool {
+    let settings = &package["publishConfig"];
+    // Some settings name a registry for one scope: "@acme:registry".
+    let registries = settings.as_object().into_iter().flatten().filter(|(key, _)| key.ends_with("registry"));
+    let from = registries.map(|(_, url)| url).chain([&package["_resolved"]]).filter(|url| !url.is_null());
+    package["private"] != true
+        && package["license"] != "UNLICENSED"
+        && settings["access"] != "restricted"
+        && from.into_iter().all(|url| url.as_str().is_some_and(|url| is_on(url, &NPM)))
+}
+
+fn python(home: &str, prefixes: &[String], origins: &Origins, found: &mut Found) {
     // `<lib>/python3.12/site-packages`
     let mut libraries: Vec<(String, String)> = prefixes.iter().map(|p| (join(p, "lib"), "Python".to_owned())).collect();
     libraries.push((join(home, ".local/lib"), "User Python".into()));
@@ -177,6 +195,11 @@ fn python(home: &str, prefixes: &[String], found: &mut Found) {
     }
     for (site, source) in sites {
         for name in visible(&site).filter(|n| n.ends_with(".dist-info")) {
+            // Installed from a folder, a file or a repository.
+            if origins.python || paths::exists(&join(&site, &format!("{name}/direct_url.json"))) {
+                found.excluded += 1;
+                continue;
+            }
             let Some(metadata) = text(&join(&site, &format!("{name}/METADATA")), 4_000_000) else { continue };
             // The headers end at the first empty line.
             let field = |key: &str| {
@@ -188,13 +211,13 @@ fn python(home: &str, prefixes: &[String], found: &mut Found) {
 }
 
 /// "ripgrep 14.1.1 (registry+https://github.com/rust-lang/crates.io-index)"
-fn cargo(home: &str, found: &mut Found) {
+fn cargo(home: &str, origins: &Origins, found: &mut Found) {
     let Some(record) = json(&join(home, ".cargo/.crates2.json"), 2_000_000) else { return };
     for key in record["installs"].as_object().into_iter().flat_map(|i| i.keys()) {
         let mut parts = key.split(' ');
         let (name, version, source) = (parts.next(), parts.next(), parts.next().unwrap_or(""));
         // Installed from someone's own folder or repository otherwise.
-        if source.contains("crates.io") {
+        if source.contains("github.com/rust-lang/crates.io-index") && !origins.cargo {
             found.add(Ecosystem::Cargo, name.unwrap_or(""), version.unwrap_or(""), "Global cargo");
         } else {
             found.excluded += 1;
@@ -202,14 +225,18 @@ fn cargo(home: &str, found: &mut Found) {
     }
 }
 
-fn ruby(home: &str, prefixes: &[String], found: &mut Found) {
+fn ruby(home: &str, prefixes: &[String], origins: &Origins, found: &mut Found) {
     let roots = prefixes.iter().map(|p| join(p, "lib/ruby/gems")).chain([join(home, ".gem/ruby")]);
     for root in roots {
         for version in visible(&root) {
             for file in visible(&join(&root, &format!("{version}/specifications"))) {
                 let gem = file.strip_suffix(".gemspec").and_then(|stem| stem.rsplit_once('-'));
                 if let Some((name, version)) = gem.filter(|(_, v)| v.starts_with(|c: char| c.is_ascii_digit())) {
-                    found.add(Ecosystem::RubyGems, name, version, "Global RubyGems");
+                    if origins.ruby {
+                        found.excluded += 1;
+                    } else {
+                        found.add(Ecosystem::RubyGems, name, version, "Global RubyGems");
+                    }
                 }
             }
         }
@@ -217,19 +244,19 @@ fn ruby(home: &str, prefixes: &[String], found: &mut Found) {
 }
 
 /// Lockfiles up to three folders down. Folder names are listed, no more.
-fn projects(roots: impl Iterator<Item = String>, found: &mut Found) {
+fn projects(roots: impl Iterator<Item = String>, origins: &Origins, found: &mut Found) {
     let mut seen = HashSet::new();
     let mut left = MOST_LOCKFILES;
     for root in roots {
         // "projects" and "Projects" are one folder on most Macs.
         let root = paths::canonical(&root);
         if seen.insert(root.clone()) {
-            walk(&root, 0, &mut left, found);
+            walk(&root, 0, &mut left, origins, found);
         }
     }
 }
 
-fn walk(folder: &str, depth: usize, left: &mut usize, found: &mut Found) {
+fn walk(folder: &str, depth: usize, left: &mut usize, origins: &Origins, found: &mut Found) {
     let names = paths::names_in(folder);
     for lockfile in LOCKFILES.iter().filter(|l| names.iter().any(|n| n == l.name)) {
         if *left == 0 {
@@ -237,7 +264,7 @@ fn walk(folder: &str, depth: usize, left: &mut usize, found: &mut Found) {
         }
         *left -= 1;
         let Some(text) = text(&join(folder, lockfile.name), lockfile.limit) else { continue };
-        let pins = (lockfile.read)(&text);
+        let pins = (lockfile.read)(&text, origins);
         found.excluded += pins.excluded;
         for (name, version) in pins.packages {
             found.add(lockfile.ecosystem, &name, &version, paths::name(folder));
@@ -249,7 +276,7 @@ fn walk(folder: &str, depth: usize, left: &mut usize, found: &mut Found) {
     for name in names.iter().filter(|n| !n.starts_with('.') && !SKIPPED.contains(&n.as_str())) {
         let child = join(folder, name);
         if *left > 0 && std::fs::symlink_metadata(paths::native(&child)).is_ok_and(|i| i.is_dir()) {
-            walk(&child, depth + 1, left, found);
+            walk(&child, depth + 1, left, origins, found);
         }
     }
 }

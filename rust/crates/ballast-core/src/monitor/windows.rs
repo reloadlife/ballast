@@ -58,7 +58,7 @@ fn text(wide: &[u16]) -> String {
 /// A handle that's closed when dropped.
 struct Owned(HANDLE);
 
-// SAFETY: a handle works from any thread, and only its owner uses it.
+// SAFETY: a handle belongs to the process, not to a thread.
 unsafe impl Send for Owned {}
 
 impl Drop for Owned {
@@ -497,8 +497,8 @@ struct Counter {
     collected: u32,
 }
 
-// SAFETY: a query isn't tied to the thread that opened it, and it's only
-// used through `&mut self`.
+// SAFETY: these handles are the process's too. Every use needs `&mut`, so
+// there's only one at a time.
 unsafe impl Send for Counter {}
 
 impl Counter {
@@ -596,8 +596,14 @@ impl FanControl for Zones {
     fn hold(&mut self, _index: usize, _speed: super::thermal::Speed) -> Result<()> {
         Err(Error::other(NO_DRIVER))
     }
-    fn release(&mut self) -> Result<()> {
+    fn release(&mut self, _only: Option<&[usize]>) -> Result<()> {
         Ok(())
+    }
+    fn note(&self, _index: usize) -> String {
+        String::new()
+    }
+    fn recall(&mut self, _note: &str) -> Option<usize> {
+        None
     }
 }
 

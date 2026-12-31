@@ -156,6 +156,11 @@ const DRIVE_PAUSE: Duration = Duration::from_secs(60);
 
 struct FanFiles {
     fan: Fan,
+    /// "hwmon2/pwm1_enable".
+    key: String,
+    /// A graphics card follows its own temperature, which nothing here can
+    /// judge as well.
+    is_graphics: bool,
     speed: Option<Value>,
     target: Option<Value>,
     /// How hard it's driven, 0 to 255, and who decides that.
@@ -222,13 +227,16 @@ impl Hwmon {
                 let is_writable = |p: &Option<PathBuf>| {
                     p.as_ref().is_some_and(|p| p.metadata().is_ok_and(|m| !m.permissions().readonly()))
                 };
+                let is_graphics = group(&name, "") == SensorGroup::Gpu;
                 found.fans.push(FanFiles {
+                    key: format!("{id}/pwm{n}_enable"),
+                    is_graphics,
                     fan: Fan {
                         index,
                         name: text(file("label")).unwrap_or_else(|| format!("Fan {}", index + 1)),
                         min_rpm: number(file("min")).unwrap_or(0).max(0),
                         max_rpm: number(file("max")).unwrap_or(0).max(0),
-                        can_set: is_writable(&mode) && is_writable(&duty),
+                        can_set: !is_graphics && is_writable(&mode) && is_writable(&duty),
                         ..Fan::default()
                     },
                     speed: Value::open(file("input")),
@@ -303,9 +311,10 @@ impl FanControl for Hwmon {
         write(duty, (share * 255.0).round() as i64)
     }
 
-    fn release(&mut self) -> Result<()> {
+    fn release(&mut self, only: Option<&[usize]>) -> Result<()> {
         let mut result = Ok(());
-        for fan in &self.fans {
+        let wanted = |f: &&FanFiles| !f.is_graphics && only.is_none_or(|only| only.contains(&f.fan.index));
+        for fan in self.fans.iter().filter(wanted) {
             let Some(mode) = fan.mode.as_ref().filter(|m| number(m) == Some(MANUAL)) else { continue };
             let released = write(mode, fan.automatic.unwrap_or(AUTOMATIC));
             if let (Err(_), Some(duty)) = (&released, &fan.duty) {
@@ -315,6 +324,19 @@ impl FanControl for Hwmon {
             result = result.and(released);
         }
         result
+    }
+
+    fn note(&self, index: usize) -> String {
+        let fan = self.fans.get(index);
+        fan.map_or_else(String::new, |f| format!("{} {}", f.key, f.automatic.unwrap_or(AUTOMATIC)))
+    }
+
+    fn recall(&mut self, note: &str) -> Option<usize> {
+        let (key, mode) = note.split_once(' ')?;
+        let mode = mode.parse().ok().filter(|m| *m >= AUTOMATIC)?;
+        let fan = self.fans.iter_mut().find(|f| f.key == key)?;
+        fan.automatic = Some(mode);
+        Some(fan.fan.index)
     }
 }
 
@@ -490,8 +512,59 @@ mod tests {
 
         // Left behind by something else: any automatic mode is better.
         std::fs::write(dir.path().join("hwmon2/pwm1_enable"), "1").unwrap();
-        Hwmon::find(dir.path(), false).release().unwrap();
+        Hwmon::find(dir.path(), false).release(None).unwrap();
         assert_eq!(file("pwm1_enable"), "2");
+
+        // Unless the hold that crashed noted which one it was.
+        let note = hwmon.note(0);
+        assert_eq!(note, "hwmon2/pwm1_enable 5");
+        std::fs::write(dir.path().join("hwmon2/pwm1_enable"), "1").unwrap();
+        let mut later = Hwmon::find(dir.path(), false);
+        assert_eq!(
+            (later.recall(&note), later.recall("hwmon2/pwm1_enable 1"), later.recall("x 5")),
+            (Some(0), None, None)
+        );
+        later.release(Some(&[0])).unwrap();
+        assert_eq!(file("pwm1_enable"), "5");
+    }
+
+    #[test]
+    fn a_graphics_card_looks_after_its_own_fan() {
+        let dir = board();
+        let write = |file: &str, value: &str| std::fs::write(dir.path().join("hwmon10").join(file), value).unwrap();
+        for (file, value) in
+            [("device/power/runtime_status", "active"), ("fan1_input", "1500"), ("pwm1", "90"), ("pwm1_enable", "2")]
+        {
+            write(file, value);
+        }
+        let mut hwmon = Hwmon::find(dir.path(), false);
+        let quiet = Speed::Preset(Preset::Quiet);
+        let held = Held::new(&mut hwmon, None, quiet).unwrap();
+        assert_eq!(text(dir.path().join("hwmon10/pwm1_enable")).unwrap(), "2");
+        assert_eq!(text(dir.path().join("hwmon2/pwm1_enable")).unwrap(), "1");
+        held.release().unwrap();
+
+        // Any part near its own limit needs the air, not just the processor.
+        write("temp1_crit", "100000");
+        let mut hwmon = Hwmon::find(dir.path(), false);
+        let mut held = Held::new(&mut hwmon, None, quiet).unwrap();
+        write("temp1_input", "97000");
+        assert!(held.check().is_err());
+        drop(held);
+        assert_eq!(text(dir.path().join("hwmon2/pwm1_enable")).unwrap(), "5");
+        assert!(Held::new(&mut hwmon, None, quiet).is_err());
+    }
+
+    #[test]
+    fn a_hold_notices_when_someone_else_changes_the_fan() {
+        for (file, value) in [("pwm1_enable", "5"), ("pwm1", "255")] {
+            let dir = board();
+            let mut hwmon = Hwmon::find(dir.path(), false);
+            let mut held = Held::new(&mut hwmon, None, Speed::Preset(Preset::Quiet)).unwrap();
+            held.check().unwrap();
+            std::fs::write(dir.path().join("hwmon2").join(file), value).unwrap();
+            assert!(held.check().is_err(), "{file}");
+        }
     }
 
     #[test]

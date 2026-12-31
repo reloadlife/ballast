@@ -2,7 +2,8 @@ use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use ballast_core::monitor::thermal::{Fan, FanControl, Held, Preset, Speed, TOO_HOT};
+use ballast_core::monitor::hold_lock::{self, HoldLock, PLACE};
+use ballast_core::monitor::thermal::{Fan, FanControl, Held, Preset, Speed, choose};
 use ballast_core::{Error, Result, format, monitor};
 use serde::Serialize;
 
@@ -54,7 +55,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         return hold(options.fan.map(|n| usize::from(n) - 1), speed);
     }
     if options.auto {
-        monitor::fan_control()?.release()?;
+        automatic()?;
     }
     // No connection means no fans, and the note says why.
     let fans = monitor::fan_control().map_or_else(|_| Vec::new(), |mut c| c.read().fans);
@@ -67,6 +68,29 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             println!("No fans found. {}", a.note.unwrap_or("Some computers have none."));
         }
     })
+}
+
+/// Every fan back to what it was, or to what the driver calls automatic. A
+/// hold that runs notices and ends.
+fn automatic() -> Result<()> {
+    let mut control = monitor::fan_control()?;
+    if !control.read().fans.iter().any(|f| f.manual && f.can_set) {
+        return Ok(());
+    }
+    if !is_administrator() {
+        return Err(not_administrator());
+    }
+    // While a hold runs, the notes stay its own.
+    let lock = HoldLock::acquire(PLACE).ok();
+    for note in hold_lock::notes(PLACE) {
+        control.recall(&note);
+    }
+    control.release(None)?;
+    lock.map_or(Ok(()), |mut lock| lock.save(&[]))
+}
+
+fn not_administrator() -> Error {
+    Error::other("Administrator privileges are required to change fan speed. Run it with sudo.")
 }
 
 pub fn line(fan: &Fan) -> String {
@@ -90,12 +114,16 @@ fn hold(fan: Option<usize>, speed: Speed) -> Result<()> {
         return Err(Error::other(why));
     }
     if !is_administrator() {
-        return Err(Error::other("Administrator privileges are required to change fan speed. Run it with sudo."));
+        return Err(not_administrator());
     }
-    let question = format!(
-        "Hold the speed until you press Control-C? Too little air makes the computer hot, so this ends by itself at {TOO_HOT:.0} °C."
-    );
-    if !person::agrees(&question)? {
+    let mut lock = HoldLock::acquire(PLACE)?;
+    // Looked at anew: until now, another hold may have been running.
+    let mut control = monitor::fan_control()?;
+    // Left by a hold that crashed.
+    let left: Vec<usize> = hold_lock::notes(PLACE).iter().filter_map(|note| control.recall(note)).collect();
+    let chosen = choose(&control.read(), fan, speed)?;
+    let question = "Hold the speed until you press Control-C? Too little air makes the computer hot, so this ends by itself when a part gets too hot.";
+    if !person::agrees(question)? {
         println!("Nothing was changed.");
         return Ok(());
     }
@@ -105,9 +133,16 @@ fn hold(fan: Option<usize>, speed: Speed) -> Result<()> {
     unsafe {
         libc::signal(libc::SIGTSTP, libc::SIG_IGN);
     }
-    // Before anything changes, so it knows how things were.
-    let _guard = Guard::start()?;
-    keep(control.as_mut(), fan, speed, &interrupt)
+    control.release(Some(&left))?;
+    // Before anything changes: how things were, and who puts that back.
+    let notes: Vec<String> = chosen.iter().map(|i| control.note(*i)).collect();
+    lock.save(&notes)?;
+    let _guard = Guard::start(&lock)?;
+    let kept = keep(control.as_mut(), fan, speed, &interrupt);
+    // Usually done by now. Without notes, the guard has nothing left to do.
+    control.release(Some(&chosen))?;
+    lock.save(&[])?;
+    kept
 }
 
 fn keep(control: &mut dyn FanControl, fan: Option<usize>, speed: Speed, interrupt: &Interrupt) -> Result<()> {
@@ -143,9 +178,12 @@ fn is_administrator() -> bool {
 struct Guard(Child);
 
 impl Guard {
-    fn start() -> Result<Self> {
+    fn start(lock: &HoldLock) -> Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
-        command.args(["fans", "--auto", "--guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command.args(["fans", "--auto", "--guard"]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        // As its error output the guard gets the lock, so no other hold can
+        // begin before it's done. It never writes there.
+        command.stderr(lock.share()?);
         #[cfg(unix)]
         // Away from the terminal's Control-C.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -176,12 +214,16 @@ impl Drop for Guard {
 }
 
 fn guard() -> Result<()> {
-    let mut control = monitor::fan_control()?;
+    let Ok(mut control) = monitor::fan_control() else { return Ok(()) };
     // Closing the terminal must not end this one first.
     let _interrupt = Interrupt::catch();
     println!("{READY}");
     let _ = std::io::stdin().read_to_end(&mut Vec::new());
-    control.release()
+    let held: Vec<usize> = hold_lock::notes(PLACE).iter().filter_map(|note| control.recall(note)).collect();
+    // An error has nowhere to go; `fans` shows what's still held, and the
+    // notes stay for `fans --auto`.
+    let _ = control.release(Some(&held));
+    Ok(())
 }
 
 #[cfg(test)]

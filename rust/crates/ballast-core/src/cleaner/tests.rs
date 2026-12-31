@@ -217,6 +217,43 @@ fn everything_is_checked_again_right_before() {
 }
 
 #[test]
+fn a_repository_in_build_output_is_not_build_output() {
+    let sandbox = Sandbox::new();
+    let folders = ["own", "inside", "deep", "worktree", "bare", "fetched", "plain"];
+    for app in folders {
+        sandbox.write(&format!("work/{app}/Cargo.toml"), "x");
+        sandbox.write(&format!("work/{app}/target/a/b/c/index.js"), "x");
+    }
+    sandbox.write("work/own/target/.git/HEAD", "ref: refs/heads/x");
+    sandbox.write("work/inside/target/site/.git/HEAD", "ref: refs/heads/x");
+    sandbox.write("work/deep/target/a/b/c/.git/HEAD", "ref: refs/heads/x");
+    sandbox.write("work/worktree/target/a/b/c/.git", "gitdir: /elsewhere/.git/worktrees/c");
+    for part in ["HEAD", "objects/x", "refs/x"] {
+        sandbox.write(&format!("work/bare/target/a/b/{part}"), "x");
+    }
+    sandbox.write("work/fetched/target/_deps/zlib-src/.git/HEAD", "ref: refs/heads/x");
+    let clean = |app: &str, permanently: bool| {
+        let item = sandbox.item(&format!("work/{app}/target"), CleanAction::Remove, Safety::safe("Build output"));
+        let mut cleaner = sandbox.cleaner(&[]);
+        cleaner.permanently = permanently;
+        first(&mut cleaner, &[item]).error
+    };
+    for permanently in [false, true] {
+        for app in &folders[..5] {
+            let error = clean(app, permanently);
+            assert!(error.is_some() && sandbox.has(&format!("work/{app}/target/a/b/c/index.js")), "{app}");
+        }
+    }
+    // Someone who looked knew about the first, but not about the second.
+    let reviewed = |app: &str| {
+        let item = sandbox.item(&format!("work/{app}/target"), CleanAction::Remove, Safety::caution("A repository"));
+        first(&mut sandbox.cleaner(&[]), &[item]).error
+    };
+    assert!(reviewed("own").is_none() && reviewed("inside").unwrap().contains("site"));
+    assert_eq!((clean("fetched", true), clean("plain", true)), (None, None));
+}
+
+#[test]
 fn worktrees_are_left_to_git() {
     let sandbox = Sandbox::new();
     std::fs::create_dir_all(paths::native(&sandbox.at("main/.git/worktrees/feature"))).unwrap();
