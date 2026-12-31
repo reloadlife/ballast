@@ -6,7 +6,7 @@ use ballast_core::scan::{self, Job};
 use ballast_core::sync::few_at_a_time;
 use ballast_core::text::plain;
 use ballast_core::worktrees::{self, Git, Worktree};
-use ballast_core::{Error, Result, format, paths};
+use ballast_core::{Error, Result, format, paths, platform};
 use serde::Serialize;
 
 use super::{absolute, person};
@@ -151,6 +151,7 @@ fn find(git: &Git, path: &str) -> Result<(Worktree, String)> {
 
 fn remove(path: &str, preferences: &Preferences) -> Result<()> {
     person::required()?;
+    platform::check_account()?;
     let (git, rules) = (Git::default(), rules(preferences));
     let (tree, repository) = find(&git, path)?;
     let (reason, unpushed) = verdict(&git, &tree, &rules);
@@ -165,7 +166,10 @@ fn remove(path: &str, preferences: &Preferences) -> Result<()> {
     if let Some(unpushed) = unpushed {
         println!("{unpushed}");
     }
-    if !person::agrees("Delete this worktree's folder? This can't be undone.")? {
+    println!("This deletes the worktree's folder.");
+    // A name that can't be shown as it is can't be typed either.
+    let name = paths::name(&tree.path);
+    if !person::types(if plain(name) == name { name } else { "remove" })? {
         println!("Nothing was changed.");
         return Ok(());
     }

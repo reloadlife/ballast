@@ -79,7 +79,7 @@ mod cable {
     use ballast_core::phone::{self, CablePhone, Groups, Item, Outcome, Reading};
     use ballast_core::sync::CancelFlag;
     use ballast_core::text::plain;
-    use ballast_core::{Error, dates, format, paths};
+    use ballast_core::{Error, dates, format, paths, platform};
     use serde::Serialize;
 
     use super::*;
@@ -150,6 +150,9 @@ mod cable {
         if matches!(&options.action, Some(Action::Delete { .. } | Action::Copy { then_delete: true, .. })) {
             person::required()?;
         }
+        if matches!(&options.action, Some(Action::Delete { .. } | Action::Copy { .. })) {
+            platform::check_account()?;
+        }
         let phones = phone::connected()?;
         let Some(action) = &options.action else { return overview(phones, options, output) };
         let mut phone = choose(phones, options.phone.as_deref())?;
@@ -164,8 +167,8 @@ mod cable {
                 let items = pick(items, chosen, false)?;
                 can_delete(&phone)?;
                 show(&items);
-                let question = format!("Delete {} from {} for good?", described(&items), plain(&phone.name()));
-                if !person::agrees(&question)? {
+                println!("This deletes {} from {} for good.", described(&items), plain(&phone.name()));
+                if !person::types("delete")? {
                     println!("Nothing was changed.");
                     return Ok(());
                 }
@@ -315,13 +318,13 @@ mod cable {
         if then_delete {
             can_delete(phone)?;
             show(items);
-            let question = format!(
-                "Copy {} to {}, and delete each one from {} for good once its copy is complete?",
+            println!(
+                "This copies {} to {}, and deletes each one from {} for good once its copy is complete.",
                 described(items),
                 plain(&folder),
                 plain(&phone.name())
             );
-            if !person::agrees(&question)? {
+            if !person::types("delete")? {
                 println!("Nothing was changed.");
                 return Ok(());
             }

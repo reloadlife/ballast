@@ -4,7 +4,7 @@ use ballast_core::reader::Reader;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::system::System;
 use ballast_core::text::plain;
-use ballast_core::{Error, Result, catalog::shell_quote, health, paths, status, trash};
+use ballast_core::{Error, Result, catalog::shell_quote, health, paths, platform, status, trash};
 use serde::Serialize;
 
 use super::{Session, person};
@@ -79,6 +79,7 @@ fn command(action: &Action) -> Option<String> {
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     if options.not_now.is_some() {
         person::required()?;
+        platform::check_account()?;
     }
     let session = Session::new()?;
     let low_space = session.preferences.low_space_threshold();

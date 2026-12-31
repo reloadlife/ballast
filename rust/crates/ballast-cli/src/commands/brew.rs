@@ -1,7 +1,7 @@
 use ballast_core::homebrew::{self, CleanupPreview, Failure, Homebrew, Kind, Package, Sort};
 use ballast_core::reader::Reader;
 use ballast_core::text::plain;
-use ballast_core::{Error, Result, format};
+use ballast_core::{Error, Result, format, platform};
 use serde::Serialize;
 
 use super::person;
@@ -65,6 +65,14 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     let brew = Homebrew::find().ok_or_else(|| {
         Error::other("Homebrew wasn't found in /opt/homebrew, /usr/local or /home/linuxbrew/.linuxbrew.")
     })?;
+    // All but these save something, or change what's installed.
+    let only_reads = match &options.action {
+        None => !options.list.check && !options.list.update,
+        Some(action) => matches!(action, Action::Services),
+    };
+    if !only_reads {
+        platform::check_account()?;
+    }
     match &options.action {
         None => list(&options.list, &brew, output),
         Some(Action::Extras) => extras(&brew, output),
@@ -74,12 +82,13 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             let package = find(package, brew.packages(None))?;
             let question =
                 format!("Upgrade {} {}? Packages it needs may be upgraded with it.", package.name, package.installed);
-            decide(&question, || brew.upgrade(&package))
+            decide(person::agrees(&question)?, || brew.upgrade(&package))
         }
         Some(Action::Uninstall { package }) => {
             person::required()?;
             let package = find(package, brew.packages(None))?;
-            decide(&format!("Uninstall {} {}?", package.name, package.installed), || brew.uninstall(&package))
+            println!("This uninstalls {} {}.", package.name, package.installed);
+            decide(person::types(package.token())?, || brew.uninstall(&package))
         }
         Some(Action::Autoremove) => {
             person::required()?;
@@ -89,7 +98,8 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
                 return Ok(());
             }
             orphans.iter().for_each(|o| println!("{}", plain(o)));
-            decide("Uninstall these? Nothing installed needs them.", || brew.remove_orphans())
+            println!("This uninstalls all of these. Nothing installed needs them.");
+            decide(person::types("uninstall")?, || brew.remove_orphans())
         }
         Some(Action::Cleanup { downloads }) => {
             person::required()?;
@@ -102,14 +112,14 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             for item in &preview.items {
                 println!("{}  {}", item.bytes.map_or_else(|| " ".repeat(10), size), plain(&item.path));
             }
-            let question = format!("Delete these ({})? This can't be undone.", format::bytes(preview.bytes));
-            decide(&question, || brew.clean_up(*downloads))
+            println!("This deletes all of these, {}.", format::bytes(preview.bytes));
+            decide(person::types("delete")?, || brew.clean_up(*downloads))
         }
     }
 }
 
-fn decide(question: &str, change: impl FnOnce() -> std::result::Result<String, Failure>) -> Result<()> {
-    if !person::agrees(question)? {
+fn decide(agreed: bool, change: impl FnOnce() -> std::result::Result<String, Failure>) -> Result<()> {
+    if !agreed {
         println!("Nothing was changed.");
         return Ok(());
     }
