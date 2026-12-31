@@ -74,6 +74,8 @@ Rules for changing it:
 - **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
 - **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
 - **Growth writes only sizes that changed**, not the whole day's list again.
+- **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
+- **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
 - **Auto-clean without a change log** doesn't read the whole disk every day. It picks from an index up to a week old and looks at each project again on the disk before anything goes. Without Full Disk Access on macOS it does the same and leaves the index alone.
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.

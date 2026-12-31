@@ -1,8 +1,11 @@
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
 use ballast_core::scan::{self, IndexTarget};
+use ballast_core::suggestions::{self, Suggestion};
 use ballast_core::volumes::{self, Disk};
 use ballast_core::{Error, Result, index, paths};
+
+use super::{Session, absolute};
 
 /// The startup disk unless told otherwise.
 #[derive(clap::Args)]
@@ -30,6 +33,24 @@ pub fn find(asked: &str) -> Result<Disk> {
     match unsupported.into_iter().find(|v| v.path == asked || v.name.eq_ignore_ascii_case(asked)) {
         Some(volume) => Err(Error::other(volume.reason)),
         None => Err(error),
+    }
+}
+
+/// A typed path; on another drive, one that isn't a full path starts there.
+pub fn path_on(disk: Option<&Disk>, typed: &str) -> Result<String> {
+    match disk {
+        Some(disk) if !std::path::Path::new(typed).is_absolute() && !typed.starts_with('~') => {
+            absolute(&paths::join(&disk.path, typed))
+        }
+        _ => absolute(typed),
+    }
+}
+
+/// What could be cleaned on the startup disk, or on `disk`.
+pub fn suggestions(session: &Session, reader: &Reader, disk: Option<&Disk>, live: bool) -> Result<Vec<Suggestion>> {
+    match disk {
+        Some(_) => suggestions::current_on_drive(reader, &session.rules),
+        None => session.suggestions(reader, live),
     }
 }
 

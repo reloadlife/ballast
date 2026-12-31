@@ -46,7 +46,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
     let found = media::locations(&Reader::startup()?, &session.rules, Catalog::current(), media::FLOOR);
     if options.review {
-        return clean::decide(found.iter().filter_map(|l| l.item(&session.rules)).collect(), false, &session);
+        return clean::decide(found.iter().filter_map(|l| l.item(&session.rules)).collect(), false, &session, None);
     }
     let line = |location: Location| Line {
         name: &location.entry.name,

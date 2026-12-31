@@ -31,12 +31,10 @@ mod undo;
 mod uninstall;
 
 use ballast_core::apps::Inventory;
-use ballast_core::cleaner::PlanItem;
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Rules;
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::unshared::UnsharedStore;
 use ballast_core::{Error, Result, paths};
 use clap::Subcommand;
 
@@ -181,20 +179,7 @@ impl Session {
 
     /// What could be cleaned. `live_tools` also asks Docker and the like.
     fn suggestions(&self, reader: &Reader, live_tools: bool) -> Result<Vec<Suggestion>> {
-        let mut list = suggestions::current(reader, &self.preferences, &self.rules, live_tools)?;
-        UnsharedStore::load().attach(&mut list);
-        Ok(list)
-    }
-
-    /// Build folders on another drive, biggest first.
-    fn suggestions_on_drive(&self, reader: &Reader) -> Result<Vec<Suggestion>> {
-        let found = suggestions::on_drive(reader)?.into_iter();
-        let mut list: Vec<Suggestion> = found
-            .filter_map(|found| PlanItem::from_found(&found, &self.rules).map(|item| Suggestion { found, item }))
-            .collect();
-        UnsharedStore::load().attach(&mut list);
-        list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
-        Ok(list)
+        suggestions::current(reader, &self.preferences, &self.rules, live_tools)
     }
 }
 

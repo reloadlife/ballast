@@ -32,6 +32,7 @@ use crate::reclaim::Reach;
 use crate::safety::{Level, Rules, library_bundle};
 use crate::sync::unix_now;
 use crate::system::System;
+use crate::unshared::UnsharedStore;
 use crate::{Result, platform, walker};
 
 /// Smaller build folders aren't worth a row.
@@ -270,7 +271,7 @@ impl Suggestion {
 pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_tools: bool) -> Result<Vec<Suggestion>> {
     let context = Context { reader, home: &rules.home, system: rules.system, live_tools };
     let found = all(&context, preferences.stale_months, rules)?;
-    let mut list: Vec<Suggestion> = found
+    let list: Vec<Suggestion> = found
         .into_iter()
         .filter_map(|found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item }))
         // Build folders of installed software (/opt, /usr/lib) aren't a project's.
@@ -279,8 +280,20 @@ pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_t
             !is_build || s.item.safety.level != Level::Blocked || is_inside(&s.item.path, &rules.home)
         })
         .collect();
+    Ok(finished(list))
+}
+
+/// Build folders on another drive, biggest first.
+pub fn current_on_drive(reader: &Reader, rules: &Rules) -> Result<Vec<Suggestion>> {
+    let judged = |found: Found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item });
+    Ok(finished(on_drive(reader)?.into_iter().filter_map(judged).collect()))
+}
+
+/// In order, and with what was measured of them.
+fn finished(mut list: Vec<Suggestion>) -> Vec<Suggestion> {
+    UnsharedStore::load().attach(&mut list);
     list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
-    Ok(list)
+    list
 }
 
 /// What cleaning everything safe at once would take: outermost first, so
