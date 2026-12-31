@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::apps::{AppBundle, Inventory, Locations, bundles, data_folders};
+use crate::artifacts::ArtifactKind;
 use crate::catalog::{Catalog, CleanAction};
 use crate::history::{Origin, Recorder, TrashLog, TrashMove};
 use crate::paths::{self, join};
@@ -24,6 +25,7 @@ use crate::system::{System, plural};
 use crate::volumes::MountTable;
 use crate::{compaction, disk_images, format, platform, trash};
 
+pub(crate) use checkouts::{MOST_ENTRIES, repository_in};
 pub use checkouts::{linked_worktree, orphaned_checkout};
 pub use commands::{first_token, missing_tool};
 pub use item::PlanItem;
@@ -285,6 +287,9 @@ impl<'a> Cleaner<'a> {
                     "Holds Git worktrees ({worktree}). Remove them in Projects, so each repository forgets them and uncommitted work is checked first."
                 ));
             }
+            if ArtifactKind::detect(path).is_some() {
+                self.check_for_repositories(path, item.safety.level == Level::Caution)?;
+            }
             // Reviewed by hand (caution) is the only way an orphan goes.
             if let Some(orphan) = orphaned_checkout(path).filter(|_| item.safety.level != Level::Caution) {
                 return Err(format!(
@@ -294,6 +299,29 @@ impl<'a> Cleaner<'a> {
         }
         let big = item.bytes >= self.staging_threshold;
         self.take(path, item, big, purge, moves).map_err(|e| self.explain(&e, path))
+    }
+
+    /// A build makes build output again, but not a repository someone keeps
+    /// in it. `reviewed`: whoever chose it was told when it is one itself.
+    fn check_for_repositories(&self, path: &str, reviewed: bool) -> Attempt<()> {
+        // Deleting for good reads all of it anyway. From the Trash it can
+        // come back, so there the look may end early.
+        let mut left = if self.permanently { usize::MAX } else { MOST_ENTRIES };
+        match repository_in(path, true, &mut left) {
+            Some(None) => Ok(()),
+            Some(Some(found)) if reviewed && found == paths::native(path) => Ok(()),
+            Some(Some(found)) => {
+                let found = paths::from_native(&found).unwrap_or_else(|| path.to_owned());
+                Err(format!(
+                    "Holds a repository or a checkout, at {found}, which no build makes again. Look inside it, and move or remove it yourself first."
+                ))
+            }
+            None if self.permanently => {
+                Err("Not all of it can be read, so it can't be checked for repositories before it's deleted for good."
+                    .into())
+            }
+            None => Ok(()),
+        }
     }
 
     fn explain(&self, error: &std::io::Error, path: &str) -> String {

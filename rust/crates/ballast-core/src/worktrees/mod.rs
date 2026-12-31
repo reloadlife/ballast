@@ -10,6 +10,7 @@ pub(crate) mod tests;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use crate::cleaner::{MOST_ENTRIES, repository_in};
 use crate::command::{Run, environment};
 use crate::paths::{self, is_inside, join};
 use crate::reader::Reader;
@@ -341,9 +342,9 @@ fn verdict(worktree: &Worktree, ignored: &str, refs: Option<&str>) -> Option<Str
     let mut left = MOST_ENTRIES;
     for folder in ignored.split('\0').filter_map(|e| folder_in(&worktree.path, e)) {
         let name = paths::name(&folder);
-        match holds_history(&folder, &mut left) {
-            Some(false) => {}
-            Some(true) => {
+        match repository_in(&folder, false, &mut left) {
+            Some(None) => {}
+            Some(Some(_)) => {
                 return Some(format!(
                     "Its {name} folder holds a repository or another worktree. Look inside before removing this worktree."
                 ));
@@ -359,36 +360,6 @@ fn verdict(worktree: &Worktree, ignored: &str, refs: Option<&str>) -> Option<Str
         return Some("Detached commits have no branch or tag. Create a branch before removing this worktree.".into());
     }
     None
-}
-
-const MOST_ENTRIES: usize = 300_000;
-
-/// Whether a repository, a checkout or the like is in `folder`, itself
-/// included. Only names are read, up to `left` of them. None when that isn't
-/// enough to tell.
-fn holds_history(folder: &str, left: &mut usize) -> Option<bool> {
-    let mut folders = vec![paths::native(folder)];
-    while let Some(folder) = folders.pop() {
-        // What makes a folder a repository without a work tree.
-        let mut bare = 0;
-        for entry in std::fs::read_dir(folder).ok()? {
-            let entry = entry.ok()?;
-            *left = left.checked_sub(1)?;
-            let name = entry.file_name();
-            if [".git", ".hg", ".svn", ".jj"].iter().any(|h| name.eq_ignore_ascii_case(h)) {
-                return Some(true);
-            }
-            bare += usize::from(["HEAD", "objects", "refs"].iter().any(|part| name == *part));
-            // Links aren't followed: what they lead to stays.
-            if entry.file_type().ok()?.is_dir() {
-                folders.push(entry.path());
-            }
-        }
-        if bare == 3 {
-            return Some(true);
-        }
-    }
-    Some(false)
 }
 
 /// Ignored entries worth keeping: anything but recognized build folders and

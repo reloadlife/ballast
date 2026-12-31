@@ -109,6 +109,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
 - **Only clearly public packages are sent to OSV**, on purpose stricter than Swift, which sends every name it finds. What a private registry, a path, a repository, `GOPRIVATE`, a replaced module or an index of someone's own could explain is counted and left out, and so is a lockfile entry that doesn't say where it's from. It takes a person's yes at a terminal, each time.
+- **Build output with a repository in it stays**, wherever in it that is, unless a package manager cloned it (`.build/checkouts`, `_deps`, `.terraform/modules`). Swift looks two folders down, and only for worktrees.
 - **A worktree stays for more reasons**, on purpose stricter than Swift: a repository or worktree inside a build folder (or one too big to look through), files marked skip-worktree or assume-unchanged, a rebase or merge that hasn't finished, and a config that points Git's checks at another folder.
 - **Two photos copied to one file delete neither original**, and a file that was there before never counts as a copy.
 - **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
