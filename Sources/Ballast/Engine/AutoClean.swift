@@ -38,7 +38,9 @@ struct AutoCleanSettings: Codable, Equatable, Sendable {
         rules.first { $0.kind == kind } ?? AutoCleanRule(kind: kind)
     }
 
-    private static var url: URL { URL(fileURLWithPath: Paths.supportDir + "/autoclean.json") }
+    /// Shared with the command line and the background run.
+    static let shared = SharedSettings(URL(fileURLWithPath: Paths.supportDir + "/autoclean.json"),
+                                       decode: read, defaults: AutoCleanSettings())
 
     init() {}
 
@@ -55,15 +57,20 @@ struct AutoCleanSettings: Codable, Equatable, Sendable {
     }
 
     static func load() -> AutoCleanSettings {
-        decode((try? Data(contentsOf: url)) ?? Data())
+        shared.current
+    }
+
+    /// Nil when it can't be read at all.
+    static func read(_ data: Data) -> AutoCleanSettings? {
+        guard var settings = try? JSONDecoder().decode(AutoCleanSettings.self, from: data) else { return nil }
+        settings.addMissingRules()
+        return settings
     }
 
     /// Settings from a file's contents; anything unreadable gives defaults,
     /// with rules for kinds added since.
     static func decode(_ data: Data) -> AutoCleanSettings {
-        var settings = (try? JSONDecoder().decode(AutoCleanSettings.self, from: data)) ?? AutoCleanSettings()
-        settings.addMissingRules()
-        return settings
+        read(data) ?? AutoCleanSettings()
     }
 
     /// Kinds added in later versions get a default (off) rule.
@@ -73,13 +80,6 @@ struct AutoCleanSettings: Codable, Equatable, Sendable {
         }
     }
 
-    func save() {
-        try? FileManager.default.createDirectory(atPath: Paths.supportDir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(self) else { return }
-        FileLock.withLock(Self.url) { try? data.write(to: Self.url, options: .atomic) }
-    }
 }
 
 /// What one run did (or, for a dry run, would do).

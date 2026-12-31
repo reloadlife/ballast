@@ -121,6 +121,21 @@ struct Safety: Sendable, Hashable {
     /// The running app to quit, for `.quitFirst`.
     var app: RunningApp?
 
+    /// The more careful of two engines' verdicts. An app to quit comes
+    /// before a look: with it open nothing goes at all, and once it's closed
+    /// both are asked again.
+    func stricter(_ other: Safety) -> Safety {
+        func rank(_ level: Level) -> Int {
+            switch level {
+            case .safe: 0
+            case .caution: 1
+            case .quitFirst: 2
+            case .blocked: 3
+            }
+        }
+        return rank(other.level) > rank(level) ? other : self
+    }
+
     static func safe(_ reason: String) -> Safety { Safety(level: .safe, reason: reason) }
     static func caution(_ reason: String) -> Safety { Safety(level: .caution, reason: reason) }
     static func blocked(_ reason: String) -> Safety { Safety(level: .blocked, reason: reason) }
@@ -164,13 +179,28 @@ enum SafetyCheck {
     /// Safety of removing `path` (a display path) entirely. `protected` are
     /// the folders the user marked as never-clean in Settings.
     ///
+    /// While the Rust engine is tried out, both are asked and the stricter
+    /// verdict stands.
+    static func assess(
+        _ path: String, isDirectory: Bool, apps: AppInventory,
+        protected: [String] = Preferences.current.protectedFolders,
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory,
+        engine: EngineChoice = .current(.cleaning)
+    ) -> Safety {
+        let verdict = assess(path, isDirectory: isDirectory, apps: apps, protected: protected, drives: Drives.facts,
+                             temporaryDirectory: temporaryDirectory)
+        guard engine == .rust else { return verdict }
+        let rules = RustEngine.Rules.of(apps: apps, protected: protected, temporaryDirectory: temporaryDirectory)
+        return RustEngine.reconcile(verdict, rules.assess(path, isDirectory: isDirectory), about: path)
+    }
+
     /// Paths on other drives (under /Volumes) follow `drive(_:rules:)`
     /// instead of the home-folder rules; `drives` looks the drive up and
     /// is replaced in tests.
     static func assess(
         _ path: String, isDirectory: Bool, apps: AppInventory,
         protected: [String] = Preferences.current.protectedFolders,
-        drives: (String) -> DriveFacts? = Drives.facts,
+        drives: (String) -> DriveFacts?,
         temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory
     ) -> Safety {
         guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {

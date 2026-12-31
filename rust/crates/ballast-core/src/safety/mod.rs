@@ -84,6 +84,18 @@ impl Safety {
     pub fn quit_because(app: &RunningApp, reason: String) -> Self {
         Self { level: Level::QuitFirst, reason, app: Some(app.clone()) }
     }
+    /// The more careful of two verdicts. An app to quit comes before a look:
+    /// with it open nothing goes at all, and once it's closed both are asked
+    /// again.
+    pub fn stricter(self, other: Self) -> Self {
+        let rank = |s: &Self| match s.level {
+            Level::Safe => 0,
+            Level::Caution => 1,
+            Level::QuitFirst => 2,
+            Level::Blocked => 3,
+        };
+        if rank(&other) > rank(&self) { other } else { self }
+    }
     /// Can't be cleaned as things are.
     pub fn stops(&self) -> bool {
         matches!(self.level, Level::Blocked | Level::QuitFirst)
@@ -126,10 +138,27 @@ const DRIVE_HOUSEKEEPING: [&str; 21] = [
     "Program Files (x86)",
 ];
 
-pub const INSTALLER_EXTENSIONS: [&str; 10] = ["dmg", "pkg", "mpkg", "xip", "msi", "msix", "appx", "deb", "rpm", "iso"];
+/// What installs programs. On a Mac an .iso or .msi was kept for something
+/// else, a virtual machine perhaps.
+const MAC_INSTALLERS: [&str; 4] = ["dmg", "pkg", "mpkg", "xip"];
+const OTHER_INSTALLERS: [&str; 6] = ["msi", "msix", "appx", "deb", "rpm", "iso"];
 
-const VIRTUAL_MACHINE_EXTENSIONS: [&str; 11] =
-    ["utm", "pvm", "vmwarevm", "vmdk", "vdi", "vhd", "vhdx", "hdd", "qcow2", "qcow", "vbox"];
+/// Virtual disks, the memory and state files kept beside them, and the
+/// bundles that hold both.
+const VIRTUAL_MACHINE_EXTENSIONS: [&str; 17] = [
+    "utm", "pvm", "vmwarevm", "avd", "vmdk", "vdi", "vhd", "vhdx", "hdd", "hds", "qcow2", "qcow", "vbox", "vmem",
+    "vmsn", "vmss", "sav",
+];
+/// Folders holding a virtual machine's or container engine's disks, whatever
+/// the files in them are called.
+const VIRTUAL_MACHINE_FOLDERS: [&str; 6] = [".orbstack", ".lima", ".colima", ".tart", "com.docker.docker", "podman"];
+
+/// A virtual machine, or part of one.
+fn is_virtual_machine(path: &str) -> bool {
+    path.split('/').any(|part| VIRTUAL_MACHINE_EXTENSIONS.contains(&paths::extension(part).as_str()))
+        || paths::name(path) == "Docker.raw"
+        || path.rsplit('/').skip(1).any(|folder| VIRTUAL_MACHINE_FOLDERS.contains(&folder))
+}
 
 /// Apps that run virtual machines or containers from disk images.
 const VM_APPS: [&str; 14] = [
@@ -199,6 +228,10 @@ pub fn is_cache_name(component: &str) -> bool {
 
 type DriveLookup<'a> = Box<dyn Fn(&str) -> Option<DriveFacts> + Send + Sync + 'a>;
 
+/// Another engine's verdict on a path, whether it's a folder, and whether
+/// folders protected in Settings count.
+pub type SecondOpinion<'a> = Box<dyn Fn(&str, bool, bool) -> Safety + Send + Sync + 'a>;
+
 /// Everything a verdict depends on besides the path.
 pub struct Rules<'a> {
     pub system: System,
@@ -210,6 +243,9 @@ pub struct Rules<'a> {
     /// This account's temporary folder.
     pub temporary: String,
     pub drives: DriveLookup<'a>,
+    /// The Mac app asks its own rules too while both engines exist; the
+    /// stricter verdict stands.
+    pub second_opinion: Option<SecondOpinion<'a>>,
 }
 
 impl<'a> Rules<'a> {
@@ -221,6 +257,7 @@ impl<'a> Rules<'a> {
             protected: Vec::new(),
             temporary: temporary::user_directory(),
             drives: Box::new(|_| None),
+            second_opinion: None,
         };
         rules.protect(protected);
         rules
@@ -315,6 +352,14 @@ impl<'a> Rules<'a> {
     }
 
     fn judge(&self, path: &str, is_directory: bool, mind_protection: bool) -> Safety {
+        let verdict = self.own_judgment(path, is_directory, mind_protection);
+        match &self.second_opinion {
+            Some(ask) if verdict.level != Level::Blocked => verdict.stricter(ask(path, is_directory, mind_protection)),
+            _ => verdict,
+        }
+    }
+
+    fn own_judgment(&self, path: &str, is_directory: bool, mind_protection: bool) -> Safety {
         let given = if self.system == System::Windows { path.replace('\\', "/") } else { path.to_owned() };
         if !self.is_absolute(&given) || given.contains('\0') || given.split('/').any(|p| p == "..") {
             return Safety::blocked("Choose an absolute path without parent-directory traversal.");
@@ -380,8 +425,7 @@ impl<'a> Rules<'a> {
             return Safety::quit(app, "files in here");
         }
         // A virtual machine's disk while the app that runs it is open.
-        let is_machine =
-            resolved.split('/').any(|part| VIRTUAL_MACHINE_EXTENSIONS.contains(&paths::extension(part).as_str()));
+        let is_machine = is_virtual_machine(&resolved);
         let runs_machines = |app: &&RunningApp| {
             VM_APPS.iter().any(|a| a.eq_ignore_ascii_case(&app.id) || a.eq_ignore_ascii_case(&app.name))
         };
@@ -493,7 +537,8 @@ impl<'a> Rules<'a> {
 
     /// A path on the startup disk.
     fn location(&self, path: &str, is_directory: bool) -> Safety {
-        if !self.within(path, &self.home) {
+        // On a Mac the home folder is one of the roots outside it.
+        if !self.within(path, &self.home) || (self.system == System::Mac && self.same(path, &self.home)) {
             return match self.system {
                 System::Mac => self.outside_home_on_mac(path, is_directory),
                 System::Linux => self.outside_home_on_linux(path, is_directory),
@@ -584,7 +629,9 @@ impl<'a> Rules<'a> {
         if let Some(bundle) = library_bundle(path) {
             return Some(Safety::caution(bundle.reason()));
         }
-        if INSTALLER_EXTENSIONS.contains(&paths::extension(path).as_str()) {
+        let extension = paths::extension(path);
+        let installs = |list: &[&str]| list.contains(&extension.as_str());
+        if installs(&MAC_INSTALLERS) || (self.system != System::Mac && installs(&OTHER_INSTALLERS)) {
             return Some(Safety::safe("An installer or disk image. You can download it again if you need it."));
         }
         let held = if is_directory { held_library_bundle(path) } else { None };

@@ -34,6 +34,9 @@ pub use item::PlanItem;
 /// in the background.
 pub const STAGING_THRESHOLD: i64 = 256 << 20;
 
+/// It was safe when it was listed, and isn't any more.
+pub const NEEDS_REVIEW: &str = "This item now needs review. Remove it from the list and add it again.";
+
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub item: PlanItem,
@@ -74,6 +77,8 @@ pub struct Cleaner<'a> {
     /// Look for open apps again before each item. Off in tests, which bring
     /// their own.
     pub look_again: bool,
+    /// The record `clean_logged` last wrote, if anything was cleaned.
+    pub recorded: Option<String>,
 }
 
 type Attempt<T> = Result<T, String>;
@@ -131,6 +136,7 @@ impl<'a> Cleaner<'a> {
             moved: None,
             check: None,
             look_again: false,
+            recorded: None,
         }
     }
 
@@ -162,6 +168,7 @@ impl<'a> Cleaner<'a> {
             each(item, outcome);
         });
         self.moved = None;
+        self.recorded = recorder.borrow().id();
         (outcomes, problem)
     }
 
@@ -269,7 +276,7 @@ impl<'a> Cleaner<'a> {
             return Err(now.reason);
         }
         if now.level == Level::Caution && item.safety.level != Level::Caution {
-            return Err("This item now needs review. Remove it from the list and add it again.".into());
+            return Err(NEEDS_REVIEW.into());
         }
         if disk_images::is_image(path) {
             let images = disk_images::mounted()

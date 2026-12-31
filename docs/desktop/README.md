@@ -30,7 +30,7 @@ Every page, in light and dark, is in this folder.
 
 Holding a fan at a speed stays with the command line: it needs an administrator, and has to give the fan back however it ends. The Performance page shows the command where a fan can be held.
 
-The app removes nothing itself. Files are cleaned through the engine's `Cleaner`, to the Trash unless you choose otherwise, and written to the history item by item. Git removes worktrees and Homebrew its packages; neither is in the history. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
+Cleaning goes through the engine's `Cleaner`, to the Trash unless you choose otherwise, and is written to the history item by item. Git removes worktrees and Homebrew its packages; neither is in the history or the Trash. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
 
 ## Keys
 
@@ -53,10 +53,10 @@ Measured on Linux with software rendering, release build, on a disk with 24 sugg
 |---|---|
 | Window on screen | about 0.2 s |
 | Idle, Wayland | 0.02% of one core |
-| Idle, X11 | 0.47% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
-| Memory | about 76 MB of its own; 206 MB resident with the software renderer and its libraries |
+| Idle, X11 | 0.48% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
+| Memory | about 67 MB of its own; 195 MB resident with the software renderer and its libraries |
 | Performance page, X11 | 1.4% of one core while it is open and in front |
-| Program | 38 MB; the .deb is 11 MB |
+| Program | 41 MB; the .deb is 11 MB |
 
 Nothing in it is animated. It redraws when something changed, reads the index only when asked, and starts no timers but the one on the Performance page, which stops when you leave the page or the window.
 

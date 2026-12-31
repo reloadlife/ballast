@@ -7,6 +7,9 @@ struct TrashMove: Codable, Hashable, Sendable {
     let from: String
     let to: String
     var restored = false
+    /// The Rust engine's: tells it from what takes its name in the Trash
+    /// later. Kept when this one writes the log.
+    var mark: UInt64?
 }
 
 /// What one cleanup did, kept so it can be put back.
@@ -120,13 +123,14 @@ struct TrashLog: Sendable {
 // Missing keys fall back to defaults, so logs from older or newer versions
 // still load and can be put back.
 extension TrashMove {
-    private enum CodingKeys: String, CodingKey { case from, to, restored }
+    private enum CodingKeys: String, CodingKey { case from, to, restored, mark }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         from = try c.decode(String.self, forKey: .from)
         to = try c.decode(String.self, forKey: .to)
         restored = try c.decodeIfPresent(Bool.self, forKey: .restored) ?? false
+        mark = try? c.decodeIfPresent(UInt64.self, forKey: .mark)
     }
 }
 
@@ -228,6 +232,16 @@ enum PutBack {
         var restored: [TrashMove] = []
         /// One plain sentence per item left in the Trash.
         var problems: [String] = []
+    }
+
+    /// Puts a cleanup in the log back, and notes it there. Nil when it's no
+    /// longer in the log.
+    static func run(_ id: UUID, in log: TrashLog, engine: EngineChoice = .current(.cleaning)) -> Result? {
+        guard var record = log.load().first(where: { $0.id == id }) else { return nil }
+        if engine == .rust { return RustEngine.putBack(id, in: log) }
+        let result = run(&record)
+        log.update(record)
+        return result
     }
 
     static func run(_ record: inout CleanupRecord) -> Result {

@@ -82,10 +82,25 @@ actor IndexReader {
     /// ("/System/Volumes/Data/Users/…"); other volumes' are real paths.
     let isStartup: Bool
     private var db: IndexDB?
+    private let engine: EngineChoice
+    /// Set instead of `db` when the Rust engine does the reading.
+    private var rust: RustEngine.Reader?
 
-    init(index: String = Paths.index, isStartup: Bool = true) {
+    init(index: String = Paths.index, isStartup: Bool = true, engine: EngineChoice = .current(.reading)) {
         self.index = index
         self.isStartup = isStartup
+        self.engine = engine
+    }
+
+    /// What the Rust engine answers. A question it fails is logged and has
+    /// no answer, as when a query fails here.
+    private func asking<T>(_ rust: RustEngine.Reader, _ question: (RustEngine.Reader) throws -> T) -> T? {
+        do {
+            return try question(rust)
+        } catch {
+            ScanEngine.log.error("Reading the index: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     private func onVolume(_ display: String) -> String {
@@ -122,14 +137,21 @@ actor IndexReader {
     func reopen() {
         artifactCache = nil
         bigCache = nil
-        db = FileManager.default.fileExists(atPath: index) ? try? IndexDB(path: index, mode: .read) : nil
+        db = nil
+        rust = nil
+        guard FileManager.default.fileExists(atPath: index) else { return }
+        switch engine {
+        case .swift: db = try? IndexDB(path: index, mode: .read)
+        case .rust: rust = try? RustEngine.Reader(index: index, isStartup: isStartup)
+        }
     }
 
     /// The change-log position the index was last brought up to. It moves
     /// whenever anyone updates the index: the app, the `--auto-clean`
     /// agent, `Ballast --index`.
     func eventID() -> String? {
-        db.flatMap { try? $0.meta("eventId") }
+        if let rust { return asking(rust) { try $0.meta("eventId") } ?? nil }
+        return db.flatMap { try? $0.meta("eventId") }
     }
 
     /// The same, read straight from the file, for work running off the actor.
@@ -139,7 +161,8 @@ actor IndexReader {
     }
 
     func overview() -> Overview? {
-        db.flatMap { Self.overview($0, home: isStartup) }
+        if let rust { return asking(rust) { try $0.overview() } ?? nil }
+        return db.flatMap { Self.overview($0, home: isStartup) }
     }
 
     /// Static so command-line runs can read the index without the actor.
@@ -165,28 +188,47 @@ actor IndexReader {
     /// Root-first breadcrumb plus the folder's children, biggest first, and
     /// the large files directly in it (nil until a full scan has listed them).
     func explore(_ id: Int64) -> (trail: [DirRow], children: [DirRow], files: [LargeFile]?) {
+        if let rust {
+            guard let found = asking(rust, { try $0.folder(id) }) else { return ([], [], nil) }
+            return (found.trail, found.children, found.files.map { files in
+                Self.files(files.map { ($0.id, $0.dir, $0.file) }, in: found.trail)
+            })
+        }
         guard let db else { return ([], [], nil) }
         let trail = (try? db.chain(to: id)) ?? []
         var files: [LargeFile]?
         if Self.hasLargeFiles(db), let rows = try? db.largeFiles(in: id) {
-            let folder = Paths.display(trail.map(\.name).joined(separator: "/"))
-            files = rows.map { LargeFile(row: $0, path: (folder == "/" ? "" : folder) + "/" + $0.file.name) }
+            files = Self.files(rows, in: trail)
         }
         return (trail, (try? db.children(of: id)) ?? [], files)
     }
 
+    private static func files(_ rows: [(id: Int64, dir: Int64, file: WalkFile)], in trail: [DirRow]) -> [LargeFile] {
+        let folder = Paths.display(trail.map(\.name).joined(separator: "/"))
+        return rows.map { LargeFile(row: $0, path: (folder == "/" ? "" : folder) + "/" + $0.file.name) }
+    }
+
     /// Deepest indexed folder on `path` (a volume path).
     func deepest(_ path: String) -> Int64? {
-        (try? db?.locate(path))??.last?.row.id
+        if let rust { return (asking(rust) { try $0.locate(path) } ?? nil)?.row.id }
+        return (try? db?.locate(path))??.last?.row.id
     }
 
     func path(of id: Int64) -> String? {
-        try? db?.path(of: id)
+        if let rust {
+            guard let trail = asking(rust, { try $0.folder(id) })?.trail else { return nil }
+            return trail.map(\.name).joined(separator: "/")
+        }
+        return try? db?.path(of: id)
     }
 
     /// Size of an exactly indexed folder, for items dragged onto the list.
     func size(ofPath path: String) -> (bytes: Int64, newest: Int64)? {
         let volumePath = onVolume(path)
+        if let rust {
+            guard let found = asking(rust, { try $0.locate(volumePath) }) ?? nil, found.isExact else { return nil }
+            return (found.row.total, found.row.newest)
+        }
         guard let found = (try? db?.locate(volumePath))??.last, found.path == volumePath else { return nil }
         return (found.row.total, found.row.newest)
     }
@@ -194,6 +236,7 @@ actor IndexReader {
     /// Volume paths of unreadable folders; `permissionsOnly` limits the list
     /// to ones root can open.
     func lockedPaths(permissionsOnly: Bool) -> [String] {
+        if let rust { return (asking(rust) { try $0.locked(permissionsOnly: permissionsOnly) } ?? []).map(onVolume) }
         guard let db, let rows = try? db.unreadable() else { return [] }
         return rows
             .filter { !permissionsOnly || $0.err == EACCES }
@@ -209,7 +252,11 @@ actor IndexReader {
 
     /// Every large file in the index, largest first.
     func largeFiles() -> LargeFileList {
-        db.map(Self.largeFiles) ?? .empty
+        if let rust {
+            guard let files = asking(rust, { try $0.largeFiles() }) ?? nil else { return .empty }
+            return LargeFileList(files: files, isComplete: true)
+        }
+        return db.map(Self.largeFiles) ?? .empty
     }
 
     static func largeFiles(_ db: IndexDB) -> LargeFileList {
@@ -232,6 +279,9 @@ actor IndexReader {
 
     /// Folders anywhere on the disk whose name contains `text`, biggest first.
     func search(_ text: String, limit: Int = 200) -> [SearchHit] {
+        if let rust {
+            return (asking(rust) { try $0.search(text, limit: limit) } ?? []).map { SearchHit(row: $0.row, path: $0.path) }
+        }
         guard let db, let rows = try? db.search(text, limit: limit) else { return [] }
         // Hits share ancestors, so each folder's path is looked up once.
         var paths: [Int64: String] = [:]
@@ -250,6 +300,9 @@ actor IndexReader {
     /// Sizes worth keeping for "what grew": display path → bytes for every
     /// folder of at least the store's floor.
     func growthSizes() -> [String: Int64] {
+        if let rust {
+            return Self.growthSizes((asking(rust) { try $0.bigFolders(atLeast: GrowthStore.floor) } ?? []).map { ($0.row, $0.path) })
+        }
         guard let db else { return [:] }
         return Self.growthSizes(bigFolders(db, atLeast: GrowthStore.floor))
     }
@@ -275,6 +328,14 @@ actor IndexReader {
     /// Known locations, project build output, and big folders nobody has
     /// touched in `staleMonths` (six unless changed in Settings).
     func cleanup(staleMonths: Int) -> [ScanResult] {
+        if let rust {
+            guard isStartup else { return [] }
+            return (asking(rust) { try $0.suggestions(staleMonths: staleMonths, liveTools: true) } ?? []).map { result in
+                var result = result
+                result.takeMeasurement()
+                return result
+            }
+        }
         guard isStartup, let db else { return [] }
         return Self.cleanup(db, staleMonths: staleMonths, artifacts: scannedArtifacts(db),
                             big: bigFolders(db, atLeast: Self.bigFolderFloor), includeLiveTools: true)
@@ -365,6 +426,9 @@ actor IndexReader {
     }
 
     func hotspots(limit: Int = 10, atLeast floor: Int64 = 1 << 30) -> [Hotspot] {
+        if let rust {
+            return (asking(rust) { try $0.hotspots(limit: limit, atLeast: floor) } ?? []).map { Hotspot(row: $0.row, path: $0.path) }
+        }
         guard let db else { return [] }
         let big = bigFolders(db, atLeast: floor)
         let largestChild = Dictionary(
@@ -413,12 +477,12 @@ actor IndexReader {
 
     /// Build folders on this volume as suggestions, for other drives.
     func artifactSuggestions() -> [ScanResult] {
-        guard let db else { return [] }
-        return Self.results(for: scannedArtifacts(db))
+        Self.results(for: allArtifacts())
     }
 
     /// Every confirmed build folder, any size: what auto-clean rules act on.
     func allArtifacts() -> [Artifact] {
+        if let rust { return asking(rust) { try $0.artifacts() } ?? [] }
         guard let db else { return [] }
         return scannedArtifacts(db)
     }
