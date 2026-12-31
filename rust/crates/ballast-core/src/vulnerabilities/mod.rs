@@ -4,6 +4,7 @@
 
 mod inventory;
 mod lockfiles;
+mod origins;
 #[cfg(test)]
 mod tests;
 

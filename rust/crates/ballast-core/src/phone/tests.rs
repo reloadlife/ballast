@@ -8,6 +8,8 @@ struct FakePhone {
     failing: Vec<&'static str>,
     refuses_delete: Vec<&'static str>,
     elsewhere: Option<String>,
+    /// Names the copies get, when not their own.
+    lands: BTreeMap<&'static str, &'static str>,
     deletes: Vec<Vec<String>>,
 }
 
@@ -22,7 +24,7 @@ impl Device for FakePhone {
         if self.failing.contains(&id) {
             return Err(Error::other("unplugged"));
         }
-        let path = paths::join(self.elsewhere.as_deref().unwrap_or(folder), id);
+        let path = paths::join(self.elsewhere.as_deref().unwrap_or(folder), self.lands.get(id).unwrap_or(&id));
         let size = if self.truncated.contains(&id) { 1 } else { self.sizes[id] };
         std::fs::write(paths::native(&path), vec![0; size as usize])?;
         Ok(path)
@@ -65,6 +67,30 @@ fn a_copy_that_landed_elsewhere_deletes_nothing() {
     assert_eq!((outcome.copied, outcome.kept, phone.deletes.len()), (0, 1, 0));
 }
 
+/// Phones reuse names: two photos in one file are one photo.
+#[test]
+fn two_items_in_one_file_delete_neither() {
+    for names in [["same", "same"], ["Same", "same"]] {
+        let (_dir, folder) = folder();
+        let items = [item("a"), item("b"), item("c")];
+        let mut phone = FakePhone::new(&items);
+        phone.lands = [("a", names[0]), ("b", names[1])].into();
+        let outcome = transfer(&items, &mut phone, &folder, true, &CancelFlag::new(), |_| {});
+        assert_eq!(phone.deletes, [["c"]], "{names:?}");
+        assert_eq!((outcome.copied, outcome.kept), (1, 2));
+    }
+}
+
+#[test]
+fn a_file_that_was_there_before_is_no_copy() {
+    let (_dir, folder) = folder();
+    std::fs::write(paths::native(&paths::join(&folder, "A")), vec![1; 1000]).unwrap();
+    let mut phone = FakePhone::new(&[item("a")]);
+    phone.lands = [("a", "A")].into();
+    let outcome = transfer(&[item("a")], &mut phone, &folder, true, &CancelFlag::new(), |_| {});
+    assert_eq!((outcome.copied, outcome.kept, phone.deletes.len()), (0, 1, 0));
+}
+
 #[test]
 fn an_unknown_size_is_never_complete() {
     let (_dir, folder) = folder();
@@ -76,11 +102,12 @@ fn an_unknown_size_is_never_complete() {
 
 #[test]
 fn copying_alone_or_cancelled_deletes_nothing() {
-    let (_dir, folder) = folder();
+    let (_dir, folder) = self::folder();
     let items = ["a", "b"].map(item);
     let mut phone = FakePhone::new(&items);
     let cancel = CancelFlag::new();
     assert_eq!(transfer(&items, &mut phone, &folder, false, &cancel, |_| {}).copied, 2);
+    let (_other, folder) = self::folder();
     let stopped = transfer(&items, &mut phone, &folder, true, &cancel, |index| {
         if index == 1 {
             cancel.set();

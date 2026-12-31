@@ -9,7 +9,7 @@ mod macos;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::sync::CancelFlag;
 use crate::{Error, Result, format, paths, platform};
@@ -114,34 +114,108 @@ pub fn transfer(
     mut progress: impl FnMut(usize),
 ) -> Outcome {
     let mut outcome = Outcome::default();
-    let mut safe = Vec::new();
+    // Whose copy each file in the folder is; what was there before is no
+    // one's.
+    let mut taken = Taken::before(folder);
+    let mut safe: Vec<(usize, String)> = Vec::new();
+    let fail = |outcome: &mut Outcome, problem: String| {
+        outcome.kept += 1;
+        outcome.problem.get_or_insert(problem);
+    };
     for (index, item) in items.iter().enumerate() {
         if cancel.is_set() {
             break;
         }
         progress(index);
         let copied = device.copy(&item.id, folder).and_then(|copy| {
+            if let Some(owner) = taken.take(&copy, index) {
+                // One file can't be two copies: neither original may go.
+                if let Some(at) = safe.iter().position(|(earlier, _)| owner == Some(*earlier)) {
+                    safe.remove(at);
+                    outcome.copied -= 1;
+                    outcome.kept += 1;
+                }
+                return Err(Error::other(format!("{} landed on a file that was already there", item.name)));
+            }
             let is_whole = is_inside(&copy, folder) && is_complete(&copy, item, then_delete);
-            if is_whole { Ok(()) } else { Err(Error::other(format!("The copy of {} isn't complete", item.name))) }
+            if is_whole { Ok(copy) } else { Err(Error::other(format!("The copy of {} isn't complete", item.name))) }
         });
         match copied {
-            Ok(()) => {
+            Ok(copy) => {
                 outcome.copied += 1;
-                safe.push(item.clone());
+                safe.push((index, copy));
             }
-            Err(error) => {
-                outcome.kept += 1;
-                outcome.problem.get_or_insert(error.to_string());
-            }
+            Err(error) => fail(&mut outcome, error.to_string()),
         }
     }
+    if then_delete && !cancel.is_set() {
+        // Once more, now that everything has been written.
+        safe.retain(|(index, copy)| {
+            let item = &items[*index];
+            let is_there = is_complete(copy, item, false);
+            if !is_there {
+                outcome.copied -= 1;
+                fail(&mut outcome, format!("The copy of {} isn't there any more", item.name));
+            }
+            is_there
+        });
+    }
     if then_delete && !safe.is_empty() && !cancel.is_set() {
+        let safe: Vec<Item> = safe.iter().map(|(index, _)| items[*index].clone()).collect();
         let deletion = delete(&safe, device);
         (outcome.deleted, outcome.freed) = (deletion.deleted, deletion.freed);
         outcome.kept += deletion.kept;
         outcome.problem = outcome.problem.or(deletion.problem);
     }
     outcome
+}
+
+/// The files in a folder, by name and by which file it is: two spellings can
+/// be one file, and one name a new file.
+struct Taken {
+    names: HashMap<String, Option<usize>>,
+    files: HashMap<(u64, u64), Option<usize>>,
+}
+
+impl Taken {
+    fn before(folder: &str) -> Self {
+        let mut taken = Self { names: HashMap::new(), files: HashMap::new() };
+        for name in paths::names_in(folder) {
+            taken.add(&paths::join(folder, &name), None);
+        }
+        taken
+    }
+
+    /// Whose the file was already: Some(None) when it was there before, None
+    /// when it's new. It's `index`'s from now on.
+    fn take(&mut self, copy: &str, index: usize) -> Option<Option<usize>> {
+        let by_name = self.names.get(&Self::name(copy)).copied();
+        let owner = by_name.or_else(|| self.files.get(&Self::file(copy)?).copied());
+        self.add(copy, Some(index));
+        owner
+    }
+
+    fn add(&mut self, path: &str, owner: Option<usize>) {
+        self.names.insert(Self::name(path), owner);
+        if let Some(file) = Self::file(path) {
+            self.files.insert(file, owner);
+        }
+    }
+
+    /// Without capitals, which most disks ignore.
+    fn name(path: &str) -> String {
+        paths::name(path).to_lowercase()
+    }
+
+    #[cfg(unix)]
+    fn file(path: &str) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(paths::native(path)).ok().map(|i| (i.dev(), i.ino()))
+    }
+    #[cfg(not(unix))]
+    fn file(_path: &str) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// Deletes from the phone for good. Whoever calls this has asked a person.
