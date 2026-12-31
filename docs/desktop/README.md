@@ -56,7 +56,7 @@ Measured on Linux with software rendering, release build, on a disk with 24 sugg
 | Idle, X11 | 0.48% of one core: GPUI's X11 backend wakes at the screen's refresh rate, and draws nothing |
 | Memory | about 67 MB of its own; 195 MB resident with the software renderer and its libraries |
 | Performance page, X11 | 1.4% of one core while it is open and in front |
-| Program | 41 MB; the .deb is 11 MB |
+| Program | 41 MB; the .deb is 14 MB with the `ballast` command |
 
 Nothing in it is animated. It redraws when something changed, reads the index only when asked, and starts no timers but the one on the Performance page, which stops when you leave the page or the window.
 
@@ -67,8 +67,11 @@ Linux needs a Vulkan driver to run, and these to build: `libxkbcommon-x11-dev li
 ```sh
 cd rust
 cargo run -p ballast-desktop --release
-crates/ballast-desktop/packaging/linux/package.sh target/release/ballast-desktop out   # a tarball and a .deb
+cargo build -p ballast-desktop -p ballast-cli --release
+crates/ballast-desktop/packaging/linux/package.sh target/release out   # a tarball and a .deb
 ```
+
+The packages have the `ballast` command too: as `/usr/bin/ballast` from the .deb, in `bin` in the tarball and in `cli` in the zip.
 
 The "Rust" workflow builds the Linux packages and a Windows zip for every push and keeps them for 14 days. `rust/crates/ballast-desktop/LICENSES.md` lists what's in it from others.
 

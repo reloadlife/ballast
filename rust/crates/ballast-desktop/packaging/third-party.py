@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the licence texts of every crate in the app to one file, and fails
+"""Writes the licence texts of every crate in the app and the command to one file, and fails
 on a licence that isn't known to fit the AGPL.
 
     third-party.py <file>
@@ -34,7 +34,7 @@ found = json.loads(subprocess.check_output(
 ))
 packages = {p["id"]: p for p in found["packages"]}
 needs = {n["id"]: n["deps"] for n in found["resolve"]["nodes"]}
-queue = [p["id"] for p in packages.values() if p["name"] == "ballast-desktop"]
+queue = [p["id"] for p in packages.values() if p["name"] in ("ballast-desktop", "ballast-cli")]
 inside = set()
 while queue:
     package = queue.pop()
