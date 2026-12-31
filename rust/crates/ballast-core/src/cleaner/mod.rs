@@ -9,11 +9,13 @@ mod purge;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::apps::{AppBundle, Inventory, Locations, bundles, data_folders};
 use crate::catalog::{Catalog, CleanAction};
-use crate::history::TrashMove;
+use crate::history::{Origin, Recorder, TrashLog, TrashMove};
 use crate::paths::{self, join};
 use crate::preferences::Preferences;
 use crate::safety::{Level, Rules};
@@ -63,6 +65,8 @@ pub struct Cleaner<'a> {
     /// for all of them. A process about to exit has to.
     pub wait: Option<Duration>,
     pub cancel: CancelFlag,
+    /// Told as things reach the Trash. Stops the run when it fails.
+    moved: Option<Moved<'a>>,
     /// Look for open apps again before each item. Off in tests, which bring
     /// their own.
     pub look_again: bool,
@@ -74,6 +78,29 @@ pub struct Cleaner<'a> {
 pub type Refuse<'a> = Box<dyn Fn(&PlanItem) -> Option<String> + 'a>;
 
 type Attempt<T> = Result<T, String>;
+type Moved<'a> = Box<dyn FnMut(&PlanItem, &[TrashMove]) -> crate::Result<()> + 'a>;
+
+/// What one item has moved to the Trash so far.
+struct Moves<'m, 'a> {
+    item: &'m PlanItem,
+    list: Vec<TrashMove>,
+    moved: Option<&'m mut Moved<'a>>,
+    /// Why the log couldn't be written.
+    problem: Option<String>,
+}
+
+impl Moves<'_, '_> {
+    fn put(&mut self, path: &str) -> std::io::Result<()> {
+        if let Some(problem) = &self.problem {
+            return Err(std::io::Error::other(problem.clone()));
+        }
+        self.list.push(TrashMove::new(path, &trash::put(path)?));
+        if let Some(Err(error)) = self.moved.as_mut().map(|m| m(self.item, &self.list)) {
+            self.problem = Some(format!("the cleanup log can't be written ({error})"));
+        }
+        Ok(())
+    }
+}
 
 impl Cleaner<'static> {
     /// For this computer, with what's protected in Settings.
@@ -100,9 +127,41 @@ impl<'a> Cleaner<'a> {
             staging_threshold: STAGING_THRESHOLD,
             wait: None,
             cancel: CancelFlag::new(),
+            moved: None,
             look_again: false,
             refuse: None,
         }
+    }
+
+    /// Cleans, and writes it down while it happens, so it can be put back even
+    /// when this process ends halfway. Also says why when it had to stop
+    /// because the log couldn't be written.
+    pub fn clean_logged(
+        &mut self,
+        items: &[PlanItem],
+        origin: Origin,
+        log: &TrashLog,
+        mut each: impl FnMut(&PlanItem, Option<&Outcome>),
+    ) -> (Vec<Outcome>, Option<String>) {
+        let recorder = Rc::new(RefCell::new(Recorder::new(log.clone(), self.permanently, origin)));
+        let on_move = recorder.clone();
+        self.moved = Some(Box::new(move |item, moves| on_move.borrow_mut().moved(item, moves)));
+        let cancel = self.cancel.clone();
+        let mut problem = None;
+        let outcomes = self.clean(items, |item, outcome| {
+            if let Some(outcome) = outcome
+                && let Err(error) = recorder.borrow_mut().finished(outcome)
+            {
+                problem = Some(format!(
+                    "{} was cleaned, but that couldn't be logged ({error}), so undo won't know about it. Stopped there; put it back from the Trash if you need it.",
+                    item.path
+                ));
+                cancel.set();
+            }
+            each(item, outcome);
+        });
+        self.moved = None;
+        (outcomes, problem)
     }
 
     /// Cleans what's ready, in order. `each` is called before an item with
@@ -114,6 +173,7 @@ impl<'a> Cleaner<'a> {
             purge.sweep();
         }
         let mut outcomes: Vec<Outcome> = Vec::new();
+        let mut moved = self.moved.take();
         for item in items.iter().filter(|i| i.is_ready()) {
             if self.cancel.is_set() {
                 break;
@@ -122,18 +182,30 @@ impl<'a> Cleaner<'a> {
             if self.look_again {
                 self.rules.apps = self.rules.apps.refreshed();
             }
-            let mut moves = Vec::new();
+            let mut moves = Moves { item, list: Vec::new(), moved: moved.as_mut(), problem: None };
             let refused = self.refuse.as_ref().and_then(|refuse| refuse(item));
             let result = refused.map_or_else(|| self.clean_one(item, &purge, &mut moves), Err);
+            let Moves { list: moves, problem, .. } = moves;
             // Whatever did reach the Trash can be put back even on failure.
-            let (error, note) = match result {
-                Ok(note) => (None, note),
-                Err(error) => (Some(error), None),
+            let (error, note) = match (problem, result) {
+                (Some(problem), _) => {
+                    self.cancel.set();
+                    let some = plural(moves.len(), "item");
+                    (
+                        Some(format!(
+                            "Stopped: {problem}, so undo may not know about all of it. Look for {some} in the Trash."
+                        )),
+                        None,
+                    )
+                }
+                (None, Ok(note)) => (None, note),
+                (None, Err(error)) => (Some(error), None),
             };
             let outcome = Outcome { item: item.clone(), error, note, moves };
             each(item, Some(&outcome));
             outcomes.push(outcome);
         }
+        self.moved = moved;
         let finished = purge.wait(self.wait);
         for outcome in &mut outcomes {
             let Some(failed) = purge.outcome(&outcome.item.path) else { continue };
@@ -149,7 +221,7 @@ impl<'a> Cleaner<'a> {
         outcomes
     }
 
-    fn clean_one(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Vec<TrashMove>) -> Attempt<Option<String>> {
+    fn clean_one(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Moves) -> Attempt<Option<String>> {
         // Files only in the cloud must not be downloaded to be thrown away.
         let _stay = platform::CloudFilesStay::on_this_thread();
         match &item.action {
@@ -169,16 +241,14 @@ impl<'a> Cleaner<'a> {
         item: &PlanItem,
         aside: bool,
         purge: &purge::Purge,
-        moves: &mut Vec<TrashMove>,
+        moves: &mut Moves,
     ) -> std::io::Result<()> {
         // The path was judged as text; a name that isn't text can't be.
         if !paths::is_exact(path) {
             return Err(std::io::Error::other("its name isn't valid text"));
         }
         if !self.permanently {
-            let to = trash::put(path)?;
-            moves.push(TrashMove::new(path, &to));
-            return Ok(());
+            return moves.put(path);
         }
         if aside && purge.stage(path, &item.path) {
             return Ok(());
@@ -186,7 +256,7 @@ impl<'a> Cleaner<'a> {
         trash::remove(&paths::native(path))
     }
 
-    fn remove(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Vec<TrashMove>) -> Attempt<()> {
+    fn remove(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Moves) -> Attempt<()> {
         let path = &item.path;
         let Ok(info) = std::fs::symlink_metadata(paths::native(path)) else {
             return Err("It's no longer there.".into());
@@ -241,12 +311,7 @@ impl<'a> Cleaner<'a> {
     /// Everything inside goes, except what belongs to an app that's open
     /// right now: pulling a cache out from under a running app is how apps
     /// break.
-    fn empty_folder(
-        &self,
-        item: &PlanItem,
-        purge: &purge::Purge,
-        moves: &mut Vec<TrashMove>,
-    ) -> Attempt<Option<String>> {
+    fn empty_folder(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Moves) -> Attempt<Option<String>> {
         let folder = &item.path;
         let is_known = self.emptied.contains(folder) && self.rules.canonical(folder) == *folder;
         let own = self.rules.assess_ignoring_protection(folder, true);
@@ -261,9 +326,9 @@ impl<'a> Cleaner<'a> {
         // Programs put what they're using right now in the temporary folder.
         let is_temporary = self.rules.system == System::Windows && self.rules.within(folder, &self.rules.temporary);
         let (mut skipped, mut failed): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-        let (mut protected, mut in_use, mut removed, mut denied) = (0, 0, 0, 0);
+        let (mut protected, mut unsure, mut in_use, mut removed, mut denied) = (0, 0, 0, 0, 0);
         for entry in entries.flatten() {
-            if self.cancel.is_set() {
+            if self.cancel.is_set() || moves.problem.is_some() {
                 break;
             }
             let Ok(name) = entry.file_name().into_string() else {
@@ -290,13 +355,19 @@ impl<'a> Cleaner<'a> {
                 }
                 continue;
             }
-            if self.rules.assess(&child, is_directory).stops() || (is_directory && mounts.inside(&child).is_some()) {
+            let verdict = self.rules.assess(&child, is_directory);
+            if verdict.stops() || (is_directory && mounts.inside(&child).is_some()) {
                 protected += 1;
                 continue;
             }
-            let modified = info.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-            if is_temporary && modified.is_none_or(|m| unix_now() - (m.as_secs() as i64) < 86_400) {
-                in_use += 1;
+            if is_temporary {
+                // By age instead: nobody can review all of it.
+                if has_changed_since(&paths::native(&child), unix_now() - 86_400) {
+                    in_use += 1;
+                    continue;
+                }
+            } else if verdict.level == Level::Caution && item.safety.level != Level::Caution {
+                unsure += 1;
                 continue;
             }
             // On Windows an open file stops a rename but not the deletes
@@ -334,6 +405,9 @@ impl<'a> Cleaner<'a> {
         }
         if protected > 0 {
             notes.push(format!("Kept {} protected by your settings or safety rules", plural(protected, "item")));
+        }
+        if unsure > 0 {
+            notes.push(format!("Kept {} to look at first", plural(unsure, "item")));
         }
         if in_use > 0 {
             notes.push(format!("Kept {} from the last day, which may be in use", plural(in_use, "item")));
@@ -388,13 +462,7 @@ impl<'a> Cleaner<'a> {
         })
     }
 
-    fn uninstall(
-        &self,
-        item: &PlanItem,
-        id: &str,
-        data: &[String],
-        moves: &mut Vec<TrashMove>,
-    ) -> Attempt<Option<String>> {
+    fn uninstall(&self, item: &PlanItem, id: &str, data: &[String], moves: &mut Moves) -> Attempt<Option<String>> {
         // Still the same app, still closed, nothing protected.
         let now = self.rules.uninstall(&item.path, id, data, &self.locations);
         if now.stops() {
@@ -406,7 +474,7 @@ impl<'a> Cleaner<'a> {
         let others = bundles(&self.locations.roots, true);
         let current = data_folders(&app, &others, &self.locations, platform::has_full_disk_access());
         // Always the Trash: an app's data deserves a way back.
-        let mut put = |path: &str| trash::put(path).map(|to| moves.push(TrashMove::new(path, &to)));
+        let mut put = |path: &str| moves.put(path);
         put(&item.path).map_err(|e| self.explain(&e, &item.path))?;
         let there = data.iter().filter(|p| std::fs::symlink_metadata(paths::native(p)).is_ok());
         let kept: Vec<&str> =
@@ -427,6 +495,19 @@ fn is_permission_denied(error: &std::io::Error) -> bool {
     const SHARING_VIOLATION: i32 = 32;
     matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
         || (cfg!(windows) && error.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+/// Whether anything in here changed after `time`, or can't be checked: an old
+/// folder can hold a file written a second ago.
+fn has_changed_since(path: &std::path::Path, time: i64) -> bool {
+    let Ok(info) = std::fs::symlink_metadata(path) else { return true };
+    let modified = info.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    if modified.is_none_or(|m| m.as_secs() as i64 > time) {
+        return true;
+    }
+    info.is_dir()
+        && std::fs::read_dir(path)
+            .map_or(true, |mut entries| entries.any(|e| e.map_or(true, |e| has_changed_since(&e.path(), time))))
 }
 
 /// "Google", "JetBrains": a vendor folder's own folders name the apps
