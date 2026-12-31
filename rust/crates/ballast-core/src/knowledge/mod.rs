@@ -355,6 +355,9 @@ impl Knowledge {
 
 // MARK: Building blocks for the Linux and Windows tables
 
+const CURSOR_AGENT: &str =
+    "A downloaded Cursor Agent program. Older versions beside the newest one are left over after upgrades.";
+
 fn entry(id: &str, name: &str, path: &str, kind: Kind, verdict: Level, regenerates: &str) -> Entry {
     Entry {
         id: id.into(),
@@ -386,6 +389,50 @@ fn review(id: &str, name: &str, path: &str, kind: Kind, regenerates: &str) -> En
 
 fn protected(id: &str, name: &str, path: &str, kind: Kind, regenerates: &str) -> Entry {
     entry(id, name, path, kind, Level::Blocked, regenerates)
+}
+
+/// A program that keeps every version it downloaded: only older ones can go.
+fn older_versions(id: &str, name: &str, path: &str, regenerates: &str) -> Entry {
+    Entry { older_versions_safe: true, ..protected(id, name, path, Kind::Download, regenerates) }
+}
+
+/// What Claude's desktop app keeps for its tasks below `root`. Only the
+/// virtual machine goes as a whole or not at all.
+fn claude_tasks(suffix: &str, root: &str, owners: &[&str]) -> Vec<Entry> {
+    let look = |id: &str, name: &str, folder: &str, kind: Kind, regenerates: &str| {
+        review(&format!("{id}{suffix}"), name, &format!("{root}/{folder}"), kind, regenerates).owners(owners)
+    };
+    vec![
+        look(
+            "claude.vm-bundles",
+            "Claude's Linux VM image",
+            "vm_bundles",
+            Kind::Download,
+            "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.",
+        )
+        .inside(Level::Blocked),
+        look(
+            "claude.scratch-workspaces",
+            "Claude scratch workspaces",
+            "scratch-workspaces",
+            Kind::Cache,
+            "Temporary workspaces Claude Desktop created for tasks. Active sessions may still reference them.",
+        ),
+        look(
+            "claude.code-sessions",
+            "Claude Desktop Code sessions",
+            "claude-code-sessions",
+            Kind::Cache,
+            "Session state Claude Desktop kept for Claude Code runs. Removing it clears past session previews.",
+        ),
+        look(
+            "claude.code-fixed",
+            "Claude Code runtime copies",
+            "claude-code-fixed",
+            Kind::Download,
+            "Pinned Claude Code programs Claude Desktop downloaded. Claude downloads them again if needed.",
+        ),
+    ]
 }
 
 /// Files that may not have reached the server yet.
@@ -635,7 +682,51 @@ fn shared_developer_tools() -> Vec<Entry> {
             AppSupport,
             "Your settings, sessions, memories and skills for Claude Code.",
         ),
+        review(
+            "claude.project-history",
+            "Claude Code project transcripts",
+            ".claude/projects/*",
+            Kind::Log,
+            "Conversations and tool logs for one project, and what Claude Code remembered about it. Removing it clears that project's history.",
+        ),
+        older_versions(
+            "claude.cli-versions",
+            "Claude Code CLI version",
+            ".local/share/claude/versions/*",
+            "A downloaded Claude Code program. Older versions beside the newest one are left over after upgrades.",
+        ),
+        older_versions(
+            "cursor.agent-versions",
+            "Cursor Agent CLI version",
+            ".local/share/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["cursor", "Cursor"]),
         protected("codex.home", "Codex's data", ".codex", AppSupport, "Your settings and sessions for Codex."),
+        review(
+            "codex.archived-sessions",
+            "Codex archived sessions",
+            ".codex/archived_sessions",
+            Kind::Log,
+            "Conversations you archived in Codex. Removing them clears that history.",
+        )
+        .owners(&["codex", "Codex"]),
+        review(
+            "codex.sessions",
+            "Codex session transcripts",
+            ".codex/sessions",
+            Kind::Log,
+            "Your conversations with Codex. Removing them clears that history.",
+        )
+        .owners(&["codex", "Codex"]),
+        review(
+            "codex.packages",
+            "Codex downloaded packages",
+            ".codex/packages",
+            Download,
+            "Packages Codex downloaded, and downloads again as needed. If Codex itself was installed here, it has to be installed again.",
+        )
+        .owners(&["codex", "Codex"]),
         review(
             "vscode.extensions",
             "VS Code extensions",

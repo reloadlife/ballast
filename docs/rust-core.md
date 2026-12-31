@@ -20,7 +20,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | Hard disk | A spinning disk is read by one thread: parallel reads make the head seek. |
 | SSD | Scanning writes nothing, not even access times. A full scan writes the index once, in order. An update writes only rows that changed. Small files are saved only when their content differs. |
 | Processor | At most half the cores, 8 at the most. Small updates start no threads. Unattended runs use idle priority for processor and disk. |
-| Memory | About 60 bytes for each folder during a scan. Files are counted, not kept. |
+| Memory | About 90 bytes for each folder during a scan, plus SQLite's cache. Files are counted, not kept, except those with several names, which have to be told apart. A whole Mac disk with 409,000 folders and 253,000 such files peaked at 107 MB. |
 | Graphics | The core and the command line never use it. |
 | Battery | Nothing polls. Work happens when asked for, or on a schedule the person turned on. |
 
@@ -109,6 +109,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
 - **Only clearly public packages are sent to OSV**, on purpose stricter than Swift, which sends every name it finds. What a private registry, a path, a repository, `GOPRIVATE`, a replaced module or an index of someone's own could explain is counted and left out, and so is a lockfile entry that doesn't say where it's from. It takes a person's yes at a terminal, each time.
+- **An older version of a tool stays while a command in `~/.local/bin` starts it**, for someone who went back to it. Swift only looks at the numbers.
 - **Build output with a repository in it stays**, wherever in it that is, unless a package manager cloned it (`.build/checkouts`, `_deps`, `.terraform/modules`). Swift looks two folders down, and only for worktrees.
 - **A worktree stays for more reasons**, on purpose stricter than Swift: a repository or worktree inside a build folder (or one too big to look through), files marked skip-worktree or assume-unchanged, a rebase or merge that hasn't finished, and a config that points Git's checks at another folder.
 - **Two photos copied to one file delete neither original**, and a file that was there before never counts as a copy.
@@ -120,4 +121,4 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
 - **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.
-- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned.
+- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned. `undo` typed at a terminal puts back the last cleanup, a person's own included.

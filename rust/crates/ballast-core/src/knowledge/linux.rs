@@ -65,6 +65,7 @@ pub(super) fn entries() -> Vec<Entry> {
     ] {
         all.extend(electron(id, app, root, owners));
     }
+    all.extend(claude_tasks("", ".config/Claude", &["claude-desktop", "Claude"]));
     all.extend([
         // MARK: Any app
         cache("app.cache", "App cache", ".cache/*", "The app rebuilds it when it needs it.").quit_first(),

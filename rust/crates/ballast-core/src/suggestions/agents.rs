@@ -35,10 +35,19 @@ pub(super) fn find(context: &Context, floors: &Floors) -> Vec<Found> {
 
     let cache = if context.system == System::Mac { "Claude/Cache.noindex" } else { "Claude/Cache" };
     list.folder("Claude Desktop cache", &at(cache), Caches, Remove);
-    list.folder("Claude Linux VM image", &at("Claude/vm_bundles"), Developer, Remove);
-    list.folder("Claude scratch workspaces", &at("Claude/scratch-workspaces"), Developer, Remove);
-    list.folder("Claude Desktop Code sessions", &at("Claude/claude-code-sessions"), Developer, Remove);
-    list.folder("Claude Code runtime copies", &at("Claude/claude-code-fixed"), Developer, Remove);
+    let mut roots = vec![at("Claude")];
+    if context.system == System::Windows {
+        // Installed from a package, Windows keeps its data apart.
+        let packages = "AppData/Local/Packages";
+        let names = sorted(&context.at(packages)).into_iter().filter(|n| n.starts_with("Claude_"));
+        roots.extend(names.map(|name| format!("{packages}/{name}/LocalCache/Roaming/Claude")));
+    }
+    for root in &roots {
+        list.folder("Claude Linux VM image", &format!("{root}/vm_bundles"), Developer, Remove);
+        list.folder("Claude scratch workspaces", &format!("{root}/scratch-workspaces"), Developer, Remove);
+        list.folder("Claude Desktop Code sessions", &format!("{root}/claude-code-sessions"), Developer, Remove);
+        list.folder("Claude Code runtime copies", &format!("{root}/claude-code-fixed"), Developer, Remove);
+    }
     list.partitions(&at("Claude/Partitions"), "Claude");
     list.projects(".claude/projects", "Claude Code transcripts");
 
@@ -70,7 +79,8 @@ pub(super) fn find(context: &Context, floors: &Floors) -> Vec<Found> {
     list.folder("Cloud Code LSP logs", &at("cloud-code/duet-ai-lsp/logs"), Caches, Remove);
 
     list.older_versions(".local/share/claude/versions", "Old Claude Code binary");
-    list.older_versions(".local/share/cursor-agent/versions", "Old Cursor Agent binary");
+    let cursor = if context.system == System::Windows { "AppData/Local" } else { ".local/share" };
+    list.older_versions(&format!("{cursor}/cursor-agent/versions"), "Old Cursor Agent binary");
     list.older_versions(&at("cloud-code/bin/versions"), "Old Cloud Code binary");
     for name in sorted(&context.at(".local/bin")).iter().filter(|n| n.ends_with(".old")) {
         list.file(&format!("Old CLI binary: {name}"), &format!(".local/bin/{name}"), Caches, floors.binary);

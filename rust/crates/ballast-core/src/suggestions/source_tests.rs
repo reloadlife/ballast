@@ -309,22 +309,38 @@ fn agents_leftovers_but_not_what_they_use() {
 }
 
 #[test]
-fn agents_on_linux_and_windows_keep_their_verdicts() {
+fn agents_on_linux_and_windows_are_judged_like_on_the_mac() {
     for (system, support) in [(System::Linux, ".config"), (System::Windows, "AppData/Roaming")] {
-        let web = format!("{support}/t3code-v2/Cache/a");
+        let (web, machine) = (format!("{support}/t3code-v2/Cache/a"), format!("{support}/Claude/vm_bundles/a"));
         let disk = Disk::new(&[
             (&web, 100 * KB),
             (".t3/userdata/logs/a", 100 * KB),
             (".codex/sessions/a", 100 * KB),
+            (".codex/archived_sessions/a", 100 * KB),
+            (".codex/packages/a", 100 * KB),
             (".claude/projects/-home-me-app/a", 100 * KB),
+            (&machine, 100 * KB),
+            (&format!("{support}/Claude/scratch-workspaces/a"), 100 * KB),
+            (&format!("{support}/Claude/claude-code-sessions/a"), 100 * KB),
+            (&format!("{support}/Claude/claude-code-fixed/a"), 100 * KB),
+            ("AppData/Local/Packages/Claude_x/LocalCache/Roaming/Claude/vm_bundles/a", 100 * KB),
         ]);
         let found = agent_items(&disk, system);
-        assert_eq!(found.len(), 4, "{system:?}");
+        assert_eq!(found.len(), if system == System::Windows { 11 } else { 10 }, "{system:?}");
         for item in &found {
-            let is_cache = item.target.category == Category::Caches;
             let open = verdict(&disk, system, item, &[("T3 Code", "t3code")]).level;
-            assert_eq!(open, if is_cache { Level::QuitFirst } else { Level::Blocked }, "{}", item.target.name);
+            let expected = match item.target.name.as_str() {
+                _ if item.target.category == Category::Caches => Level::QuitFirst,
+                // Never without someone who looked.
+                _ => Level::Caution,
+            };
+            assert_eq!(open, expected, "{}", item.target.name);
         }
+        let running = [("Claude", if system == System::Linux { "claude-desktop" } else { "claude" })];
+        let machine = found.iter().find(|f| f.target.name == "Claude Linux VM image").unwrap();
+        assert_eq!(verdict(&disk, system, machine, &running).level, Level::QuitFirst);
+        let codex = found.iter().find(|f| f.target.name == "Codex session transcripts").unwrap();
+        assert_eq!(verdict(&disk, system, codex, &[("codex", "codex")]).level, Level::QuitFirst);
     }
 }
 

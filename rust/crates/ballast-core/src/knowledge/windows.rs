@@ -27,7 +27,26 @@ pub(super) fn entries() -> Vec<Entry> {
     ] {
         all.extend(electron(id, app, root, owners));
     }
+    all.extend(claude_tasks("", "AppData/Roaming/Claude", &["claude"]));
+    // Installed from a package, Windows keeps its data apart.
+    all.extend(claude_tasks(".store", "AppData/Local/Packages/Claude_*/LocalCache/Roaming/Claude", &["claude"]));
     all.extend([
+        // MARK: AI tools
+        older_versions(
+            "cursor.agent-versions.local",
+            "Cursor Agent CLI version",
+            "AppData/Local/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["Cursor"]),
+        cache(
+            "android-studio.index",
+            "Android Studio indexes",
+            "AppData/Local/Google/AndroidStudio*/index",
+            "The IDE builds them again when you open a project.",
+        )
+        .quit_first()
+        .owners(&["Android Studio", "studio64", "studio"]),
         // MARK: Windows and any app
         cache(
             "windows.temp",

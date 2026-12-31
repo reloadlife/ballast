@@ -224,6 +224,21 @@ fn linux_verdicts() {
             ("~/.config/Code/User/History", Blocked),
             ("~/.var/app/org.example.App/cache", Safe),
             ("~/.var/app/org.example.App/data", Blocked),
+            ("~/.claude/projects", Blocked),
+            ("~/.claude/projects/-home-me-app", Caution),
+            ("~/.claude/settings.json", Blocked),
+            ("~/.claude/skills", Blocked),
+            ("~/.claude/.credentials.json", Blocked),
+            ("~/.codex/sessions", Caution),
+            ("~/.codex/archived_sessions", Caution),
+            ("~/.codex/auth.json", Blocked),
+            ("~/.codex/config.toml", Blocked),
+            ("~/.local/share/claude/versions", Blocked),
+            ("~/.local/share/claude/versions/2.1.353", Blocked),
+            ("~/.local/share/cursor-agent/versions/2025.11.01", Blocked),
+            ("~/.config/Claude", Blocked),
+            ("~/.config/Claude/vm_bundles", Caution),
+            ("~/.config/Claude/vm_bundles/claudevm.bundle/rootfs.img", Blocked),
         ],
     );
 }
@@ -254,6 +269,21 @@ fn windows_verdicts() {
             ("~/AppData/Roaming/SomethingNobodyKnows", Blocked),
             ("~/AppData/Local/SomethingNobodyKnows", Blocked),
             ("~/NTUSER.DAT", Blocked),
+            ("~/.claude/projects", Blocked),
+            ("~/.claude/projects/-home-me-app", Caution),
+            ("~/.claude/settings.json", Blocked),
+            ("~/.claude/skills", Blocked),
+            ("~/.claude/.credentials.json", Blocked),
+            ("~/.codex/sessions", Caution),
+            ("~/.codex/archived_sessions", Caution),
+            ("~/.codex/auth.json", Blocked),
+            ("~/.codex/config.toml", Blocked),
+            ("~/.local/share/claude/versions/2.1.353", Blocked),
+            ("~/AppData/Local/cursor-agent/versions/2025.11.01", Blocked),
+            ("~/AppData/Roaming/Claude/vm_bundles", Caution),
+            ("~/AppData/Roaming/Claude/vm_bundles/claudevm.bundle/rootfs.vhdx", Blocked),
+            ("~/AppData/Local/Packages/Claude_pzs8/LocalCache/Roaming/Claude/vm_bundles", Caution),
+            ("~/AppData/Local/Packages/Claude_pzs8/LocalCache/Roaming/Claude", Blocked),
             ("~/AppData/Local/Google/Chrome/User Data/Default", Blocked),
             ("~/AppData/Local/Google/Chrome/User Data/Default/Cache", Safe),
             ("~/AppData/Local/JetBrains/PyCharm2025.1/LocalHistory", Blocked),
@@ -399,6 +429,27 @@ fn repositories_and_links_are_judged_by_what_they_are() {
 }
 
 #[test]
+fn a_command_keeps_the_version_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let versions = format!("{root}/.local/share/claude/versions");
+    std::fs::create_dir_all(paths::native(&versions)).unwrap();
+    std::fs::create_dir_all(paths::native(&format!("{root}/.local/bin"))).unwrap();
+    for version in ["2.1.9", "2.1.10", "2.1.11"] {
+        std::fs::write(paths::native(&format!("{versions}/{version}")), "x").unwrap();
+    }
+    let rules = Rules::new(System::CURRENT, &root, Inventory::default(), &[]);
+    let level = |version: &str| rules.assess(&format!("{versions}/{version}"), false).level;
+    assert_eq!((level("2.1.9"), level("2.1.10"), level("2.1.11")), (Safe, Safe, Blocked));
+    #[cfg(unix)]
+    {
+        // Someone went back to it.
+        std::os::unix::fs::symlink(format!("{versions}/2.1.10"), format!("{root}/.local/bin/claude")).unwrap();
+        assert_eq!((level("2.1.9"), level("2.1.10"), level("2.1.11")), (Safe, Blocked, Blocked));
+    }
+}
+
+#[test]
 fn only_older_versions_go() {
     let siblings: Vec<String> =
         ["PyCharm2023.3", "PyCharm2024.2", "PyCharmCE2024.1", "IntelliJIdea2024.1", "consentOptions"]
@@ -498,4 +549,69 @@ fn files_inside_an_app_stay() {
     assert_eq!(rules.assess(&resources, true).level, Blocked);
     assert_eq!(rules.assess(&format!("{root}/Applications/Foo.app"), true).level, Caution);
     assert_eq!(rules.assess(&project, true).level, Safe, "a project with that name");
+}
+
+#[test]
+fn agents_data_needs_a_look_and_the_rest_of_it_stays() {
+    for system in [System::Linux, System::Windows] {
+        let support = if system == System::Linux { "~/.config" } else { "~/AppData/Roaming" };
+        let machines = format!("{support}/Claude/vm_bundles");
+        let inside = format!("{machines}/rootfs.img");
+        let more = ["scratch-workspaces", "claude-code-sessions", "claude-code-fixed"];
+        let more = more.map(|folder| format!("{support}/Claude/{folder}"));
+        check(
+            system,
+            &Inventory::default(),
+            &[
+                ("~/.claude/projects/-home-me-app", Caution),
+                ("~/.claude/projects", Blocked),
+                ("~/.claude/settings.json", Blocked),
+                ("~/.codex/sessions", Caution),
+                ("~/.codex/archived_sessions", Caution),
+                ("~/.codex/auth.json", Blocked),
+                ("~/.codex", Blocked),
+                ("~/.codex/packages", Caution),
+                (&more[0], Caution),
+                (&more[1], Caution),
+                (&more[2], Caution),
+                (&format!("{support}/Claude/claude_desktop_config.json"), Blocked),
+                (&machines, Caution),
+                (&inside, Blocked),
+                // Nothing newer beside them.
+                ("~/.local/share/claude/versions/2.1.350", Blocked),
+                ("~/.local/share/cursor-agent/versions/2025.10.01", Blocked),
+            ],
+        );
+    }
+    check(
+        System::Windows,
+        &Inventory::default(),
+        &[
+            ("~/AppData/Local/Google/AndroidStudio2024.1/index", Safe),
+            ("~/AppData/Local/Google/AndroidStudio2024.1/LocalHistory", Blocked),
+        ],
+    );
+    check(
+        System::Windows,
+        &running("studio64", "studio64", "C:/Program Files/Android/Android Studio/bin/studio64.exe"),
+        &[("~/AppData/Local/Google/AndroidStudio2024.1/index", QuitFirst)],
+    );
+}
+
+#[test]
+fn an_agents_older_version_goes_unless_it_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let versions = format!("{root}/.local/share/claude/versions");
+    std::fs::create_dir_all(paths::native(&versions)).unwrap();
+    for name in ["2.1.350", "2.1.353"] {
+        std::fs::write(paths::native(&format!("{versions}/{name}")), "x").unwrap();
+    }
+    let level = |name: &str, apps: Inventory| {
+        Rules::new(System::CURRENT, &root, apps, &[]).assess(&format!("{versions}/{name}"), false).level
+    };
+    assert_eq!(level("2.1.350", Inventory::default()), Safe);
+    assert_eq!(level("2.1.353", Inventory::default()), Blocked);
+    assert_eq!(level("2.1.350", running("claude", "claude", &format!("{versions}/2.1.350"))), QuitFirst);
+    assert_eq!(level("2.1.350", running("claude", "claude", &format!("{versions}/2.1.353"))), Safe);
 }
