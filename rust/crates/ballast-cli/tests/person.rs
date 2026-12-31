@@ -180,7 +180,8 @@ esac
     let answer = |line: &[&str], answers: &str| {
         home.answer_with(line, answers, |command| {
             let path = std::env::var("PATH").unwrap();
-            command.env("PATH", format!("{}/bin:{path}", home.path));
+            // Without TERM, as on a build machine, the login shell's PATH counts.
+            command.env("PATH", format!("{}/bin:{path}", home.path)).env("TERM", "xterm");
             command.env("FLATPAK_USER_DIR", format!("{}/flatpak", home.path));
         })
     };
