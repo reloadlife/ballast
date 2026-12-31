@@ -550,3 +550,61 @@ fn files_inside_an_app_stay() {
     assert_eq!(rules.assess(&format!("{root}/Applications/Foo.app"), true).level, Caution);
     assert_eq!(rules.assess(&project, true).level, Safe, "a project with that name");
 }
+
+#[test]
+fn agents_data_needs_a_look_and_the_rest_of_it_stays() {
+    for system in [System::Linux, System::Windows] {
+        let support = if system == System::Linux { "~/.config" } else { "~/AppData/Roaming" };
+        let machines = format!("{support}/Claude/vm_bundles");
+        let inside = format!("{machines}/rootfs.img");
+        check(
+            system,
+            &Inventory::default(),
+            &[
+                ("~/.claude/projects/-home-me-app", Caution),
+                ("~/.claude/projects", Blocked),
+                ("~/.claude/settings.json", Blocked),
+                ("~/.codex/sessions", Caution),
+                ("~/.codex/archived_sessions", Caution),
+                ("~/.codex/auth.json", Blocked),
+                ("~/.codex", Blocked),
+                (&machines, Caution),
+                (&inside, Blocked),
+                // Nothing newer beside them.
+                ("~/.local/share/claude/versions/2.1.350", Blocked),
+                ("~/.local/share/cursor-agent/versions/2025.10.01", Blocked),
+            ],
+        );
+    }
+    check(
+        System::Windows,
+        &Inventory::default(),
+        &[
+            ("~/AppData/Local/Google/AndroidStudio2024.1/index", Safe),
+            ("~/AppData/Local/Google/AndroidStudio2024.1/LocalHistory", Blocked),
+        ],
+    );
+    check(
+        System::Windows,
+        &running("studio64", "studio64", "C:/Program Files/Android/Android Studio/bin/studio64.exe"),
+        &[("~/AppData/Local/Google/AndroidStudio2024.1/index", QuitFirst)],
+    );
+}
+
+#[test]
+fn an_agents_older_version_goes_unless_it_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let versions = format!("{root}/.local/share/claude/versions");
+    std::fs::create_dir_all(paths::native(&versions)).unwrap();
+    for name in ["2.1.350", "2.1.353"] {
+        std::fs::write(paths::native(&format!("{versions}/{name}")), "x").unwrap();
+    }
+    let level = |name: &str, apps: Inventory| {
+        Rules::new(System::CURRENT, &root, apps, &[]).assess(&format!("{versions}/{name}"), false).level
+    };
+    assert_eq!(level("2.1.350", Inventory::default()), Safe);
+    assert_eq!(level("2.1.353", Inventory::default()), Blocked);
+    assert_eq!(level("2.1.350", running("claude", "claude", &format!("{versions}/2.1.350"))), QuitFirst);
+    assert_eq!(level("2.1.350", running("claude", "claude", &format!("{versions}/2.1.353"))), Safe);
+}

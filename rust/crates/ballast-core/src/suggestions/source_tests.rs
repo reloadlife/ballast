@@ -309,7 +309,7 @@ fn agents_leftovers_but_not_what_they_use() {
 }
 
 #[test]
-fn agents_on_linux_and_windows_keep_their_verdicts() {
+fn agents_on_linux_and_windows_are_judged_like_on_the_mac() {
     for (system, support) in [(System::Linux, ".config"), (System::Windows, "AppData/Roaming")] {
         let (web, machine) = (format!("{support}/t3code-v2/Cache/a"), format!("{support}/Claude/vm_bundles/a"));
         let disk = Disk::new(&[
@@ -336,6 +336,8 @@ fn agents_on_linux_and_windows_keep_their_verdicts() {
         let running = [("Claude", if system == System::Linux { "claude-desktop" } else { "claude" })];
         let machine = found.iter().find(|f| f.target.name == "Claude Linux VM image").unwrap();
         assert_eq!(verdict(&disk, system, machine, &running).level, Level::QuitFirst);
+        let codex = found.iter().find(|f| f.target.name == "Codex session transcripts").unwrap();
+        assert_eq!(verdict(&disk, system, codex, &[("codex", "codex")]).level, Level::QuitFirst);
     }
 }
 

@@ -663,6 +663,13 @@ fn shared_developer_tools() -> Vec<Entry> {
             ".local/share/claude/versions/*",
             "A downloaded Claude Code program. Older versions beside the newest one are left over after upgrades.",
         ),
+        older_versions(
+            "cursor.agent-versions",
+            "Cursor Agent CLI version",
+            ".local/share/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["cursor", "Cursor"]),
         protected("codex.home", "Codex's data", ".codex", AppSupport, "Your settings and sessions for Codex."),
         review(
             "codex.archived-sessions",
