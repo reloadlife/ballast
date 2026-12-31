@@ -414,7 +414,7 @@ final class AppModel {
         if let date = overview?.scannedAt {
             return "Updated \(date.formatted(.relative(presentation: .named)))"
         }
-        return hasIndex ? "" : "Not scanned yet"
+        return hasIndex || hadIndexAtLaunch ? "" : "Not scanned yet"
     }
 
     /// When the startup disk's index was last brought up to date, while
@@ -2067,6 +2067,11 @@ final class AppModel {
     func search(_ text: String) async -> [SearchHit] {
         noteFeature(.explorerSearch)
         return await explorerReader?.search(text) ?? []
+    }
+
+    /// The same on the startup disk, whichever disk is on screen.
+    func startupFolders(named text: String, limit: Int) async -> [SearchHit] {
+        await reader.search(text, limit: limit)
     }
 
     /// The open folder's children, for File › Export….

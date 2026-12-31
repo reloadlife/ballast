@@ -50,6 +50,15 @@ import Testing
         try OverviewSnapshots.both(page(Self.busy, segments: OverviewSnapshots.segments, width: 860), name: "home")
     }
 
+    @Test func renderAnswer() throws {
+        let rows = [("Holiday 2023.mov", 9.4), ("Screen Recording.mov", 4.1), ("wedding-final.mp4", 1.2)].map {
+            AskAnswer.Row(name: $0.0, path: "/Users/me/Movies/" + $0.0, bytes: Int64($0.1 * 1e9), kind: .file)
+        }
+        let answer = AskAnswer(title: "3 videos of 1 GB or more, not changed for 12 months, 14.7 GB together", rows: rows, screen: .files)
+        try OverviewSnapshots.both(AskResult(answer: answer).padding(.horizontal, Theme.Space.inset).chartSurface()
+            .frame(width: 860).padding(24).background(Theme.water), name: "answer")
+    }
+
     @Test func renderLowAndNarrow() throws {
         var low = Self.busy
         low.free = 6 * Self.gb

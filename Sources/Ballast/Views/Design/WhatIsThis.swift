@@ -55,6 +55,9 @@ struct WhatIsThisPanel: View {
     /// done first, so the popover doesn't flash a shimmer and resize.
     @State private var showsPlaceholder = false
     @State private var copiedCommand = false
+    /// The on-device model's guess at a folder Ballast doesn't know.
+    @State private var guess: String?
+    @State private var isGuessing = false
     /// Previews pass a fixed phase and skip the lookup.
     private let isFixed: Bool
 
@@ -91,6 +94,13 @@ struct WhatIsThisPanel: View {
             phase = match.map {
                 .known($0.entry, level: $0.level, inside: $0.isInside ? Paths.display($0.matchedPath) : nil)
             } ?? .unknown
+            guard match == nil, Assistant.isAvailable else { return }
+            isGuessing = true
+            defer { isGuessing = false }
+            let inside = await Task.detached { IndexLookup()?.childNames(of: path) ?? [] }.value
+            let guess = await Assistant.guess(path: Paths.display(path), contents: inside)
+            guard !Task.isCancelled else { return }
+            Motion.with(Motion.state) { self.guess = guess }
         }
     }
 
@@ -116,6 +126,19 @@ struct WhatIsThisPanel: View {
             Text("Its verdict comes from Ballast's general rules, shown beside it in the list. Check what it holds before cleaning it.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let guess {
+                ChartDivider()
+                section("A guess, from its name and contents", guess)
+                Text("Written by Apple Intelligence on this Mac. It can be wrong, and it doesn't change the verdict.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if isGuessing {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Working out what it might be").font(.callout).foregroundStyle(.secondary)
+                }
+            }
             pathLine(Paths.display(path))
         }
     }

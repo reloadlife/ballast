@@ -51,6 +51,8 @@ struct HomeView: View {
                               isLow: model.isLowOnSpace, systemData: { showingSystemData = true },
                               onSelectCategory: selectCategory, risen: false)
 
+                if Assistant.isAvailable { AskSection(model: model, go: go, explore: explore) }
+
                 FindingsList(findings: showsAll ? open : Array(open.prefix(Self.shortList)), total: open.count,
                              hidden: all.count - open.count, showsAll: showsAll, busy: model.isBusyWithUserWork,
                              act: act, dismiss: dismiss,

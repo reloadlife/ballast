@@ -235,6 +235,7 @@ enum TelemetryFeature: String, TelemetryToken {
     case diskScanned = "disk_scanned"
     case whatGrewViewed = "what_grew_viewed"
     case quickLook = "quick_look"
+    case ask
 }
 
 /// Settings whose changes are counted. Folder lists and rules send that

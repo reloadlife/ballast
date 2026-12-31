@@ -104,6 +104,25 @@ extension AppModel {
         ].filter { $0.bytes > 0 }
     }
 
+    /// Answers a question about this Mac. The on-device model only reads
+    /// the question; what's found comes from the index.
+    func answer(_ question: String) async throws -> AskAnswer {
+        noteFeature(.ask)
+        var query = try await Assistant.query(for: question)
+        // A name that no large file or unused app has is most likely a folder's.
+        if !query.name.isEmpty, query.topic == .files || query.topic == .apps,
+           !largeFiles.files.contains(where: { $0.name.localizedCaseInsensitiveContains(query.name) }),
+           !unusedApps.contains(where: { $0.app.name.localizedCaseInsensitiveContains(query.name) }) {
+            query.topic = .folders
+        }
+        var folders = hotspots.map { AskAnswer.Row.Folder($0.row, path: $0.path) }
+        if query.topic == .folders, !query.name.isEmpty {
+            folders = await startupFolders(named: query.name, limit: AskAnswer.folderLimit).map { .init($0.row, path: $0.path) }
+        }
+        return .make(query, files: largeFiles, folders: folders, apps: unusedApps, staleMonths: preferences.staleMonths,
+                     cleanable: reclaimable, free: freeBytes)
+    }
+
     /// Rows' list items, assessed off the main thread with the current apps
     /// and protected folders (see `RowItems`).
     func resolve(_ requests: [RowRequest]) async -> RowItems {
