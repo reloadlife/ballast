@@ -46,12 +46,11 @@ struct OverviewView: View {
                         trash: shown.trash,
                         sweep: drop.freedToken,
                         canEmptyTrash: !model.isBusyWithUserWork,
-                        allStaged: !model.hasUnplannedSafeSuggestions && shown.reclaimable > 0,
                         itemCount: model.safeSuggestions.count,
                         stageAndReview: {
-                            Motion.with(Motion.feedback) { model.stageSafeSuggestionsForReview() }
+                            Motion.with(Motion.feedback) { model.reviewEverythingReady() }
                         },
-                        review: { open(Destination(.cleanup), nil) },
+                        review: { open(Destination(page: .cleanup), nil) },
                         emptyTrash: { confirmingEmptyTrash = true }
                     )
                 }
@@ -61,11 +60,6 @@ struct OverviewView: View {
                 if !model.hotspots.isEmpty {
                     LargestFoldersSection(model: model, spots: model.hotspots) { open(Destination(.explorer), $0) }
                 }
-
-                LargestFilesSection(model: model, list: model.largeFiles,
-                                    locked: (model.overview?.lockedByPermissions ?? 0) + (model.overview?.lockedByPrivacy ?? 0),
-                                    rescan: { Task { await model.fullScan() } },
-                                    canRescan: !model.isBusyWithUserWork)
 
                 GrowthSection(model: model, explore: explore)
 
@@ -89,7 +83,6 @@ struct OverviewView: View {
                 case .none: break
                 }
             }
-            .ownsInkPlate()
         }
         .confirmationDialog("Empty the Trash permanently?", isPresented: $confirmingEmptyTrash) {
             Button("Empty Trash Permanently", role: .destructive) { Task { await model.emptyTrash() } }
@@ -106,9 +99,9 @@ struct OverviewView: View {
         case .yourFiles:
             explore(Catalog.home)
         case .caches:
-            model.openSuggestions(section: .caches)
+            model.openCleanup(.caches)
         case .build:
-            model.openSuggestions(section: .artifacts)
+            model.openCleanup(.artifacts)
         case .system:
             showingSystemData = true
         case .trash:

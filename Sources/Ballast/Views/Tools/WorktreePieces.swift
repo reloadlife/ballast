@@ -49,7 +49,7 @@ struct WorktreeRow: View {
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .disabled(cleanDisabledReason != nil)
-                    .help(cleanDisabledReason ?? "Find this worktree's ignored build folders and add them to the Cleanup List")
+                    .help(cleanDisabledReason ?? "Find this worktree's ignored build folders and add them to Cleanup")
                 Button("Remove Worktree…", role: .destructive, action: remove)
                     .buttonStyle(.borderless)
                     .controlSize(.small)

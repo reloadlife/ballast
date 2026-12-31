@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-// Small pieces Suggestions and the Cleanup List share. Local variants of
-// the shared kit where it didn't fit: a share bar without a GeometryReader
-// per row, an age label without warning colors, an add control that can
-// show an add still being checked.
+// Small pieces the Cleanup page and Files share. Local variants of the
+// shared kit where it didn't fit: a share bar without a GeometryReader per
+// row, an age label without warning colors.
 
 /// A divider drawn once, one device pixel high, in the contour color.
 struct Hairline: View {
@@ -103,80 +102,33 @@ struct AgeLabel: View {
     }
 }
 
-/// Where an add to the Cleanup List stands.
-enum AddState: Equatable {
-    /// Not on the list: the button adds it.
-    case add
-    /// Being checked off the main thread; it lands on the list shortly.
-    case pending
-    /// On the list; the button takes it off.
-    case added
-    /// On the list because something bigger there cleans it too.
-    case covered
-    /// Can't go on the list (protected, or guidance only).
-    case unavailable
-}
-
-/// The leading ⊕ / progress / ✓ control of a suggestion row.
+/// The leading add control of a row in Files: adds it to what's gathered
+/// in the dock, or takes it off again.
 struct AddButton: View {
-    let state: AddState
-    /// What the button adds, for VoiceOver and the tooltip.
+    /// Nil when it can't be cleaned.
+    let added: Bool?
+    /// What the button adds, for VoiceOver.
     let name: String
-    var coveredBy: String?
     let action: () -> Void
 
     var body: some View {
         Group {
-            switch state {
-            case .unavailable:
-                Color.clear
-            case .pending:
-                ProgressView()
-                    .controlSize(.small)
-                    .help("Checking \(name) before adding it")
-                    .accessibilityLabel("Adding \(name) to the Cleanup List")
-            case .add, .added, .covered:
+            if let added {
                 Button(action: action) {
-                    Image(systemName: state == .add ? "plus.circle" : "checkmark.circle.fill")
+                    Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
                         .font(.title3)
-                        .foregroundStyle(state == .add ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.sea))
+                        .foregroundStyle(added ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
-                .disabled(state == .covered)
-                .help(help)
-                .accessibilityLabel(accessibilityLabel)
+                .help(added ? "Take it off the Cleanup page" : "Add to Cleanup")
+                .accessibilityLabel(added ? "Take \(name) off the Cleanup page" : "Add \(name) to Cleanup")
+            } else {
+                Color.clear
             }
         }
         .frame(width: 22, height: 22)
-        .animation(Motion.animation(Motion.feedback), value: state)
-    }
-
-    private var help: String {
-        switch state {
-        case .add: "Add to Cleanup List"
-        case .added: "Remove from Cleanup List"
-        case .covered: "Already cleaned by \(coveredBy ?? "something on the Cleanup List")"
-        case .pending, .unavailable: ""
-        }
-    }
-
-    private var accessibilityLabel: String {
-        switch state {
-        case .add: "Add \(name) to Cleanup List"
-        case .added: "Remove \(name) from Cleanup List"
-        case .covered: "\(name) is already on the Cleanup List"
-        case .pending, .unavailable: name
-        }
-    }
-}
-
-extension AddState {
-    init(_ membership: PlanMembership, pending: Bool) {
-        switch membership {
-        case .all(let removable): self = removable ? .added : .covered
-        case .none, .partial: self = pending ? .pending : .add
-        }
+        .animation(Motion.animation(Motion.feedback), value: added)
     }
 }
 

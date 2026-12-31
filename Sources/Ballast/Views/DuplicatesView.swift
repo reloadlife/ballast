@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Suggestions › Duplicate Files: found only when asked, since it reads
+/// Files › Duplicate Files: found only when asked, since it reads
 /// the files. Each set of copies keeps one; the others can go on the list.
 ///
 /// A self-contained chart section: it works in a ScrollView or VStack, and
@@ -273,7 +273,7 @@ struct DuplicateGroupRow: View {
                     .buttonStyle(.glass)
                     .controlSize(.small)
                     .disabled(added || addable.isEmpty)
-                    .help(addable.isEmpty ? "The other copies are protected" : "Add every copy but the one you keep to the Cleanup List")
+                    .help(addable.isEmpty ? "The other copies are protected" : "Add every copy but the one you keep to Cleanup")
                 Sounding(bytes: group.reclaimable(keeping: kept))
                     .frame(width: 84, alignment: .trailing)
             }
@@ -364,8 +364,8 @@ struct CopyRow: View {
                 if isPlanned {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Theme.sea)
-                        .help("On the Cleanup List")
-                        .accessibilityLabel("On the Cleanup List")
+                        .help("Added to Cleanup")
+                        .accessibilityLabel("Added to Cleanup")
                 }
                 Sounding(bytes: freed, style: freed == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                     .frame(width: 86, alignment: .trailing)

@@ -233,7 +233,7 @@ extension Pane: AppEnum {
     static let caseDisplayRepresentations: [Pane: DisplayRepresentation] = [
         .overview: DisplayRepresentation(title: "Overview", image: .init(systemName: "internaldrive")),
         .explorer: DisplayRepresentation(title: "Explorer", image: .init(systemName: "square.grid.3x3.topleft.filled")),
-        .cleanup: DisplayRepresentation(title: "Suggestions", image: .init(systemName: "lightbulb")),
+        .cleanup: DisplayRepresentation(title: "Cleanup", image: .init(systemName: "tray.full")),
         .monitor: DisplayRepresentation(title: "System Monitor", image: .init(systemName: "waveform.path.ecg")),
         .health: DisplayRepresentation(title: "Health", image: .init(systemName: "heart.text.clipboard")),
         .homebrew: DisplayRepresentation(title: "Homebrew", image: .init(systemName: "shippingbox")),

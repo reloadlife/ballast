@@ -171,7 +171,6 @@ struct LargestFilesSection: View {
         }
         .sheet(isPresented: $showingAll) {
             LargeFilesSheet(model: model, list: list, locked: locked, kind: kind)
-                .ownsInkPlate()
         }
     }
 

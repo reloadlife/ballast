@@ -8,9 +8,9 @@ Ballast’s disk indexing, cleanup, and local health checks run on your Mac. The
 |---|---|---|
 | `app_opened` | Ballast opens | whether the menu bar item is on |
 | `scan_completed` | A startup-disk scan finishes | full or incremental, duration range, folder-count range, whether an update fell back to a full scan |
-| `cleanup_completed` | A cleanup finishes | item-count range, size range, Trash or delete, Cleanup List / auto-clean / Shortcuts |
+| `cleanup_completed` | A cleanup finishes | item-count range, size range, Trash or delete, Cleanup page / auto-clean / Shortcuts |
 | `put_back_used` | Put Back restores a cleanup | none |
-| `suggestion_section_viewed` | A Suggestions section scrolls into view (once per section per run) | section name from a fixed list |
+| `suggestion_section_viewed` | A Cleanup or Files section scrolls into view (once per section per run) | section name from a fixed list |
 | `widget_installed` | A widget size appears on the desktop (once per size) | small, medium or large |
 | `settings_changed` | A setting changes | which setting, and the new value only for switches and fixed choices (never folder lists or rules) |
 | `feature_used` | Once per run: search, export, Find Duplicates, scanning another disk, What grew, Quick Look | which feature |

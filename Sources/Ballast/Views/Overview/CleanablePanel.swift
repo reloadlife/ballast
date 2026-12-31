@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// "Can be cleaned safely": the floating Liquid Glass opportunity panel under
-/// the storage bar. Uses unified action vocabulary ("Add Safe & Review",
-/// "Review List", "Browse Suggestions") and isolates Empty Trash into its own
+/// the storage bar. Uses unified action vocabulary ("Review and
+/// Clean", "Browse Cleanup") and isolates Empty Trash into its own
 /// secondary row so irreversible Trash deletion never hides behind bulk safe
 /// staging. The light sweep crosses it once per drop that freed space.
 struct CleanablePanel: View {
@@ -16,13 +16,11 @@ struct CleanablePanel: View {
     var sweep = 0
     /// False while work the user started runs: Empty Trash would be refused.
     var canEmptyTrash = true
-    /// True when every safe suggestion is already staged on the Cleanup List.
-    var allStaged = false
     /// Optional count of safe locations for extra clarity.
     var itemCount: Int?
-    /// Stages safe items and opens the Cleanup List inspector when provided.
+    /// Stages safe items and opens the Cleanup page when provided.
     var stageAndReview: (() -> Void)?
-    /// Navigates to Suggestions ("Browse Suggestions").
+    /// Opens the Cleanup page ("Browse Cleanup").
     let review: () -> Void
     var emptyTrash: (() -> Void)?
 
@@ -73,7 +71,7 @@ struct CleanablePanel: View {
             if bytes > 0 {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Sounding(bytes: bytes, font: Theme.hero(22))
-                    Text(title ?? (allStaged ? "staged on your Cleanup List" : "can be cleaned safely"))
+                    Text(title ?? "can be cleaned safely")
                         .font(.headline)
                 }
                 .accessibilityElement(children: .combine)
@@ -82,7 +80,7 @@ struct CleanablePanel: View {
                     .foregroundStyle(.secondary)
             } else {
                 Text("Nothing to clean safely right now").font(.headline)
-                Text("Caches and build files appear here as apps create them. Browse Suggestions for large folders to review by hand.")
+                Text("Caches and build files appear here as apps create them. Browse Cleanup for large folders to review by hand.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -102,22 +100,20 @@ struct CleanablePanel: View {
         if bytes > 0 {
             if let stageAndReview {
                 HStack(spacing: 10) {
-                    Button("Browse Suggestions", action: review)
+                    Button("Browse Cleanup", action: review)
                         .buttonStyle(.bordered)
-                        .help("Open Suggestions to inspect each category")
-                    Button(allStaged ? "Review List" : "Add Safe & Review", action: stageAndReview)
+                        .help("Open Cleanup to inspect each category")
+                    Button("Review and Clean", action: stageAndReview)
                         .buttonStyle(.ink)
-                        .help(allStaged
-                              ? "Open the Cleanup List to review and clean staged items"
-                              : "Add all safe caches and build files to the Cleanup List and open it for review")
+                        .help("Open Cleanup with everything ready ticked")
                 }
             } else {
-                Button("Browse Suggestions", action: review)
+                Button("Browse Cleanup", action: review)
                     .buttonStyle(.ink)
-                    .help("Open Suggestions to inspect what's safe to clean")
+                    .help("Open Cleanup to inspect what's safe to clean")
             }
         } else {
-            Button("Browse Suggestions", action: review)
+            Button("Browse Cleanup", action: review)
                 .buttonStyle(.bordered)
         }
     }

@@ -384,7 +384,7 @@ struct WorktreesView: View {
                 tools.reportGit(message: "No ignored build folders Ballast recognizes in \(tree.label). Explorer shows everything else in it.")
             } else {
                 await model.add(urls: folders)
-                tools.reportGit(message: "Added \(folders.count) build \(folders.count == 1 ? "folder" : "folders") to the Cleanup List. Review them, then press Clean Up. The worktree and its source files stay.")
+                tools.reportGit(message: "Added \(folders.count) build \(folders.count == 1 ? "folder" : "folders") to Cleanup. Review them, then press Clean Up. The worktree and its source files stay.")
             }
         } catch is CancellationError {
             tools.reportGit(message: "Stopped looking for build folders. Nothing was added.")

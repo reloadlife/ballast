@@ -33,14 +33,11 @@ import SwiftUI
 //   .buttonStyle(.ink / .inkLarge) The one opaque plate per screen: that
 //       screen's primary action only. Everything else is glass or plain;
 //       inside a glass panel, secondary buttons are .bordered (never glass
-//       on glass). While the Cleanup List holds the window's primary
-//       action, RootView sets \.inkYields and detail plates step down.
+//       on glass).
 //   .tint(Theme.control)           On each segmented picker and toggle
 //       button (never per scene: a scene tint fills every glass and
 //       bordered button). Links keep the system link color; macOS draws
 //       .link in it whatever the tint.
-//   .ownsInkPlate()                On every sheet's content, so a sheet
-//       keeps its plate while the Cleanup List yields the detail's.
 //
 // Figures and data
 //   Sounding(bytes:)               Every byte figure: italic, tabular,
@@ -181,36 +178,18 @@ struct ChartDivider: View {
 
 // MARK: Buttons
 
-extension EnvironmentValues {
-    /// True while another column holds the window's primary action (the
-    /// Cleanup List's Clean Up, with items ready): ink plates here step
-    /// down to a quiet shoal capsule, so the window shows one plate.
-    @Entry var inkYields = false
-}
-
-extension View {
-    /// A sheet is its own window-level context: the Cleanup List behind
-    /// it can't be clicked, so its plate doesn't yield. Put this on the
-    /// content of every sheet presented from a detail screen.
-    func ownsInkPlate() -> some View { environment(\.inkYields, false) }
-}
-
-/// The one opaque plate per screen: the primary action, in ink. Steps
-/// down to a shoal capsule under `\.inkYields`.
+/// The one opaque plate per screen: the primary action, in ink.
 struct InkButtonStyle: ButtonStyle {
     var large = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.inkYields) private var yields
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? .title3.weight(.semibold) : .body.weight(.semibold))
-            .foregroundStyle(yields ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.onInk))
+            .foregroundStyle(Theme.onInk)
             .padding(.horizontal, large ? 22 : 16)
             .padding(.vertical, large ? 11 : 7)
-            .background(yields ? Theme.depth[0] : Theme.ink.opacity(isEnabled ? 1 : 0.35), in: .capsule)
-            .opacity(yields && !isEnabled ? 0.5 : 1)
-            .animation(Motion.animation(Motion.state), value: yields)
+            .background(Theme.ink.opacity(isEnabled ? 1 : 0.35), in: .capsule)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
             .contentShape(.capsule)

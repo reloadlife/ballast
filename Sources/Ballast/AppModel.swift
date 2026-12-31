@@ -348,13 +348,13 @@ final class AppModel {
         didSet { plannedPaths = Set(plan.map(\.path)) }
     }
     private(set) var plannedPaths: Set<String> = []
-    var isListShown = false
     /// A screen the main window should switch to, e.g. from the menu bar
     /// item; RootView clears it once shown.
     var requestedPane: Pane?
-    /// Optional Suggestions section to focus when navigating from Overview's
-    /// interactive storage bar; CleanupView clears it once applied.
-    var requestedSuggestionSection: SuggestionSection?
+    /// What the Cleanup page should narrow to; it clears this once applied.
+    var requestedCleanupSection: CleanupSection?
+    /// The part of Files to scroll to; it clears this once shown.
+    var requestedFiles: SuggestionSectionID?
     private(set) var lastClean: CleanReport?
     /// Items still being measured after a drop.
     private(set) var measuring = 0
@@ -1060,8 +1060,6 @@ final class AppModel {
         plan = next
         measureSharing()
         if lastClean != nil { lastClean = nil }
-        // The list stays as it is: closed, the dock shows the new item, and
-        // opening it is the dock's or the toolbar's job.
     }
 
     func toggle(_ result: ScanResult) {
@@ -1298,7 +1296,29 @@ final class AppModel {
         if appsToQuit != verdicts.appsToQuit { appsToQuit = verdicts.appsToQuit }
         if stoppedTool != verdicts.stoppedTool { stoppedTool = verdicts.stoppedTool }
         autoCleanDue = verdicts.due
+        cleanupStamp += 1
         pruneItemCache()
+    }
+
+    /// Changes whenever what's cleanable got a new verdict or figure: the
+    /// caches behind `listItem(for:)` can't be observed.
+    private(set) var cleanupStamp = 0
+
+    /// Works verdicts out off the main thread, so rows find them ready.
+    func assessAhead(_ results: [ScanResult]) async {
+        let fresh = results.filter { $0.target.action != nil && itemCache[$0.target.path] == nil }
+        guard !fresh.isEmpty else { return }
+        let (apps, protected, generation) = (apps, preferences.protectedFolders, appsGeneration)
+        let items = await Task.detached(priority: .userInitiated) {
+            fresh.compactMap { result in
+                result.target.action.map {
+                    PlanItem.assess(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0,
+                                    isDirectory: result.target.isDirectory, apps: apps, protected: protected, measured: result.measured)
+                }
+            }
+        }.value
+        guard generation == appsGeneration, !reassessPending else { return }
+        for item in items { itemCache[item.path] = item }
     }
 
     /// Keeps the verdict cache from growing without bound as folders are
@@ -1701,10 +1721,6 @@ final class AppModel {
     private(set) var appCaches: [AppCacheBreakdown]?
     /// A load is running.
     private(set) var isLoadingAppCaches = false
-    /// What the listed app caches add on top of Suggestions: folders that
-    /// "User caches" (~/Library/Caches) or another entry already counts
-    /// are left out, so the two figures can be added.
-    private(set) var appCachesUncoveredBytes: Int64 = 0
     @ObservationIgnored private var appCachesRequest = 0
     @ObservationIgnored private var appCachesCancel = CancelFlag()
 
@@ -1733,17 +1749,6 @@ final class AppModel {
         isLoadingAppCaches = false
         guard let found else { return }
         appCaches = found
-        appCachesUncoveredBytes = found.reduce(0) { $0 + $1.uncoveredBytes }
-    }
-
-    /// Puts every folder of an app's cache on the Cleanup List, emptied in
-    /// place where the knowledge base says so and removed otherwise, each
-    /// with a safety verdict worked out now, off the main thread ("quit
-    /// first" while the app is open). Folders already on the list, or
-    /// cleaned by something on it (User caches), stay as they are. Returns
-    /// at once; the list changes when the verdicts are ready.
-    func addToPlan(_ breakdown: AppCacheBreakdown) {
-        addToPlan(breakdown.planCandidates, title: breakdown.title)
     }
 
     // MARK: Music & media
@@ -1755,9 +1760,6 @@ final class AppModel {
     /// every index reload.
     private(set) var media: [MediaLocation]?
     private(set) var isLoadingMedia = false
-    /// The locations' own bytes added up, leaving out what Suggestions
-    /// already counts (Spotify's cache is in User caches).
-    private(set) var mediaUncoveredBytes: Int64 = 0
     @ObservationIgnored private var mediaRequest = 0
     @ObservationIgnored private var mediaCancel = CancelFlag()
 
@@ -1784,50 +1786,6 @@ final class AppModel {
         isLoadingMedia = false
         guard let found else { return }
         media = found
-        mediaUncoveredBytes = found.filter { $0.coveredBy == nil && $0.canAddToPlan }.reduce(0) { $0 + $1.ownBytes }
-    }
-
-    /// Puts a location on the Cleanup List with a fresh verdict, like
-    /// `addToPlan(_: AppCacheBreakdown)`. Guidance-only locations
-    /// (`canAddToPlan` false) are refused with their guidance instead.
-    func addToPlan(_ location: MediaLocation) {
-        guard let candidate = location.planCandidate else {
-            refusal = Refusal(name: location.name, reason: location.guidance ?? location.reason)
-            return
-        }
-        addToPlan([candidate], title: location.name)
-    }
-
-    @ObservationIgnored private var planAdditions: Task<Void, Never>?
-
-    /// Assesses candidates off the main thread, then adds them in order.
-    /// Blocked ones are skipped; if every one is, the reason is shown.
-    private func addToPlan(_ candidates: [PlanCandidate], title: String) {
-        let fresh = candidates.filter { !isPlanned($0.path) }
-        guard !fresh.isEmpty else { return }
-        let apps = self.apps
-        let protected = preferences.protectedFolders
-        let generation = appsGeneration
-        let previous = planAdditions
-        planAdditions = Task {
-            await previous?.value
-            let items = await Task.detached(priority: .userInitiated) {
-                fresh.map {
-                    PlanItem.assess(name: $0.name, path: $0.path, bytes: $0.bytes, action: $0.action,
-                                    isDirectory: $0.isDirectory, apps: apps, protected: protected)
-                }
-            }.value
-            if generation == appsGeneration, !reassessPending {
-                for item in items { itemCache[item.path] = item }
-            }
-            var blocked: [PlanItem] = []
-            for item in items where !isPlanned(item.path) {
-                if item.safety.level == .blocked { blocked.append(item) } else { toggle(item) }
-            }
-            if let first = blocked.first, blocked.count == items.count {
-                refusal = Refusal(name: title, reason: first.safety.reason)
-            }
-        }
     }
 
     // MARK: Duplicates
@@ -2620,6 +2578,7 @@ final class AppModel {
         for path in itemCache.keys { itemCache[path]?.takeMeasurement() }
         let next = plan.map { var item = $0; item.takeMeasurement(); return item }
         if next != plan { plan = next }
+        cleanupStamp += 1
         saveSnapshot()
     }
 

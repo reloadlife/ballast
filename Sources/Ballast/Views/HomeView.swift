@@ -83,7 +83,6 @@ struct HomeView: View {
                 case .none: break
                 }
             }
-            .ownsInkPlate()
         }
         .confirmationDialog("Empty the Trash permanently?", isPresented: $confirmingEmptyTrash) {
             Button("Empty Trash Permanently", role: .destructive) { Task { await model.emptyTrash() } }
@@ -95,19 +94,25 @@ struct HomeView: View {
     private func act(_ finding: Finding) {
         model.telemetry.recordOncePerRun(.findingActedOn(finding.kind, .acted))
         switch finding.action {
-        case .reviewReady: Motion.with(Motion.feedback) { model.stageSafeSuggestionsForReview() }
-        case .reviewWaiting: go(Destination(.cleanup))
+        case .reviewReady: Motion.with(Motion.feedback) { model.reviewEverythingReady() }
+        case .reviewWaiting: go(Destination(page: .cleanup))
         case .emptyTrash: confirmingEmptyTrash = true
         case .startApp(let name): AppOpener.open(name, fallback: "/Applications")
-        case .installers: model.openSuggestions(section: .installers)
-        case .unusedApps: model.openSuggestions(section: .unusedApps)
-        case .growth, .largestFiles: go(Destination(.overview))
+        case .installers: files(.installers)
+        case .unusedApps: files(.unusedApps)
+        case .largestFiles: files(nil)
+        case .growth: go(Destination(.overview))
         case .macChecks: go(Destination(.home, page: .macChecks))
         case .activity: go(Destination(.monitor))
         case .fullDiskAccess: Access.openFullDiskAccessSettings()
         case .rescanLocked: Task { await model.rescanLocked() }
         case .adminScan: Task { await model.rescanLockedAsAdmin() }
         }
+    }
+
+    private func files(_ section: SuggestionSectionID?) {
+        model.requestedFiles = section
+        go(Destination(.files))
     }
 
     private func dismiss(_ finding: Finding) {
@@ -123,8 +128,8 @@ struct HomeView: View {
         switch category {
         case .applications: explore("/Applications")
         case .yourFiles: explore(Catalog.home)
-        case .caches: model.openSuggestions(section: .caches)
-        case .build: model.openSuggestions(section: .artifacts)
+        case .caches: model.openCleanup(.caches)
+        case .build: model.openCleanup(.artifacts)
         case .system: showingSystemData = true
         case .trash: explore(Catalog.home + "/.Trash")
         case .other, .free: break

@@ -210,4 +210,5 @@ Not planned: more sensors or fan controls, malware scanning, an AI chat box, a c
 |---|---|
 | 1. True sizes | Done |
 | 2. Home | Done |
-| 3. Cleaning flow | Next |
+| 3. Cleaning flow | Done |
+| 4. Projects and Tools | Next |

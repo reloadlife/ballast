@@ -22,7 +22,7 @@ struct DiskOverviewView: View {
                             case .yourFiles:
                                 if let root = model.diskOverview?.root.id { open(root) }
                             case .build:
-                                model.openSuggestions(section: .artifacts)
+                                model.openCleanup(.artifacts)
                             default:
                                 break
                             }
@@ -32,7 +32,7 @@ struct DiskOverviewView: View {
                         if disk.isConnected, !disk.isReadOnly, builds > 0 {
                             CleanablePanel(bytes: builds, title: "of build folders on this drive",
                                            detail: "node_modules and other build output that the next install or build recreates.") {
-                                model.openSuggestions(section: .artifacts)
+                                model.openCleanup(.artifacts)
                             }
                         }
                     }

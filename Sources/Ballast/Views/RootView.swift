@@ -34,7 +34,7 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
         switch self {
         case .overview: Destination(.home)
         case .explorer: Destination(.explorer)
-        case .cleanup: Destination(.cleanup)
+        case .cleanup: Destination(page: .cleanup)
         case .monitor: Destination(.monitor)
         case .health: Destination(.home, page: .macChecks)
         case .homebrew: Destination(.homebrew)
@@ -48,7 +48,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     case home = "Home"
     case overview = "Overview"
     case explorer = "Explorer"
-    case cleanup = "Suggestions"
+    case files = "Files"
     case monitor = "System Monitor"
     case homebrew = "Homebrew"
     case worktrees = "Git Worktrees"
@@ -60,7 +60,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .home: "house"
         case .overview: "internaldrive"
         case .explorer: "square.grid.3x3.topleft.filled"
-        case .cleanup: "lightbulb"
+        case .files: "doc.on.doc"
         case .monitor: "waveform.path.ecg"
         case .homebrew: "shippingbox"
         case .worktrees: "arrow.triangle.branch"
@@ -70,8 +70,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     var telemetryID: ScreenID {
         switch self {
         case .home: .home
-        case .overview, .explorer: .space
-        case .cleanup: .cleanup
+        case .overview, .explorer, .files: .space
         case .monitor: .activity
         case .homebrew, .worktrees: .projects
         }
@@ -81,20 +80,23 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
 /// Something that opens over the current screen and then gets out of the
 /// way. Not in the sidebar; Back returns to the screen.
 enum Page: String, Hashable, Sendable {
+    case cleanup = "Cleanup"
     case macChecks = "Mac Checks"
 
     var telemetryID: ScreenID {
         switch self {
+        case .cleanup: .cleanup
         case .macChecks: .macChecks
         }
     }
 }
 
 struct Destination: Equatable, Sendable {
-    let screen: Screen
+    /// Nil stays on the screen that's open.
+    let screen: Screen?
     let page: Page?
 
-    init(_ screen: Screen, page: Page? = nil) {
+    init(_ screen: Screen? = nil, page: Page? = nil) {
         self.screen = screen
         self.page = page
     }
@@ -117,7 +119,7 @@ private enum DetailScreen: Hashable {
     /// Another disk's Overview, whether or not the startup disk is scanned.
     case diskOverview
     case explorer(onOtherDisk: Bool)
-    case suggestions
+    case files
     case monitor
     case homebrew
     case worktrees
@@ -131,28 +133,9 @@ struct RootView: View {
     @State private var export: FolderExport?
     @State private var exportName = ""
     @State private var isExporting = false
-    /// How wide the Cleanup List may get in this window (see
-    /// `listMaxWidth(windowWidth:)`). Stored instead of the window's width,
-    /// so a live resize redraws the window only when this cap changes.
-    @State private var listMaxWidth = RootView.listMaxWidth(windowWidth: 0)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    nonisolated private static let sidebarMaxWidth: CGFloat = 220
-    nonisolated private static let listMinWidth: CGFloat = 300
-
-    /// The widest the Cleanup List can be in this window. The detail
-    /// column's minimum width, as the split views see it, includes the
-    /// inspector's width, so AppKit loops (and throws) once the part of the
-    /// detail left beside the inspector is narrower than the inspector
-    /// itself: sidebar + 2 × list must fit the window. The sidebar's maximum
-    /// is fixed, so this is the window width alone, which the columns can't
-    /// change. Rounded down to 8 pt steps, which only ever narrows the cap.
-    nonisolated private static func listMaxWidth(windowWidth: CGFloat) -> CGFloat {
-        let fits = (((windowWidth - sidebarMaxWidth) / 2 - 10) / 8).rounded(.down) * 8
-        return min(480, max(listMinWidth, fits))
-    }
 
     /// The screen on show: a disk row shows that disk's Overview.
     private var current: Screen {
@@ -174,7 +157,7 @@ struct RootView: View {
     }
 
     private var shown: DetailScreen {
-        if let page { return .page(page) }
+        if let page, model.hasIndex || page != .cleanup { return .page(page) }
         let onOtherDisk = if case .volume = model.selectedDisk { true } else { false }
         switch current {
         case .home: return model.hasIndex ? .home : .welcome
@@ -186,16 +169,16 @@ struct RootView: View {
             return model.hasIndex ? .overview : .welcome
         case .explorer:
             return onOtherDisk || model.hasIndex ? .explorer(onOtherDisk: onOtherDisk) : .welcome
-        case .cleanup:
-            // Suggestions are the startup disk's, on any disk.
-            return model.hasIndex ? .suggestions : .welcome
+        case .files:
+            // The startup disk's, on any disk.
+            return model.hasIndex ? .files : .welcome
         }
     }
 
     var body: some View {
         NavigationSplitView {
             Sidebar(model: model, selection: sidebarSelection)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: Self.sidebarMaxWidth)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 220)
         } detail: {
             // Keep a concrete detail host across destinations. A Group forwards
             // each destination's root (and toolbar preferences) directly to the
@@ -210,40 +193,16 @@ struct RootView: View {
             // The dock floats over the bottom of every screen; the inset
             // gives scrolling content a bottom margin so it never covers it,
             // and the margin eases in and out with the dock.
-            .modifier(DockInset(model: model))
-            // One plate per window: with the Cleanup List open and items
-            // ready, its Clean Up is the primary action, so the screen's
-            // own plate steps down.
-            .environment(\.inkYields, model.isListShown && !model.readyItems.isEmpty)
+            .modifier(DockInset(model: model, isCovered: page == .cleanup, open: { page = .cleanup }))
             // No screen sets a minimum width for the detail column: SwiftUI
-            // adds it to the sidebar and inspector widths in the split views'
-            // constraints (see listMaxWidth). This flexible frame also keeps
-            // the dock's own width out of those constraints.
+            // adds it to the sidebar's in the split view's constraints. This
+            // flexible frame also keeps the dock's own width out of them.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Theme.water)
             .navigationTitle(title)
             .modifier(StatusSubtitle(model: model, screen: current, page: page, diskRowSelected: isDiskRowSelected))
             // Dropping onto any screen adds to the list; the dock shows it.
             .modifier(ListDropTarget(model: model))
-        }
-        // On the split view, not inside its detail column: nested there, the
-        // inspector's split view sized itself from its own width plus the
-        // sidebar's, which crashed narrow windows.
-        .inspector(isPresented: $model.isListShown) {
-            CleanupListView(model: model)
-                // Any height, like the detail column. Unclamped, the list's
-                // header, rows and footer made the inspector's hosting view
-                // ask for its content's full height (938 pt with two items).
-                // When the window had less, the column's minimum height
-                // flipped between that and that plus the toolbar on every
-                // pass as the inspector opened, and AppKit threw "more
-                // Update Constraints in Window passes than there are views".
-                // The list scrolls inside whatever height it gets.
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
-                .inspectorColumnWidth(min: Self.listMinWidth, ideal: min(350, listMaxWidth), max: listMaxWidth)
-        }
-        .onGeometryChange(for: CGFloat.self) { Self.listMaxWidth(windowWidth: $0.size.width) } action: {
-            listMaxWidth = $0
         }
         .toolbar {
             if page != nil {
@@ -255,11 +214,10 @@ struct RootView: View {
             }
             ToolbarItemGroup { ScanControls(model: model, screen: exportScreen, startExport: startExport) }
             ToolbarSpacer(.fixed)
-            ToolbarItem { CleanupListButton(model: model) }
+            ToolbarItem { CleanupButton(model: model, isOpen: page == .cleanup) { page = page == .cleanup ? nil : .cleanup } }
         }
         .sheet(isPresented: $model.isHistoryShown) {
             CleanupHistorySheet(model: model)
-                .ownsInkPlate()
         }
         .quickLookPreview($model.quickLookURL)
         // The save panel's format menu picks CSV or JSON.
@@ -267,8 +225,8 @@ struct RootView: View {
                       defaultFilename: exportName) { _ in export = nil }
         .modifier(ExportFocus(model: model, screen: exportScreen, startExport: startExport))
         .focusedSceneValue(\.findAction, FindAction {
-            switch current {
-            case .cleanup, .homebrew, .monitor: break
+            switch (page, current) {
+            case (.cleanup, _), (nil, .homebrew), (nil, .monitor): break
             default: go(Destination(.explorer))
             }
             model.searchRequested = true
@@ -309,11 +267,12 @@ struct RootView: View {
         switch screen {
         case .welcome: WelcomeView(model: model)
         case .home: HomeView(model: model, go: go) { path in explore(path) }
+        case .page(.cleanup): CleanupView(model: model, explore: explore) { page = nil }
         case .page(.macChecks): HealthView()
         case .overview: OverviewView(model: model, open: navigate) { path in explore(path) }
         case .diskOverview: DiskOverviewView(model: model) { folder in navigate(Destination(.explorer), folder) }
         case .explorer: ExplorerView(model: model)
-        case .suggestions: CleanupView(model: model) { path in explore(path) }
+        case .files: FilesView(model: model)
         case .monitor: SystemMonitorView(model: model)
         case .homebrew: HomebrewView()
         case .worktrees: WorktreesView(model: model)
@@ -365,7 +324,7 @@ struct RootView: View {
     }
 
     private func go(_ destination: Destination) {
-        selection = .screen(destination.screen)
+        if let screen = destination.screen { selection = .screen(screen) }
         page = destination.page
     }
 
@@ -404,12 +363,13 @@ private struct StatusSubtitle: ViewModifier {
     }
 
     private var subtitle: String {
+        if page == .cleanup { return "Tick what can go" }
         if page == .macChecks { return "Drive, security, and known package vulnerabilities" }
         if screen == .monitor { return "Live CPU, memory, network, disk I/O, and processes" }
         if screen == .homebrew { return "Manage installed formulae and casks" }
         if screen == .worktrees { return "Review working copies anywhere on disk" }
         let status = model.statusLine(for: model.selectedDisk)
-        guard !model.sidebarDisks.isEmpty, screen != .cleanup, screen != .home, !model.isScanning else { return status }
+        guard !model.sidebarDisks.isEmpty, screen != .files, screen != .home, !model.isScanning else { return status }
         if diskRowSelected { return status }
         return status.isEmpty ? model.activeDiskName : "\(model.activeDiskName) · \(status)"
     }
@@ -473,12 +433,15 @@ private struct DropRelay: ViewModifier {
 /// A modifier, so the plan changing redraws only this, not RootView.
 private struct DockInset: ViewModifier {
     let model: AppModel
+    /// The Cleanup page is open, which shows the same and more.
+    let isCovered: Bool
+    let open: () -> Void
 
-    private var isShown: Bool { DockHost.isShown(model) }
+    private var isShown: Bool { !isCovered && (!model.plan.isEmpty || model.measuring > 0) }
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .bottom, spacing: 0) { DockHost(model: model) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { DockHost(model: model, isShown: isShown, open: open) }
             .animation(Motion.animation(isShown ? Motion.layout : Motion.exit), value: isShown)
     }
 }
@@ -515,24 +478,17 @@ private struct ListDropTarget: ViewModifier {
     }
 }
 
-/// Places the Ballast dock while the Cleanup List has something in it and
-/// the inspector, which would show the same, is closed.
+/// Places the Ballast dock while something is gathered to clean.
 private struct DockHost: View {
     let model: AppModel
-
-    static func isShown(_ model: AppModel) -> Bool {
-        (!model.plan.isEmpty || model.measuring > 0) && !model.isListShown
-    }
-
-    private var isShown: Bool { Self.isShown(model) }
+    let isShown: Bool
+    let open: () -> Void
 
     var body: some View {
         ZStack {
             if isShown {
                 BallastDock(count: model.plan.count, bytes: model.planReclaim.most,
-                            needsYou: model.plan.count(where: { !$0.isReady }), measuring: model.measuring) {
-                    model.isListShown = true
-                }
+                            needsYou: model.plan.count(where: { !$0.isReady }), measuring: model.measuring, review: open)
                 .padding(.horizontal, Theme.Space.inset)
                 .padding(.top, 8)
                 .padding(.bottom, 14)
@@ -546,21 +502,22 @@ private struct DockHost: View {
     }
 }
 
-/// The toolbar's Cleanup List toggle, a leaf so the plan changing redraws
-/// only it.
-private struct CleanupListButton: View {
-    @Bindable var model: AppModel
+/// The toolbar's way to the Cleanup page, a leaf so the plan changing
+/// redraws only it.
+private struct CleanupButton: View {
+    let model: AppModel
+    let isOpen: Bool
+    let toggle: () -> Void
 
     var body: some View {
-        Button {
-            model.isListShown.toggle()
-        } label: {
-            Label("Cleanup List", systemImage: model.plan.isEmpty ? "tray" : "tray.full.fill")
+        Button(action: toggle) {
+            Label("Cleanup", systemImage: model.plan.isEmpty ? "tray" : "tray.full.fill")
                 .contentTransition(.symbolEffect(.replace))
         }
         .badge(model.plan.count)
         .keyboardShortcut("l", modifiers: [.command, .option])
-        .help("Show the Cleanup List (\(model.plan.count) items)")
+        .disabled(!model.hasIndex)
+        .help(isOpen ? "Close Cleanup" : "Open Cleanup (\(model.plan.count) gathered)")
     }
 }
 
@@ -570,7 +527,7 @@ private struct Sidebar: View {
     let model: AppModel
     @Binding var selection: SidebarItem?
 
-    private static let storage: [Screen] = [.overview, .explorer, .cleanup]
+    private static let storage: [Screen] = [.overview, .explorer, .files]
     private static let tools: [Screen] = [.monitor, .homebrew, .worktrees]
 
     var body: some View {
@@ -612,15 +569,6 @@ private struct Sidebar: View {
     @ViewBuilder
     private func row(_ screen: Screen) -> some View {
         switch screen {
-        case .cleanup where model.hasIndex && model.reclaimable > 0:
-            HStack(spacing: 6) {
-                Label(screen.rawValue, systemImage: screen.symbol)
-                Spacer(minLength: 4)
-                Text(model.reclaimable.compactBytes)
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.sea)
-            }
         case .homebrew:
             SidebarHomebrewRow(screen: screen)
         default:

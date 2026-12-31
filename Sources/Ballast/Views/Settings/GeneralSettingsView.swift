@@ -81,7 +81,7 @@ struct GeneralSettingsView: View {
                     Text("Delete Permanently").tag(true)
                 }
             } footer: {
-                Text("The Cleanup List starts with this choice. You can still change it before each cleanup, and Ballast always asks before removing anything.")
+                Text("The Cleanup page starts with this choice. You can still change it before each cleanup, and Ballast always asks before removing anything.")
             }
 
             Section {
