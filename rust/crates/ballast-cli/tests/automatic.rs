@@ -145,7 +145,10 @@ fn rules_clean_what_is_unused_and_history_puts_it_back() {
     assert!(old.exists());
 
     assert!(home.person(&["auto-clean", "on"], "").0.contains("this is a trial"));
+    // Rules somewhere else than the account's own never run by themselves.
     let (text, ok) = home.run(&["--auto-clean"]);
+    assert!(!ok && text.contains("account's own") && old.exists(), "{text}");
+    let (text, ok) = home.person(&["auto-clean", "run"], "y\n");
     assert!(ok && text.contains("Node modules: ") && text.contains("1 not eligible"), "{text}");
     assert!(!old.exists() && new.exists() && busy.exists() && kept.exists());
     // The index still thinks nobody touched "busy".

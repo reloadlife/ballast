@@ -92,3 +92,31 @@ fn what_takes_a_person_is_refused_without_one() {
     }
     assert!(Path::new(&folder).join("Tool_1.0_amd64.deb").exists());
 }
+
+/// Protected folders stay protected wherever the environment says Ballast's
+/// data is.
+#[test]
+fn moving_the_data_lifts_no_protection() {
+    let home = Home(tempfile::tempdir().unwrap());
+    home.write("projects/app/package.json", 2);
+    let build = home.write("projects/app/node_modules/a", 5_000_000);
+    let folder = home.0.path().join(".local/share/ballast");
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = serde_json::json!({"protectedFolders": [Path::new(&build).parent().unwrap()]});
+    std::fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
+    for elsewhere in [None, Some(home.0.path().join("elsewhere"))] {
+        let run = |line: &[&str]| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_ballast"));
+            command.arg("--json").args(line).env("HOME", home.0.path()).env_remove("BALLAST_DATA_DIR");
+            match &elsewhere {
+                Some(folder) => command.env("XDG_DATA_HOME", folder),
+                None => command.env_remove("XDG_DATA_HOME"),
+            };
+            String::from_utf8(command.output().unwrap().stdout).unwrap()
+        };
+        run(&["scan"]);
+        let answer = run(&["clean", "--yes", &build]);
+        assert!(answer.contains("protected"), "{answer}");
+        assert!(Path::new(&build).exists());
+    }
+}

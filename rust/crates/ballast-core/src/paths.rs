@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::system::System;
+
 /// The root of the startup disk's index.
 ///
 /// macOS: the writable APFS data volume. /Users, /Applications, /Library and
@@ -58,15 +60,47 @@ pub fn support_dir() -> &'static str {
 }
 
 /// Where it is unless `BALLAST_DATA_DIR` moves it.
-pub(crate) fn default_support_dir() -> String {
-    if cfg!(target_os = "macos") {
-        return format!("{}/Library/Application Support/Ballast", home());
-    }
-    let (variable, fallback) =
-        if cfg!(windows) { ("LOCALAPPDATA", "AppData/Local") } else { ("XDG_DATA_HOME", ".local/share") };
+fn default_support_dir() -> String {
+    let variable = if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_DATA_HOME" };
     let base = std::env::var(variable).ok().filter(|d| Path::new(d).is_absolute());
-    let base = base.map(|b| normalize_separators(&b).into_owned()).unwrap_or_else(|| join(home(), fallback));
-    join(&base, if cfg!(windows) { "Ballast" } else { "ballast" })
+    match base.filter(|_| !cfg!(target_os = "macos")) {
+        Some(base) => join(&normalize_separators(&base), if cfg!(windows) { "Ballast" } else { "ballast" }),
+        None => support_dir_in(home()),
+    }
+}
+
+fn support_dir_in(home: &str) -> String {
+    let folder = match System::CURRENT {
+        System::Mac => "Library/Application Support/Ballast",
+        System::Windows => "AppData/Local/Ballast",
+        System::Linux => ".local/share/ballast",
+    };
+    join(home, folder)
+}
+
+/// Where the files are that say what may be cleaned: protected folders and
+/// auto-clean's rules. Unlike the rest, `XDG_DATA_HOME` and `LOCALAPPDATA`
+/// don't move them, or running Ballast with another value would lift every
+/// protection.
+pub fn settings_dir() -> String {
+    if std::env::var("BALLAST_DATA_DIR").is_ok_and(|d| !d.is_empty()) {
+        support_dir().to_owned()
+    } else {
+        support_dir_in(home())
+    }
+}
+
+/// The same for the account that's running this, whatever its environment
+/// says. None when the system doesn't know a home folder for it.
+pub fn account_settings_dir() -> Option<String> {
+    let home = crate::platform::home_from_user_database()?;
+    let home = normalize_separators(&home).into_owned();
+    Some(support_dir_in(if home.len() > 1 { home.trim_end_matches('/') } else { &home }))
+}
+
+/// Whether this runs on somebody's own settings, not on a trial's.
+pub fn uses_account_settings() -> bool {
+    account_settings_dir().is_some_and(|dir| dir == settings_dir())
 }
 
 pub fn index() -> String {
