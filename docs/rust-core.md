@@ -36,7 +36,8 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
-| `snapshots`, `disk_images` | Time Machine's local snapshots and mounted images, on macOS |
+| `snapshots` | Time Machine's local snapshots on macOS; Snapper's, Timeshift's and ZFS's on Linux, restore points and shadow copies on Windows |
+| `disk_images` | Mounted images, on macOS |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
 | `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
@@ -59,6 +60,26 @@ Rules for changing it:
 - A folder is emptied without what needs a look, even when the folder itself is safe. A disk mounted at a folder counts as inside it.
 - An IDE's `LocalHistory` is never a cache. On macOS this is stricter than the app's own rules.
 - What's in the Trash under a name may not be what was put there: check with `trash::is_from` before moving it back.
+
+## Snapshots on Linux and Windows
+
+`ballast snapshots` lists them, `ballast snapshots remove <id>…` or `--oldest <count>` removes some, and `system-data` counts what they hold. The API for a page is in the docs of the `snapshots` module: `survey`, `plan`, a person's typed answer, `remove`.
+
+| Made by | Listed with | Removed with | What they take |
+|---|---|---|---|
+| Snapper | `snapper list --disable-used-space` | `snapper delete` | Btrfs' quota groups, only if they're already on |
+| Timeshift | `timeshift --list`, as administrator | `timeshift --delete` | The same |
+| zfs-auto-snapshot | `zfs list` | `zfs destroy` of that one name, as it does itself | `used` for each, `usedbysnapshots` for all |
+| System Restore | WMI's `SystemRestore`, as administrator | `SRRemoveRestorePoint` | Only for the whole drive, with its limit |
+| `vssadmin`, Previous Versions | WMI's `Win32_ShadowCopy`, as administrator | `vssadmin delete shadows` | The same |
+| Anything else | `btrfs subvolume list`, `zfs list`, WMI | Never: only shown | Where it's known |
+
+- **Snapper's own "used space" is never asked for.** Working it out starts a quota rescan, which reads all of a disk's metadata. The kernel keeps the same figures in `/sys/fs/btrfs/<id>/qgroups`. Nothing switches quota groups on, and figures marked inconsistent, or of the simple kind, count as unknown.
+- **What always stays:** the newest of each tool and place, so also the last restore point; what's marked important, mounted, started from or next to be, held or cloned; copies that can be written to; and the first half of a change that began less than a day ago. A pre/post pair goes in one piece.
+- **It can't be undone,** so a person types it. Right before the first one goes, everything is looked at again, and a mount in between keeps a snapshot. Control-C stops before the next one; a tool is never cut off halfway.
+- **The tools are asked again afterwards.** Timeshift and Snapper can report success for a snapshot that's still there.
+- **A tool that isn't set up isn't started,** and without an administrator Ballast shows the exact command. It never uses sudo itself. Where sudo started Ballast, the programs that called it are checked for an AI agent too, since sudo hides an agent's mark.
+- **`timeshift --list` mounts its disk for a moment and writes a small log,** as always. There's no other way to its tags and notes.
 
 ## In the Mac app
 
