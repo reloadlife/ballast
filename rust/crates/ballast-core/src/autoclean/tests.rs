@@ -7,6 +7,7 @@ use crate::safety::Rules;
 use crate::system::System;
 
 const DAY: i64 = 86_400;
+const LONG_AGO: Option<i64> = Some(DAY);
 
 fn artifact(kind: ArtifactKind, idle_days: i64) -> Artifact {
     let path = format!("/Users/x/p/{}", kind.key());
@@ -108,6 +109,7 @@ fn a_run_is_written_as_the_app_reads_it() {
         kind: ArtifactKind::Next,
         bytes: 5,
         error: error.map(Into::into),
+        permanent: false,
     };
     let run = Run {
         date: 1_798_307_200,
@@ -190,11 +192,11 @@ fn only_unused_safe_and_proven_folders_go() {
         home.target("renamed", 30),
     ];
     std::fs::remove_file(paths::native(&join(&home.root, "renamed/Cargo.toml"))).unwrap();
-    let dry = home.run(home.cleaner("kept"), true, &artifacts, None);
+    let dry = home.run(home.cleaner("kept"), true, &artifacts, LONG_AGO);
     assert_eq!((dry.cleaned().count(), dry.skipped), (1, 1));
     assert!(home.has("old/target") && home.log().load().is_empty(), "a dry run changes nothing");
 
-    let run = home.run(home.cleaner("kept"), false, &artifacts, None);
+    let run = home.run(home.cleaner("kept"), false, &artifacts, LONG_AGO);
     assert_eq!(run.cleaned().map(|e| e.path.as_str()).collect::<Vec<_>>(), [artifacts[0].path.as_str()]);
     assert_eq!(run.entries[1].error.as_deref(), Some("No longer looks like build output"));
     assert!(!home.has("old/target") && home.has("old/Cargo.toml"));
@@ -211,15 +213,14 @@ fn what_the_disk_says_now_beats_an_older_index() {
     let artifacts = [home.target("app", 30)];
     let now = unix_now();
     assert_eq!(home.run(home.cleaner("none"), false, &artifacts, Some(now - DAY)).entries, []);
-    let unknown = home.run(home.cleaner("none"), false, &artifacts, Some(0));
+    let unknown = home.run(home.cleaner("none"), false, &artifacts, None);
     assert_eq!((unknown.entries.len(), unknown.skipped), (0, 1));
     assert!(home.has("app/target/a"));
     assert_eq!(home.run(home.cleaner("none"), false, &artifacts, Some(now - 8 * DAY)).entries.len(), 1);
 
-    let excluded = crate::exclusions::Exclusions::default();
-    let found = last_change(&join(&home.root, "app"), &excluded, &Job::default());
+    let found = last_change(&join(&home.root, "app"), &Job::default()).unwrap();
     assert!((now - 60..=unix_now() + 5).contains(&found), "{found}");
-    assert_eq!(last_change(&join(&home.root, "nowhere"), &excluded, &Job::default()), 0);
+    assert_eq!(last_change(&join(&home.root, "nowhere"), &Job::default()), None);
     assert!(home.dir.path().exists());
 }
 
@@ -230,7 +231,7 @@ fn an_open_app_or_a_cancel_stops_it() {
     let mut cleaner = home.cleaner("none");
     let path = join(&artifacts[0].path, "app");
     cleaner.rules.apps.running = vec![RunningApp { name: "Mine".into(), id: "mine".into(), pid: 1, path }];
-    assert_eq!(home.run(cleaner, false, &artifacts, None).skipped, 1);
+    assert_eq!(home.run(cleaner, false, &artifacts, LONG_AGO).skipped, 1);
 
     let settings = with_rule(on(ArtifactKind::RustTarget, 7));
     let job = Job::default();
@@ -240,7 +241,7 @@ fn an_open_app_or_a_cancel_stops_it() {
         log: home.log(),
         dry_run: false,
         job: &job,
-        last_change: Box::new(|_| None),
+        last_change: Box::new(|_| LONG_AGO),
     };
     assert_eq!(cleaning.clean(&due(&artifacts, &settings, unix_now())).0.entries, []);
     assert!(home.has("app/target/a"));
@@ -258,9 +259,77 @@ fn it_stops_when_a_cleanup_cannot_be_logged() {
         log: TrashLog::at(&join(&home.root, "file/log.json")),
         dry_run: false,
         job: &job,
-        last_change: Box::new(|_| None),
+        last_change: Box::new(|_| LONG_AGO),
     };
     let (run, _, problem) = cleaning.clean(&due(&artifacts, &settings, unix_now()));
     assert_eq!(run.entries.len(), 1);
     assert!(problem.is_some() && home.has("b/target/a"));
+}
+
+#[test]
+fn a_date_in_the_future_or_a_locked_folder_makes_a_project_unknown() {
+    let home = Home::new();
+    home.target("app", 30);
+    let project = join(&home.root, "app");
+    let file = std::fs::File::options().write(true).open(paths::native(&join(&project, "Cargo.toml"))).unwrap();
+    let ahead = |days: u32| std::time::SystemTime::now() + std::time::Duration::from_secs(86_400) * days;
+    file.set_modified(ahead(3)).unwrap();
+    assert_eq!(last_change(&project, &Job::default()), None);
+    file.set_modified(std::time::SystemTime::now()).unwrap();
+    assert!(last_change(&project, &Job::default()).is_some());
+    #[cfg(unix)]
+    if platform::user_id() != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = |mode| std::fs::set_permissions(join(&project, "target"), PermissionsExt::from_mode(mode));
+        locked(0).unwrap();
+        let found = last_change(&project, &Job::default());
+        locked(0o700).unwrap();
+        assert_eq!(found, None);
+    }
+}
+
+#[test]
+fn each_project_is_looked_at_once_and_before_it_changes() {
+    let home = Home::new();
+    let inner = home.target("app/inner", 30);
+    let outer = home.target("app", 30);
+    // Written to after its project was looked at.
+    home.write("app/__pycache__/x");
+    let used = Artifact { path: join(&home.root, "app/__pycache__"), ..artifact(ArtifactKind::PythonCache, 30) };
+    let artifacts = [inner, outer, used];
+    let mut settings = with_rule(on(ArtifactKind::RustTarget, 7));
+    *settings.rule_mut(ArtifactKind::PythonCache) = on(ArtifactKind::PythonCache, 7);
+    let looked = std::cell::RefCell::new(Vec::new());
+    let job = Job::default();
+    let cleaning = Cleaning {
+        cleaner: home.cleaner("none"),
+        log: home.log(),
+        dry_run: false,
+        job: &job,
+        last_change: Box::new(|project| {
+            assert!(home.has("app/inner/target") && home.has("app/target"), "nothing has gone yet");
+            looked.borrow_mut().push(project.to_owned());
+            LONG_AGO
+        }),
+    };
+    let (run, _, _) = cleaning.clean(&due(&artifacts, &settings, unix_now()));
+    // `target` in the outer project was just written by this test too.
+    assert_eq!(run.cleaned().count(), 1, "{run:?}");
+    assert!(!home.has("app/inner/target") && home.has("app/target") && home.has("app/__pycache__"));
+    assert_eq!(looked.take(), [join(&home.root, "app"), join(&home.root, "app/inner")]);
+}
+
+#[test]
+fn a_yes_covers_only_what_was_shown() {
+    let artifact = artifact(ArtifactKind::Next, 30);
+    let (forever, to_trash) = (on(ArtifactKind::Next, 7), Rule { permanent: false, ..on(ArtifactKind::Next, 7) });
+    let mut shown = Run::new(true);
+    shown.add(&artifact, &to_trash, None);
+    let agreed = Allowed::Agreed(&shown);
+    assert!(agreed.covers(&artifact, &to_trash) && !agreed.covers(&artifact, &forever));
+    let other = Artifact { path: "/other/.next".into(), ..artifact.clone() };
+    assert!(!agreed.covers(&other, &to_trash) && Allowed::Rules.covers(&other, &forever));
+    let mut refused = Run::new(true);
+    refused.add(&artifact, &to_trash, Some("no".into()));
+    assert!(!Allowed::Agreed(&refused).covers(&artifact, &to_trash));
 }
