@@ -10,7 +10,7 @@ every launch  ─▶  replay FSEvents since last time   ─▶  recheck only cha
 
 - It walks `/System/Volumes/Data`, not `/`, so firmlinked folders like `/Users` and `/Applications` count once.
 - It stores folders, with files folded into their parent's size, plus one row for each file of 50 MB or more (name, allocated and logical size, modification time, inode), kept current by the same updates. A 500 GB disk makes an index of about 450k folder rows and 500 file rows; listing the files adds nothing measurable to a full scan (77–79 s, against 77 s without) and about 70 KB to a 36 MB index.
-- An index from before large files were listed keeps working: the next update adds the (empty) table, and the Overview says "Largest files appear after the next full scan" until a full scan has filled it, rather than showing only the folders that changed since.
+- An index from before large files were listed keeps working: the next update adds the (empty) table, and Big Files says "Largest files appear after the next full scan" until a full scan has filled it, rather than showing only the folders that changed since.
 - Hard links are counted once, and sizes are what's actually allocated on disk (what `du` reports), not logical file sizes.
 - If the change log can't be trusted (events dropped, IDs wrapped, too many changes), Ballast falls back to a full scan instead of guessing.
 - Other drives get their own index, `volumes/<volume UUID>/index.sqlite`, next to the startup disk's (which stays at `index.sqlite`, where the command line and widget read it). They're walked from their mount point and never scanned on their own. An APFS or Mac OS Extended drive keeps its FSEvents history on the drive itself, so Update replays it with a device-relative stream, as long as the history's ID still matches the one saved with the index; ExFAT and FAT drives get a new history on every mount, so they're rescanned. A drive that comes back under another name ("Drive 1") keeps its index. Ejecting a drive mid-scan stops the scan so the eject goes through, and a scan whose drive vanished is thrown away before it's saved: the last complete index stays.
@@ -58,7 +58,7 @@ Sources/Ballast/
 │                  drive facts for the safety rules)
 ├── Intents/       Shortcuts, Siri and Spotlight actions (App Intents) and
 │                  what they say
-├── Views/         Overview, Explorer, Suggestions, Cleanup List, Cleanup
+├── Views/         Home, Clean Up, Disk, Big Files, Growth, iPhone, Cleanup
 │                  History, treemap, menu bar item, Settings
 ├── Catalog.swift  Known caches and tools, and what counts as build output
 ├── Updates.swift  In-app updates (Sparkle), and whether this build can have them

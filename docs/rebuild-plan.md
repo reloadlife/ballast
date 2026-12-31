@@ -1,6 +1,6 @@
 # Ballast rebuild: four screens
 
-Status: approved 2026-12-31, all three changes to the November design included. Being built in order; see Progress.
+Status: approved 2026-12-31, all three changes to the November design included. Built. Later the same day the owner chose a flat list of pages over four screens with tabs, and a new look; see Progress and [DESIGN.md](../DESIGN.md).
 
 ## Decision
 
@@ -213,4 +213,6 @@ Not planned: more sensors or fan controls, malware scanning, an AI chat box, a c
 | 3. Cleaning flow | Done |
 | 4. Projects and Tools | Done |
 | 5. Space and Activity | Done |
-| 6. Visual pass and docs | Next |
+| 6. Visual pass and docs | Done, as a new look: ink, concrete greys, one orange, and the disk as a 3D block |
+| 7. Flat pages | Done: Space and Activity became Disk, Big Files, Growth and Performance, each with its own sidebar row |
+| 8. On-device Ask, iPhone page | Done |

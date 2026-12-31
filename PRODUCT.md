@@ -21,25 +21,27 @@ Ballast maps the whole disk once, keeps that map current, and turns what it find
 Two halves carry equal weight:
 
 - **See everything, instantly.** A full-disk index (every folder, not a sample) that updates incrementally from the macOS FSEvents change log, so reopening the app costs seconds, not a rescan.
-- **Never breaks anything.** Every item on the Cleanup List carries a safety verdict with a plain reason: safe, quit the app first, check first, or protected. The check runs again at the moment of deletion. Caches of running apps are left alone, installed apps' data is protected, and the default is Move to Trash.
+- **Never breaks anything.** Every item on the Clean Up page carries a safety verdict with a plain reason: safe, quit the app first, check first, or protected. The check runs again at the moment of deletion. Caches of running apps are left alone, installed apps' data is protected, and the default is Move to Trash.
 
 ## Operating Context
 
 - Opened when space runs low, or regularly to see how the disk is trending; the index makes reopening cheap.
-- Flow: Overview (where the space is) → Explorer (drill into folders via treemap and list) or Suggestions (known caches, build output, stale folders) → add to the Cleanup List → Clean Up → see space freed.
-- Items enter the list from ⊕ buttons, drag and drop from Finder, or a file picker.
+- Flow: Home (free space, the disk as a block, at most five things to do) → Disk or Big Files to look around, or straight to Clean Up (everything that can go, on one page) → see space freed.
+- Items join Clean Up from ⊕ buttons, drag and drop from Finder, or a file picker.
 - Some folders need Full Disk Access (privacy-protected) or an administrator scan (Unix-permission-protected); the app explains which and why.
 
 ## Capabilities and Constraints
 
 - Full scan of `/System/Volumes/Data` (about 105–140 s for ~620k folders and ~4M files); incremental updates through FSEvents (seconds); SQLite index at `~/Library/Application Support/Ballast/`.
-- Screens: Overview (stat tiles, usage donut, home-folder bars, hotspots, free-space history, cleanup summary), Explorer (squarified treemap, Size/Age color modes, breadcrumb, list), Suggestions (catalog, build artifacts, untouched 6+ months), Cleanup List (right-hand inspector), Homebrew (installed formulae/casks, update checks, upgrades, uninstall), Git Worktrees (indexed or chosen repositories anywhere on disk, checked removal retaining branches).
+- Pages, each with its own sidebar row (owner's decision, 2026-12-31: nothing hidden behind submenus): Home, Clean Up, Disk (treemap, Size/Age, list, search), Big Files (largest folders and files, duplicates, installers, unused apps), Growth, Performance (load, history, processes, sensors, fans), Health, iPhone, Projects (repositories, build output, worktrees), Tools (Homebrew, developer tools, models).
+- On-device AI (Apple's FoundationModels only, never a server): Ask on Home turns a question into a filter over Ballast's own data; "What is this?" can add a labelled guess for unknown folders. The model never supplies a figure, a verdict or an action, and both are hidden where Apple Intelligence isn't available.
+- iPhone and iPad over a cable, through ImageCaptureCore: photos and videos only, because iOS shows a Mac nothing else. An original is deleted only after its copy is complete, or after a confirmed delete. iCloud Photos on means copy only.
 - Health provides read-only physical-drive SMART status, optional SSD endurance, spare-capacity and media-error readings where macOS exposes them, and startup-disk free space. Unavailable readings remain unavailable. It reads FileVault, SIP, Gatekeeper and firewall status; its macOS update action opens System Settings for a manual check.
 - Health prepares its package inventory locally from installation receipts for stable Homebrew core formulae in `/opt/homebrew` and `/usr/local`. Each OSV advisory check requires opt-in after reviewing package names and versions; OSV receives those names and versions plus the network IP address, not paths, files or disk-health readings. App bundles, casks, custom prefixes, third-party taps, HEAD installs and other package managers are excluded. No matches means no known matches in that source; Health is not a malware scan or a security or drive-reliability guarantee.
 - Safety engine (`SafetyCheck`) with four levels; the Cleaner re-checks each item at deletion time.
 - Admin scan runs the same binary as root through `osascript`, only for folders that failed with Unix permission errors (EACCES).
 - All current features must survive any redesign.
-- UI is SwiftUI only, using the current macOS design language (Liquid Glass). No web technology.
+- UI is SwiftUI only, no web technology. The look is Ballast's own (DESIGN.md), minimal, not the stock macOS one.
 - Update checks (Sparkle) are off until the user allows them. Anonymous usage data (PostHog) is on by default (owner's decision, 2026-12-31): it starts only once a notice with Turn Off has been on screen, and an earlier No Thanks is kept. It carries only fixed-list values, booleans and ranges, never paths, names or exact sizes, and every event is defined in one file (`Telemetry.swift`) that Settings › Privacy lists from.
 - Signed with the owner's Apple Development identity so the Full Disk Access grant survives rebuilds.
 - `Catalog.isProjectArtifact` recognizes every `ArtifactKind` (each confirmed by its marker file) plus Xcode DerivedData kept inside a project; virtualenvs without a lockfile, Pods Git doesn't ignore, Composer `vendor` and Elixir `deps` need a tick.

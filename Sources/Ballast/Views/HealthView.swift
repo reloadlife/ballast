@@ -457,7 +457,7 @@ struct PackagesToSend: View {
     }
 }
 
-/// What OSV said: an all-clear, or each match to act on in magenta.
+/// What OSV said: an all-clear, or each match to act on in red.
 struct VulnerabilityResults: View {
     let report: VulnerabilityReport
 

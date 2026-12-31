@@ -377,7 +377,7 @@ struct SystemMonitorView: View {
                                 .controlSize(.small)
                             Button("Force Quit") { pendingForceQuitGroup = culprit.group }
                                 .buttonStyle(.bordered)
-                                .tint(.red)
+                                .tint(Theme.hazard)
                                 .controlSize(.small)
                         }
                     }
@@ -1947,7 +1947,7 @@ private struct ProcessInspectorSheet: View {
                         .buttonStyle(.bordered)
                     Button("Force Quit", role: .destructive, action: onForceQuit)
                         .buttonStyle(.borderedProminent)
-                        .tint(.red)
+                        .tint(Theme.hazard)
                 } else {
                     Text("System process (read-only)")
                         .font(.caption)

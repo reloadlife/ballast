@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Component guide (Chart Under Glass)
+// MARK: - Component guide
 //
 // Use these instead of rebuilding a look per screen. Tokens are in
 // Theme.swift (water, shoal, land, contour, depth[0...4], sea, ink, onInk,
@@ -33,14 +33,14 @@ import SwiftUI
 //       on glass).
 //   .tint(Theme.control)           On each segmented picker and toggle
 //       button (never per scene: a scene tint fills every glass and
-//       bordered button). Links keep the system link color; macOS draws
-//       .link in it whatever the tint.
+//       bordered button). 
+//   .buttonStyle(.textLink)        A link in the text's own ink, underlined.
 //
 // Figures and data
-//   Sounding(bytes:)               Every byte figure: italic, tabular,
+//   Sounding(bytes:)               Every byte figure: tabular,
 //       right-aligned to one column edge per list, counts to new values.
 //   DepthBar(segments:free:total:drain:)  (DepthBar.swift) The storage
-//       bar as depth bands; System is land, free space is open water.
+//       bar as depth bands; free space is left bare.
 //       Pass BallastDrop.latest as `drain` to play the drop moment.
 //   DepthProgress(fraction:)       (DepthBar.swift) Thin depth-tinted
 //       progress line; nil fraction = indeterminate.
@@ -52,10 +52,10 @@ import SwiftUI
 //   SafetyMark(level:)             (SafetyMark.swift) A verdict as a shape:
 //       safe = checkmark circle, quit first = pause rectangle, caution =
 //       triangle, protected = lock. Color is only the second cue, never
-//       magenta. Safety.Level.symbol / .color / .title use the same shapes.
+//       red. Safety.Level.symbol / .color / .title use the same shapes.
 //   WhatIsThisButton(path:)        (WhatIsThis.swift) Info button with a
 //       popover explaining a location from the knowledge base.
-//   Theme.hazard (magenta)         Only hazards the user can act on (low
+//   Theme.hazard (red)             Only hazards the user can act on (low
 //       space, items that need a decision). Never decoration, never safety.
 //
 // States
@@ -63,7 +63,7 @@ import SwiftUI
 //       with the loading shimmer, only while data is actually loading.
 //   .loadingShimmer(_:)            The shimmer itself, for custom skeletons.
 //   EmptyChart(symbol:title:message:action:)  (ChartPieces.swift) All
-//       clear / empty states on open water with a static contour motif.
+//       clear / empty states.
 //
 // Shell (RootView.swift + BallastDock.swift + BallastDrop.swift)
 //   BallastDock                    The floating glass dock showing the
@@ -75,7 +75,7 @@ import SwiftUI
 
 // MARK: Motion vocabulary
 
-/// The motion grammar for Chart Under Glass. Every value is interruptible
+/// The motion grammar. Every value is interruptible
 /// (springs), exits are faster than entrances, and `Motion.animation(_:)`
 /// still turns all of it off under Reduce Motion.
 extension Motion {

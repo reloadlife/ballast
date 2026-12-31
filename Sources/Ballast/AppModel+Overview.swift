@@ -36,7 +36,7 @@ extension AppModel {
     }
 
     /// Less free than the user asked to be warned at: the one storage
-    /// hazard they can act on, drawn in chart magenta.
+    /// hazard they can act on, drawn in red.
     var isLowOnSpace: Bool {
         totalBytes > 0 && freeBytes < preferences.lowSpaceThreshold
     }

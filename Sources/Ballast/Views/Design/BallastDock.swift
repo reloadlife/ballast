@@ -2,13 +2,13 @@ import SwiftUI
 
 /// The Ballast dock: the Clean Up page gathered at the bottom of the detail
 /// column as merging Liquid Glass capsules. Reading order: item count, total
-/// bytes, outstanding review count (magenta), and "Review List". At compact
+/// bytes, outstanding review count (red), and "Review List". At compact
 /// widths, outstanding decisions stay visible ahead of secondary detail.
 struct BallastDock: View {
     let count: Int
     let bytes: Int64
     /// Items that need a decision before they can be cleaned (quit first,
-    /// unticked caution): a hazard the user can act on, so magenta.
+    /// unticked caution): a hazard the user can act on, so red.
     var needsYou = 0
     /// Items still being measured after a drop from Finder.
     var measuring = 0

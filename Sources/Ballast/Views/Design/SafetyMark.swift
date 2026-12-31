@@ -4,7 +4,7 @@ import SwiftUI
 /// survives Increase Contrast, Reduce Transparency, grayscale and color
 /// blindness: safe is a checkmark in a circle, quit first a pause in a
 /// rectangle, caution a triangle, protected a lock. Color is the second
-/// cue and never magenta. VoiceOver reads the verdict's title.
+/// cue and never red. VoiceOver reads the verdict's title.
 struct SafetyMark: View {
     let level: Safety.Level
     /// Shows the verdict's title beside the mark.

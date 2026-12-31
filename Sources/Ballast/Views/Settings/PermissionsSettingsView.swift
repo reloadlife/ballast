@@ -81,7 +81,7 @@ struct PermissionsSettingsView: View {
     }
 
     /// Passed, or needs attention: each "off" state here has a button
-    /// that fixes it, so it's the actionable magenta.
+    /// that fixes it, so it's the actionable red.
     private func status(_ good: Bool, on: String, off: String) -> some View {
         StatusMark(state: good ? .passed : .attention, title: good ? on : off)
     }

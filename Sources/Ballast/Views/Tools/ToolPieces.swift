@@ -86,7 +86,7 @@ struct ToolActivityLine: View {
 }
 
 /// A tool's last outcome: what happened, a command to run in Terminal when
-/// Ballast can't do it itself, and a close button. A failure is magenta
+/// Ballast can't do it itself, and a close button. A failure is red
 /// only when there's something to do about it (a command to run).
 struct ToolOutcomeLine: View {
     var message: String?

@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The storage bar drawn as depth bands. Each category keeps one band
 /// (Applications deepest, then your files, caches, build files, other),
-/// so a category is the same blue from scan to scan and through the drop
+/// so a category is the same color from scan to scan and through the drop
 /// moment, when sizes change mid-animation. System is land (it can't be moved), what
-/// waits in the Trash is a hatched buff-grey band beside the water (it
+/// waits in the Trash is a hatched grey band beside the water (it
 /// still takes space, but it's on its way out), and free space is open
 /// water outlined by one contour hairline. Each band shows its name and
 /// size on hover, and VoiceOver reads the whole bar as one summary.
@@ -123,7 +123,7 @@ struct DepthBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated static let gap: CGFloat = 1.5
-    /// The Trash band's base: buff land washed toward grey.
+    /// The Trash band's base: the protected grey, thinned.
     nonisolated static var trashBase: Color { Theme.verdictBlocked.opacity(0.35) }
 
     var body: some View {
@@ -400,7 +400,7 @@ extension DepthBar {
 
 // MARK: Progress
 
-/// A thin progress line in the chart's blues: determinate when `fraction`
+/// A thin progress line in the ink's own tone: determinate when `fraction`
 /// is known, the system's indeterminate bar (tinted) when it isn't. Its
 /// only motion is the work itself.
 struct DepthProgress: View {

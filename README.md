@@ -13,7 +13,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
-  <img src="docs/overview-light.png" width="720" alt="Ballast's overview: a storage bar split into Applications, Your files, Caches, Build files and System, with 39 GB marked as safe to clean">
+  <img src="docs/overview-light.png" width="720" alt="Ballast's Home with sample figures: 73 GB free, the disk drawn in 3D with a block for each kind of data, and what to do first">
 </picture>
 
 [Download](https://github.com/reloadlife/ballast/releases/latest) · [Features](docs/features.md) · [FAQ](#faq) · [How it works](docs/how-it-works.md) · [Privacy](docs/privacy.md)
@@ -71,7 +71,11 @@ Vulnerability coverage currently includes Homebrew core formulae in `/opt/homebr
 - **Whole-disk index.** Every folder is measured, the way `du` counts it, not sampled.
 - **Always current.** Changes are replayed from FSEvents while the app runs; no rescans.
 - **What grew.** See which folders grew since yesterday, last week or last month.
-- **Explorer.** A clickable treemap and table, with folder search across the whole disk.
+- **A page for everything.** Home, Clean Up, Disk, Big Files, Growth, Performance, Health, iPhone, Projects and Tools, each one click away.
+- **Your disk as a solid block.** Home draws what's on it in 3D, to scale. Drag to turn it.
+- **Ask in your own words.** "Videos I haven't touched in a year." Apple's on-device model reads the question; the answer is Ballast's own list. Nothing leaves your Mac.
+- **iPhone over a cable.** Find its large videos, screenshots and burst leftovers, then copy them to your Mac, move them or delete them.
+- **Disk.** A clickable treemap and table, with folder search across the whole disk.
 - **Auto-clean rules.** For example, "delete `.next` once its project is untouched for 3 days".
 - **Low-space alert, menu bar item and desktop widget.**
 - **Shortcuts, Siri and Spotlight actions.**
@@ -85,7 +89,7 @@ See [every feature in detail](docs/features.md).
 
 ### How do I find out what is taking up space on my Mac?
 
-Open Ballast. The Overview splits used space into Applications, your files, caches, build files and System Data. It also lists the largest folders and files and what grew recently. Click any folder to drill into it in Explorer.
+Open Ballast. Home splits used space into Applications, your files, caches, build files and System Data. **Big Files** lists the largest folders and files, **Growth** shows what got bigger recently, and **Disk** lets you drill into any folder.
 
 ### What is "System Data" on a Mac, and how do I reduce it?
 
@@ -106,6 +110,10 @@ No, not by default. Items go to the Trash and every cleanup can be put back. Del
 ### Why does Ballast need Full Disk Access?
 
 macOS hides Mail, Photos, iOS backups and some app data from every app unless you grant it. Without it, those folders can't be measured and Ballast says how many it couldn't read.
+
+### Can it clean my iPhone?
+
+Its photos and videos, yes: connect it with a cable and open **iPhone**. iOS doesn't let a Mac see or clean app data, messages or caches, so Ballast doesn't claim to. With iCloud Photos on, the phone lets a Mac copy but not delete.
 
 ### Is Ballast free? Does it collect data?
 

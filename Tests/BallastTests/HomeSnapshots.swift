@@ -50,6 +50,32 @@ import Testing
         try OverviewSnapshots.both(page(Self.busy, segments: OverviewSnapshots.segments, width: 860), name: "home")
     }
 
+    /// The README's picture. Drawn by a real window, so its buttons show.
+    @Test func renderReadme() throws {
+        var input = Self.busy
+        input.load = .init()
+        // Adds up to what's used: 494 - 73 GB.
+        let used: [(DepthBar.Category, Int64)] = [(.applications, 62), (.yourFiles, 190), (.caches, 31), (.build, 39), (.system, 87), (.trash, 12)]
+        let segments = used.map { DepthBar.Segment(category: $0.0, bytes: $0.1 * Self.gb) }
+        let view = page(input, segments: segments, width: 860)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, name == "dark" ? .dark : .light))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: .now + 0.5)
+            let size = host.bounds.size
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+                                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.retagging(with: .sRGB))
+            bitmap.size = size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let folder = try #require(ComponentSnapshots.folder)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("readme-\(name).png"))
+        }
+    }
+
     @Test func renderAnswer() throws {
         let rows = [("Holiday 2023.mov", 9.4), ("Screen Recording.mov", 4.1), ("wedding-final.mp4", 1.2)].map {
             AskAnswer.Row(name: $0.0, path: "/Users/me/Movies/" + $0.0, bytes: Int64($0.1 * 1e9), kind: .file)

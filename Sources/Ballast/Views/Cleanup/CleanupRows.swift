@@ -23,6 +23,7 @@ struct TickBox: View {
     var body: some View {
         Toggle(sources: sources, isOn: \.self) { Text("Clean \(name)") }
             .toggleStyle(.checkbox)
+            .tint(Theme.accent)
             .labelsHidden()
             .frame(width: 22)
             .help(help)

@@ -682,7 +682,7 @@ private struct SidebarFooter: View {
                 }
                 .transition(.opacity)
             } else if let error = model.errorMessage {
-                // Information, not a hazard to act on: no magenta.
+                // Information, not a hazard to act on: no red.
                 VStack(alignment: .leading, spacing: 5) {
                     Label(error, systemImage: "exclamationmark.circle")
                         .font(.caption)

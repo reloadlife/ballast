@@ -80,11 +80,9 @@ public enum ChartPalette {
     public static func accentHex(isDark: Bool) -> UInt32 { isDark ? 0xFF6B2C : 0xF4602A }
     /// Text on the accent.
     public static let onAccentHex: UInt32 = 0x150A04
-    public static let accent = dynamic(light: accentHex(isDark: false), dark: accentHex(isDark: true))
+    public static let accent = dynamic(light: accentHex(isDark: false), dark: accentHex(isDark: true), lightHC: 0xDD4A10, darkHC: 0xFF8A55)
     /// Its second step, for data only: build files beside caches.
     public static let accentSoft = dynamic(light: 0xF9A886, dark: 0xB94F22, lightHC: 0xD98058, darkHC: 0xD0683A)
-    /// The accent as text or a symbol on the page.
-    public static let accentText = dynamic(light: 0xA93A0B, dark: 0xFF8450, lightHC: 0x7F2800, darkHC: 0xFFA37C)
     public static let onAccent = dynamic(light: onAccentHex, dark: onAccentHex)
     public static let onInk = dynamic(light: 0xFFFFFF, dark: 0x0A1112, lightHC: 0xFFFFFF, darkHC: 0x000000)
     public static let hazard = dynamic(light: 0xB0162F, dark: 0xFF7088, lightHC: 0x8A0A20, darkHC: 0xFFB0B5)

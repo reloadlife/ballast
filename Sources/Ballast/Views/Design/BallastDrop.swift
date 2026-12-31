@@ -12,7 +12,7 @@ import SwiftUI
 /// RootView's DropRelay fires it from each cleanup report; screens read it:
 ///
 ///     @Environment(\.ballastDrop) private var drop
-///     DepthBar(segments: …, free: …, total: …, drain: drop.latest)
+///     DiskBlock(segments: …, free: …, drain: drop.latest)
 ///
 /// Every token only ever grows, so a view that appears later never replays
 /// an old drop: animations run on a *change* of token, not on its value.

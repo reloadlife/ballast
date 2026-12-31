@@ -39,7 +39,6 @@ enum Theme {
     /// The one accent: what can be cleaned, and a page's primary action.
     static var accent: Color { ChartPalette.accent }
     static var accentSoft: Color { ChartPalette.accentSoft }
-    static var accentText: Color { ChartPalette.accentText }
     static var onAccent: Color { ChartPalette.onAccent }
     /// The strongest neutral.
     static var ink: Color { depth[4] }

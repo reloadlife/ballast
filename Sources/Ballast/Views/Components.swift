@@ -6,7 +6,7 @@ extension Int64 {
 }
 
 /// A row's share of something larger (its parent, the largest item): a
-/// thin bar in the chart's blues. Pass `tint` for a different meaning
+/// thin bar in ink. Pass `tint` for a different meaning
 /// (Theme.hazard for low space).
 struct SizeBar: View {
     let fraction: Double
@@ -190,15 +190,6 @@ enum Age: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// Color only where age is worth noticing: long-untouched is the signal.
-    var color: Color {
-        switch self {
-        case .week, .month, .quarter, .unknown: .secondary
-        case .halfYear: .orange
-        case .year, .older: .red
-        }
-    }
-
     static func relative(_ newest: Int64) -> String {
         guard newest > 0 else { return "–" }
         return Date(timeIntervalSince1970: TimeInterval(newest))
@@ -206,27 +197,10 @@ enum Age: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Small colored "last modified" capsule.
-struct AgeBadge: View {
-    let newest: Int64
-    /// Rows the user can't act on (protected, locked, empty) never get the
-    /// "stale" warning color: it would be alarm with nothing to do.
-    var muted = false
-
-    var body: some View {
-        let age = Age(newest: newest)
-        Text(Age.relative(newest))
-            .font(.caption)
-            .monospacedDigit()
-            .foregroundStyle(muted ? Color.secondary : age.color)
-            .help("Last modified \(Age.relative(newest)) (\(age.label.lowercased()))")
-    }
-}
-
 // MARK: Cleanup list
 
 extension Safety.Level {
-    /// The verdict's second cue. Never magenta: see Theme.verdictSafe.
+    /// The verdict's second cue. Never red: see Theme.verdictSafe.
     var color: Color {
         switch self {
         case .safe: Theme.verdictSafe
