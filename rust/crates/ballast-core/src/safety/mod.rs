@@ -252,6 +252,11 @@ impl<'a> Rules<'a> {
     }
 
     pub(crate) fn canonical(&self, path: &str) -> String {
+        // Another system's paths mean nothing to this one's disk: Windows
+        // would read "/home/me" as "C:/home/me".
+        if cfg!(windows) != (self.system == System::Windows) {
+            return path.to_owned();
+        }
         let path = paths::canonical(path);
         if self.system == System::Mac { paths::unaliased(&path).into_owned() } else { path }
     }
