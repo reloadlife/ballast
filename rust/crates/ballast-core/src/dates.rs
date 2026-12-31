@@ -44,6 +44,11 @@ pub fn from_iso(text: &str) -> Option<i64> {
     Some(date * 86_400 + number(11..13)? * 3600 + number(14..16)? * 60 + number(17..19)? - offset * 60)
 }
 
+/// How far local time is ahead of UTC at that moment, in seconds.
+pub fn local_offset(seconds: i64) -> i64 {
+    crate::platform::local_offset(seconds)
+}
+
 /// "3 hours ago".
 pub fn ago(seconds: i64) -> String {
     let passed = (crate::sync::unix_now() - seconds).max(0);
