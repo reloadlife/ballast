@@ -122,10 +122,13 @@ impl MountTable {
         system::drive(self, path)
     }
 
-    /// Something else mounted inside `folder`: removing the folder would
+    /// Something mounted at `folder` or inside it: removing the folder would
     /// reach into it.
     pub fn inside(&self, folder: &str) -> Option<&Mount> {
-        self.0.iter().find(|m| is_inside(&paths::display(&m.path), folder))
+        self.0.iter().find(|m| {
+            let mount = paths::display(&m.path);
+            mount == folder || is_inside(&mount, folder)
+        })
     }
 
     /// This account's Trash folders on connected, writable drives.
@@ -279,7 +282,8 @@ mod tests {
         assert_eq!(table.of("/a/bc").unwrap().path, "/a");
         assert_eq!(table.of("/x").unwrap().path, "/");
         assert_eq!(table.inside("/a").unwrap().path, "/a/b");
-        assert!(table.inside("/a/b").is_none());
+        assert_eq!(table.inside("/a/b").unwrap().path, "/a/b", "the folder is the disk");
+        assert!(table.inside("/a/c").is_none());
     }
 
     #[test]

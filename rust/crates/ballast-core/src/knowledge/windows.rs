@@ -43,6 +43,26 @@ pub(super) fn entries() -> Vec<Entry> {
             "Web content apps downloaded.",
         )
         .action(CleanAction::Contents),
+        protected(
+            "outlook.attachments",
+            "Attachments opened in Outlook",
+            "AppData/Local/Microsoft/Windows/INetCache/Content.Outlook",
+            UserData,
+            "An attachment you opened, changed and saved is only in here.",
+        )
+        .guidance("Copy what you need to another folder first."),
+        synced(
+            "office.unsaved",
+            "Office's upload queue",
+            "AppData/Local/Microsoft/Office/*/OfficeFileCache*",
+            "Changes to shared documents that may not have been uploaded yet.",
+        ),
+        synced(
+            "onenote.cache",
+            "OneNote's notebooks",
+            "AppData/Local/Microsoft/OneNote",
+            "Notes that may not have synced yet.",
+        ),
         cache(
             "windows.wer",
             "Crash reports",

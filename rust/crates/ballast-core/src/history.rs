@@ -2,8 +2,9 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use std::time::{Duration, Instant};
 
-use crate::cleaner::Outcome;
+use crate::cleaner::{Outcome, PlanItem};
 use crate::locks::FileLock;
 use crate::sync::unix_now_f64;
 use crate::volumes::MountTable;
@@ -20,15 +21,25 @@ pub struct TrashMove {
     pub to: String,
     #[serde(default)]
     pub restored: bool,
+    /// Tells it from what takes its name in the Trash later; see
+    /// `trash::mark`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mark: Option<u64>,
+    #[serde(flatten)]
+    other: Map<String, Value>,
 }
 
 impl TrashMove {
     pub fn new(from: &str, to: &str) -> Self {
-        Self { from: from.to_owned(), to: to.to_owned(), restored: false }
+        Self { from: from.to_owned(), to: to.to_owned(), restored: false, mark: trash::mark(to), other: Map::new() }
     }
     /// Can still be undone.
     pub fn is_pending(&self) -> bool {
-        !self.restored && std::fs::symlink_metadata(paths::native(&self.to)).is_ok()
+        !self.restored && self.is_there()
+    }
+    /// Still in the Trash, and still what was put there.
+    fn is_there(&self) -> bool {
+        std::fs::symlink_metadata(paths::native(&self.to)).is_ok() && trash::is_from(&self.to, &self.from, self.mark)
     }
 }
 
@@ -42,6 +53,14 @@ pub struct CleanedItem {
     /// Empty when it was deleted outright or cleaned by a tool's command.
     #[serde(default, deserialize_with = "readable")]
     pub moves: Vec<TrashMove>,
+    #[serde(flatten)]
+    other: Map<String, Value>,
+}
+
+impl CleanedItem {
+    pub fn new(item: &PlanItem, moves: Vec<TrashMove>) -> Self {
+        Self { name: item.name.clone(), path: item.path.clone(), bytes: item.bytes, moves, other: Map::new() }
+    }
 }
 
 /// Who asked for a cleanup.
@@ -113,13 +132,7 @@ impl CleanupRecord {
     pub fn add(&mut self, outcome: &Outcome) -> bool {
         let did = outcome.succeeded() || !outcome.moves.is_empty();
         if did {
-            let item = &outcome.item;
-            self.items.push(CleanedItem {
-                name: item.name.clone(),
-                path: item.path.clone(),
-                bytes: item.bytes,
-                moves: outcome.moves.clone(),
-            });
+            self.items.push(CleanedItem::new(&outcome.item, outcome.moves.clone()));
         }
         did
     }
@@ -144,7 +157,7 @@ impl CleanupRecord {
         let (mut restored, mut problems) = (Vec::new(), Vec::new());
         for item in self.items.iter_mut().flat_map(|i| &mut i.moves).filter(|m| !m.restored) {
             let name = paths::name(&item.from);
-            if std::fs::symlink_metadata(paths::native(&item.to)).is_err() {
+            if !item.is_there() {
                 // On a drive that's unplugged now it's still there, and Put
                 // Back works again once it's connected.
                 let gone = MountTable::read().drive(&item.to).filter(|d| !d.is_connected);
@@ -172,6 +185,7 @@ impl CleanupRecord {
 /// trash-log.json, newest last. The app, its background job and the command
 /// line all add to it, so every change holds a file lock. Writes replace the
 /// file whole, so reading needs none.
+#[derive(Clone)]
 pub struct TrashLog {
     path: String,
     limit: usize,
@@ -189,41 +203,132 @@ impl TrashLog {
     }
 
     pub fn load(&self) -> Vec<CleanupRecord> {
-        self.read().ok().flatten().unwrap_or_default()
+        let values = self.read().ok().flatten().unwrap_or_default();
+        values.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
     }
 
     /// Adds a record, or replaces the one with its id: a cleanup logs itself
-    /// after every item, so stopping halfway still leaves it in the log.
+    /// as it goes, so stopping halfway still leaves it in the log.
     pub fn save(&self, record: &CleanupRecord) -> Result<()> {
+        let new = serde_json::to_value(record).map_err(|e| Error::other(e.to_string()))?;
+        self.change(|records| {
+            match records.iter_mut().find(|r| r["id"] == *record.id) {
+                Some(old) => *old = new,
+                None => records.push(new),
+            }
+            // The newest of each kind: an agent's many small cleanups don't
+            // push out a person's.
+            let mut seen = [0; 3];
+            let kept: Vec<bool> = records
+                .iter()
+                .rev()
+                .map(|r| {
+                    let kind = if r["agent"] == true { 2 } else { usize::from(r["auto"] == true) };
+                    seen[kind] += 1;
+                    seen[kind] <= self.limit
+                })
+                .collect();
+            let mut kept = kept.into_iter().rev();
+            records.retain(|_| kept.next().unwrap_or(true));
+        })
+    }
+
+    /// Notes what was put back, and touches nothing else in the log: another
+    /// cleanup may have added to it since it was read.
+    pub fn mark_restored(&self, id: &str, restored: &[TrashMove]) -> Result<()> {
+        self.change(|records| {
+            let Some(record) = records.iter_mut().find(|r| r["id"] == *id) else { return };
+            let items = record.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten();
+            for entry in items.filter_map(|i| i.get_mut("moves")?.as_array_mut()).flatten() {
+                if restored.iter().any(|m| entry["from"] == *m.from && entry["to"] == *m.to) {
+                    entry["restored"] = true.into();
+                }
+            }
+        })
+    }
+
+    /// As JSON, so what a newer version wrote stays as it is.
+    fn change(&self, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
         let _lock = FileLock::acquire(&self.path)?;
         let mut records = match self.read()? {
             Some(records) => records,
             None => {
-                // Kept aside rather than overwritten: a format this version
-                // doesn't know mustn't cost anyone their way back.
-                let aside = format!("{}.unreadable.json", self.path.strip_suffix(".json").unwrap_or(&self.path));
-                std::fs::rename(paths::native(&self.path), paths::native(&aside))?;
+                self.set_aside()?;
                 Vec::new()
             }
         };
-        match records.iter_mut().find(|r| r.id == record.id) {
-            Some(old) => *old = record.clone(),
-            None => records.push(record.clone()),
-        }
-        let extra = records.len().saturating_sub(self.limit);
-        let text = serde_json::to_vec(&records[extra..]).map_err(|e| Error::other(e.to_string()))?;
+        change(&mut records);
+        let text = serde_json::to_vec(&records).map_err(|e| Error::other(e.to_string()))?;
         storage::write_atomic(&self.path, &text)
     }
 
-    /// None when there's a file, but not one this version can read.
-    fn read(&self) -> Result<Option<Vec<CleanupRecord>>> {
-        let bytes = match std::fs::read(paths::native(&self.path)) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(Vec::new())),
-            Err(e) => return Err(e.into()),
-        };
-        let values: Option<Vec<Value>> = serde_json::from_slice(&bytes).ok();
-        Ok(values.map(|v| v.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()))
+    /// Kept rather than overwritten: a format this version doesn't know
+    /// mustn't cost anyone their way back.
+    fn set_aside(&self) -> Result<()> {
+        let stem = self.path.strip_suffix(".json").unwrap_or(&self.path);
+        for number in 1.. {
+            let number = if number == 1 { String::new() } else { format!("-{number}") };
+            match crate::platform::rename_without_replacing(&self.path, &format!("{stem}.unreadable{number}.json")) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                result => return Ok(result?),
+            }
+        }
+        Ok(())
+    }
+
+    /// None when there's a file, but not one this version can read. What
+    /// isn't a record at all goes nowhere, but isn't one to put back either.
+    fn read(&self) -> Result<Option<Vec<Value>>> {
+        match std::fs::read(paths::native(&self.path)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Writes a cleanup down while it happens, not only when it's done: what was
+/// moved before a crash or a closed terminal can still be put back.
+pub(crate) struct Recorder {
+    log: TrashLog,
+    record: CleanupRecord,
+    /// What's done; the item going on now comes after it.
+    done: usize,
+    saved: Option<Instant>,
+}
+
+impl Recorder {
+    /// Between saves while one folder's contents go: often enough to lose
+    /// next to nothing, rarely enough not to rewrite the log for every file.
+    const PAUSE: Duration = Duration::from_millis(500);
+
+    pub fn new(log: TrashLog, permanent: bool, origin: Origin) -> Self {
+        Self { log, record: CleanupRecord::new(permanent, origin), done: 0, saved: None }
+    }
+
+    /// Something of `item` went to the Trash.
+    pub fn moved(&mut self, item: &PlanItem, moves: &[TrashMove]) -> Result<()> {
+        if self.saved.is_some_and(|s| s.elapsed() < Self::PAUSE) {
+            return Ok(());
+        }
+        self.record.items.truncate(self.done);
+        self.record.items.push(CleanedItem::new(item, moves.to_vec()));
+        self.save()
+    }
+
+    pub fn finished(&mut self, outcome: &Outcome) -> Result<()> {
+        self.record.items.truncate(self.done);
+        if !self.record.add(outcome) {
+            return Ok(());
+        }
+        self.done = self.record.items.len();
+        self.save()
+    }
+
+    fn save(&mut self) -> Result<()> {
+        self.log.save(&self.record)?;
+        self.saved = Some(Instant::now());
+        Ok(())
     }
 }
 
@@ -248,8 +353,17 @@ mod tests {
         assert_eq!((records[0].unix_date(), records[0].auto, records[0].agent), (1_798_307_200, true, false));
         records[0].agent = true;
         log.save(&records[0]).unwrap();
-        assert!(std::fs::read_to_string(format!("{root}/trash-log.json")).unwrap().contains(r#""new":7"#));
+        // Not even a record this version can't read is lost.
+        let kept = std::fs::read_to_string(format!("{root}/trash-log.json")).unwrap();
+        assert!(kept.contains(r#""new":7"#) && kept.ends_with(",3]"), "{kept}");
         assert_eq!(log.load(), records);
+        std::fs::write(format!("{root}/trash-log.json"), text).unwrap();
+        log.mark_restored(&records[0].id, &[TrashMove::new("/a/b", "/t/b")]).unwrap();
+        let kept = std::fs::read_to_string(format!("{root}/trash-log.json")).unwrap();
+        assert!(
+            kept.contains(r#"{"bad":1}"#) && kept.contains(r#"{"nope":1}"#) && log.load()[0].was_put_back(),
+            "{kept}"
+        );
     }
 
     #[test]
@@ -262,6 +376,12 @@ mod tests {
         records[24].permanent = true;
         log.save(&records[24]).unwrap();
         assert_eq!(log.load(), records[5..]);
+        let person = CleanupRecord::new(false, Origin::Person);
+        log.save(&person).unwrap();
+        for _ in 0..25 {
+            log.save(&CleanupRecord::new(false, Origin::Agent)).unwrap();
+        }
+        assert_eq!((log.load().len(), &log.load()[0]), (21, &person), "each kind has its own twenty");
         assert_eq!((records[0].id.len(), records[0].id.as_bytes()[14]), (36, b'4'));
     }
 
@@ -272,21 +392,34 @@ mod tests {
         log.save(&CleanupRecord::new(false, Origin::Person)).unwrap();
         assert_eq!(log.load().len(), 1);
         assert_eq!(std::fs::read_to_string(format!("{root}/trash-log.unreadable.json")).unwrap(), "{ not json");
+        std::fs::write(format!("{root}/trash-log.json"), "{ again").unwrap();
+        log.save(&CleanupRecord::new(false, Origin::Person)).unwrap();
+        assert_eq!(std::fs::read_to_string(format!("{root}/trash-log.unreadable.json")).unwrap(), "{ not json");
+        assert_eq!(std::fs::read_to_string(format!("{root}/trash-log.unreadable-2.json")).unwrap(), "{ again");
     }
 
     #[test]
     fn putting_back_makes_missing_folders_and_overwrites_nothing() {
         let (_dir, _, root) = log();
-        for name in ["one", "two"] {
-            std::fs::write(format!("{root}/{name} in trash"), name).unwrap();
+        let root = paths::canonical(&root);
+        for folder in ["Trash/files", "Trash/info"] {
+            std::fs::create_dir_all(format!("{root}/{folder}")).unwrap();
         }
+        let item = |name: &str, from: &str| {
+            std::fs::write(format!("{root}/Trash/files/{name}"), name).unwrap();
+            // What the Trash on Linux records.
+            std::fs::write(
+                format!("{root}/Trash/info/{name}.trashinfo"),
+                format!("[Trash Info]\nPath={root}/{from}\n"),
+            )
+            .unwrap();
+            TrashMove::new(&format!("{root}/{from}"), &format!("{root}/Trash/files/{name}"))
+        };
+        let moves = vec![item("one", "gone/deep/one"), item("two", "two"), item("three", "three")];
+        std::fs::remove_file(format!("{root}/Trash/files/three")).unwrap();
         std::fs::write(format!("{root}/two"), "new").unwrap();
         let mut record = CleanupRecord::new(false, Origin::Person);
-        let moves = ["gone/deep/one", "two", "three"].iter().zip(["one", "two", "three"]);
-        let moves = moves
-            .map(|(from, to)| TrashMove::new(&format!("{root}/{from}"), &format!("{root}/{to} in trash")))
-            .collect();
-        record.items.push(CleanedItem { name: "x".into(), path: root.clone(), bytes: 0, moves });
+        record.items.push(CleanedItem { name: "x".into(), path: root.clone(), bytes: 0, moves, other: Map::new() });
         let (restored, problems) = record.put_back();
         assert_eq!((restored.len(), problems.len()), (1, 2), "{problems:?}");
         assert!(problems[0].starts_with("A new two exists") && problems[1].contains("no longer"));
