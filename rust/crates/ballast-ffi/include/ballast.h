@@ -80,6 +80,72 @@ int32_t ballast_rescan(const char *target, const char *folders, const char *titl
 // `results` is JSON: [{"path", "nodes": [what `--admin-scan` measured]}].
 int32_t ballast_graft(const char *target, const char *results, const BallastJob *job, char **error);
 
+// MARK: Verdicts
+//
+// `facts` is JSON: {"home", "temporary", "protected": [paths], "running":
+// [{"name", "id", "pid", "path"}], "installed": [{"name", "id"}]}.
+//
+// An action is {"type": "remove" | "contents" | "emptyTrash" | "command" |
+// "vacuum" | "uninstall"} with "command", or "owners" and "requiresReview",
+// or "bundleId" and "data".
+//
+// A verdict comes back as {"level": "safe" | "quitFirst" | "caution" |
+// "blocked", "reason", "app": {"name", "id", "pid", "path"} or absent}.
+
+// The rules for one moment: these apps, these protected folders. May be used
+// from several threads at once.
+typedef struct BallastRules BallastRules;
+int32_t ballast_rules_new(const char *facts, BallastRules **rules, char **error);
+void ballast_rules_free(BallastRules *rules);
+
+// Removing `path` entirely.
+int32_t ballast_assess(const BallastRules *rules, const char *path, bool is_directory, char **verdict, char **error);
+// Doing `action` to `path`.
+int32_t ballast_assess_action(const BallastRules *rules, const char *path, const char *action, char **verdict, char **error);
+
+// MARK: Reading an index
+//
+// `question` and the answer are JSON; see `Question` in src/read.rs.
+
+// One reader per index. Calls on it take turns.
+typedef struct BallastReader BallastReader;
+int32_t ballast_reader_open(const char *index, bool is_startup, BallastReader **reader, char **error);
+void ballast_reader_close(BallastReader *reader);
+int32_t ballast_reader_ask(const BallastReader *reader, const char *question, char **answer, char **error);
+
+// MARK: Cleaning
+
+typedef struct BallastVerdict BallastVerdict;
+#define BALLAST_SAFE 0
+#define BALLAST_QUIT_FIRST 1
+#define BALLAST_CAUTION 2
+#define BALLAST_BLOCKED 3
+// Answers a `judge` callback. The reason is copied. Not answering, or with a
+// level that isn't one of these, blocks.
+void ballast_verdict_set(BallastVerdict *verdict, int32_t level, const char *reason);
+
+typedef struct {
+    void *context;
+    // Before each item, by its place in `items`; may be NULL.
+    void (*next)(void *context, int64_t item);
+    // The app's own verdict on removing `path`; the stricter one stands.
+    // `item` is -1 then, or the item about to be cleaned as a whole.
+    // `minds_protection` is false for a folder that's only being emptied.
+    void (*judge)(void *context, int64_t item, const char *path, bool is_directory, bool minds_protection,
+                  BallastVerdict *verdict);
+    // May be NULL.
+    const BallastCancel *cancel;
+} BallastCleaning;
+
+// `items` is a JSON array of {"name", "path", "bytes", "action",
+// "isDirectory", "level", "reason", "included"}. `options` is {"permanently",
+// "kept": [paths], "roots": [app folders], "library", "staging",
+// "stagingThreshold", "waitSeconds"}. `outcomes` is an array of {"item",
+// "error", "note", "moves": [{"from", "to"}]}, in order, without the items
+// that weren't ready.
+int32_t ballast_clean(const char *facts, const char *items, const char *options, const BallastCleaning *cleaning,
+                      char **outcomes, char **error);
+
 #ifdef __cplusplus
 }
 #endif

@@ -171,11 +171,25 @@ impl Reader {
         Ok(self.big.get().expect("just set"))
     }
 
+    /// Every folder of at least `floor`.
+    pub fn folders_from(&self, floor: i64) -> Result<Vec<Folder>> {
+        if floor < BIG_FOLDER {
+            return self.with_paths(self.db.rows_at_least(floor)?);
+        }
+        Ok(self.big_folders()?.iter().filter(|f| f.row.total >= floor).cloned().collect())
+    }
+
     /// Folders where space concentrates: big, with no subfolder holding more
     /// than a quarter of it, so the space is really here and not further
     /// down.
     pub fn hotspots(&self, limit: usize, floor: i64) -> Result<Vec<Folder>> {
-        let big = self.big_folders()?;
+        let small;
+        let big = if floor < BIG_FOLDER {
+            small = self.folders_from(floor)?;
+            &small[..]
+        } else {
+            self.big_folders()?
+        };
         let mut largest: FxHashMap<i64, i64> = FxHashMap::default();
         for folder in big {
             if let Some(parent) = folder.row.parent {

@@ -84,6 +84,18 @@ impl Safety {
     pub fn quit_because(app: &RunningApp, reason: String) -> Self {
         Self { level: Level::QuitFirst, reason, app: Some(app.clone()) }
     }
+    /// The more careful of two verdicts. An app to quit comes before a look:
+    /// with it open nothing goes at all, and once it's closed both are asked
+    /// again.
+    pub fn stricter(self, other: Self) -> Self {
+        let rank = |s: &Self| match s.level {
+            Level::Safe => 0,
+            Level::Caution => 1,
+            Level::QuitFirst => 2,
+            Level::Blocked => 3,
+        };
+        if rank(&other) > rank(&self) { other } else { self }
+    }
     /// Can't be cleaned as things are.
     pub fn stops(&self) -> bool {
         matches!(self.level, Level::Blocked | Level::QuitFirst)
@@ -158,6 +170,10 @@ pub fn is_cache_name(component: &str) -> bool {
 
 type DriveLookup<'a> = Box<dyn Fn(&str) -> Option<DriveFacts> + Send + Sync + 'a>;
 
+/// Another engine's verdict on a path, whether it's a folder, and whether
+/// folders protected in Settings count.
+pub type SecondOpinion<'a> = Box<dyn Fn(&str, bool, bool) -> Safety + Send + Sync + 'a>;
+
 /// Everything a verdict depends on besides the path.
 pub struct Rules<'a> {
     pub system: System,
@@ -169,6 +185,9 @@ pub struct Rules<'a> {
     /// This account's temporary folder.
     pub temporary: String,
     pub drives: DriveLookup<'a>,
+    /// The Mac app asks its own rules too while both engines exist; the
+    /// stricter verdict stands.
+    pub second_opinion: Option<SecondOpinion<'a>>,
 }
 
 impl<'a> Rules<'a> {
@@ -180,6 +199,7 @@ impl<'a> Rules<'a> {
             protected: Vec::new(),
             temporary: temporary::user_directory(),
             drives: Box::new(|_| None),
+            second_opinion: None,
         };
         rules.protect(protected);
         rules
@@ -274,6 +294,14 @@ impl<'a> Rules<'a> {
     }
 
     fn judge(&self, path: &str, is_directory: bool, mind_protection: bool) -> Safety {
+        let verdict = self.own_judgment(path, is_directory, mind_protection);
+        match &self.second_opinion {
+            Some(ask) if verdict.level != Level::Blocked => verdict.stricter(ask(path, is_directory, mind_protection)),
+            _ => verdict,
+        }
+    }
+
+    fn own_judgment(&self, path: &str, is_directory: bool, mind_protection: bool) -> Safety {
         let given = if self.system == System::Windows { path.replace('\\', "/") } else { path.to_owned() };
         if !self.is_absolute(&given) || given.contains('\0') || given.split('/').any(|p| p == "..") {
             return Safety::blocked("Choose an absolute path without parent-directory traversal.");

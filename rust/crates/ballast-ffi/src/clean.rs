@@ -1,0 +1,194 @@
+//! Removing things, with the app's own rules asked at every step.
+
+use std::ffi::{CString, c_char, c_void};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use ballast_core::apps::Locations;
+use ballast_core::cleaner::{Cleaner, PlanItem};
+use ballast_core::reclaim::Reclaim;
+use ballast_core::safety::{Level, Safety};
+use serde::{Deserialize, Serialize};
+
+use crate::boundary::{bad_argument, call, give, json, put};
+use crate::job::BallastCancel;
+use crate::rules::{Action, Facts};
+
+pub struct BallastVerdict(Option<Safety>);
+
+/// # Safety
+/// `verdict` is what the callback was handed, and `reason` is NULL or
+/// NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ballast_verdict_set(verdict: *mut BallastVerdict, level: i32, reason: *const c_char) {
+    // SAFETY: as the caller promises.
+    let (Some(verdict), Ok(reason)) = (unsafe { (verdict.as_mut(), crate::boundary::text(reason, "reason")) }) else {
+        return;
+    };
+    let level = match level {
+        0 => Level::Safe,
+        1 => Level::QuitFirst,
+        2 => Level::Caution,
+        _ => Level::Blocked,
+    };
+    verdict.0 = Some(Safety { level, reason: reason.to_owned(), app: None });
+}
+
+#[repr(C)]
+pub struct BallastCleaning {
+    pub context: *mut c_void,
+    pub next: Option<unsafe extern "C" fn(*mut c_void, i64)>,
+    pub judge: Option<unsafe extern "C" fn(*mut c_void, i64, *const c_char, bool, bool, *mut BallastVerdict)>,
+    pub cancel: *const BallastCancel,
+}
+
+/// The app's side of a cleanup, which the header says may be used from any
+/// thread.
+#[derive(Clone, Copy)]
+struct App {
+    context: *mut c_void,
+    judge: unsafe extern "C" fn(*mut c_void, i64, *const c_char, bool, bool, *mut BallastVerdict),
+}
+// SAFETY: the header makes the caller promise it.
+unsafe impl Send for App {}
+// SAFETY: as above.
+unsafe impl Sync for App {}
+
+impl App {
+    fn judge(&self, item: i64, path: &str, is_directory: bool, minds_protection: bool) -> Safety {
+        let mut verdict = BallastVerdict(None);
+        if let Ok(path) = CString::new(path) {
+            // SAFETY: both live until the callback returns.
+            unsafe {
+                (self.judge)(self.context, item, path.as_ptr(), is_directory, minds_protection, &mut verdict);
+            }
+        }
+        verdict.0.unwrap_or_else(|| Safety::blocked("Ballast's own rules gave no answer, so it stays."))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Item {
+    name: String,
+    path: String,
+    bytes: i64,
+    action: Action,
+    is_directory: bool,
+    level: Level,
+    reason: String,
+    included: bool,
+}
+
+impl From<Item> for PlanItem {
+    fn from(item: Item) -> Self {
+        Self {
+            name: item.name,
+            path: item.path,
+            bytes: item.bytes,
+            action: item.action.into(),
+            is_directory: item.is_directory,
+            safety: Safety { level: item.level, reason: item.reason, app: None },
+            included: item.included,
+            reclaim: Reclaim::UNKNOWN,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Options {
+    permanently: bool,
+    /// What emptying a folder leaves in place.
+    kept: Vec<String>,
+    /// Folders holding apps, and the Library their data is in.
+    roots: Vec<String>,
+    library: String,
+    staging: String,
+    staging_threshold: i64,
+    /// For deletes going on in the background.
+    wait_seconds: f64,
+}
+
+#[derive(Serialize)]
+struct Moved<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+#[derive(Serialize)]
+struct Outcome<'a> {
+    /// Its place in the list.
+    item: usize,
+    error: &'a Option<String>,
+    note: &'a Option<String>,
+    moves: Vec<Moved<'a>>,
+}
+
+/// # Safety
+/// See the header.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ballast_clean(
+    facts: *const c_char,
+    items: *const c_char,
+    options: *const c_char,
+    cleaning: *const BallastCleaning,
+    outcomes: *mut *mut c_char,
+    error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: as the caller promises.
+    unsafe {
+        call(error, || {
+            // Without the app's rules there is no cleaning.
+            let cleaning = cleaning.as_ref().ok_or_else(|| bad_argument("cleaning is missing"))?;
+            let judge = cleaning.judge.ok_or_else(|| bad_argument("judge is missing"))?;
+            if outcomes.is_null() {
+                return Err(bad_argument("outcomes is missing"));
+            }
+            let app = App { context: cleaning.context, judge };
+            let options: Options = json(options, "options")?;
+            let items: Vec<PlanItem> = json::<Vec<Item>>(items, "items")?.into_iter().map(PlanItem::from).collect();
+            let ready: Vec<usize> = (0..items.len()).filter(|i| items[*i].is_ready()).collect();
+
+            let mut rules = json::<Facts>(facts, "facts")?.rules();
+            rules.second_opinion = Some(Box::new(move |path, is_directory, minds_protection| {
+                app.judge(-1, path, is_directory, minds_protection)
+            }));
+            let started = AtomicI64::new(-1);
+            let current = || ready[started.load(Ordering::Relaxed) as usize] as i64;
+            let mut cleaner = Cleaner::new(rules);
+            cleaner.permanently = options.permanently;
+            cleaner.kept = options.kept;
+            cleaner.locations = Locations { roots: options.roots, library: options.library };
+            cleaner.staging = options.staging;
+            cleaner.staging_threshold = options.staging_threshold;
+            cleaner.wait = Some(Duration::try_from_secs_f64(options.wait_seconds).unwrap_or_default());
+            cleaner.cancel = cleaning.cancel.as_ref().map(|c| c.0.clone()).unwrap_or_default();
+            cleaner.refuse = Some(Box::new(|item| {
+                let now = app.judge(current(), &item.path, item.is_directory, true);
+                let needs_review = now.level == Level::Caution && item.safety.level != Level::Caution;
+                (now.stops() || needs_review).then_some(now.reason)
+            }));
+            let done = cleaner.clean(&items, |_, outcome| {
+                if outcome.is_none() {
+                    started.fetch_add(1, Ordering::Relaxed);
+                    if let Some(next) = cleaning.next {
+                        next(cleaning.context, current());
+                    }
+                }
+            });
+            let done: Vec<Outcome> = done
+                .iter()
+                .zip(&ready)
+                .map(|(outcome, item)| Outcome {
+                    item: *item,
+                    error: &outcome.error,
+                    note: &outcome.note,
+                    moves: outcome.moves.iter().map(|m| Moved { from: &m.from, to: &m.to }).collect(),
+                })
+                .collect();
+            put(outcomes, give(serde_json::to_string(&done).expect("plain values")));
+            Ok(())
+        })
+    }
+}

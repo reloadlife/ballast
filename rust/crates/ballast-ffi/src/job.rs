@@ -7,7 +7,7 @@ use std::time::Duration;
 use ballast_core::scan::{Job, ScanStatus};
 use ballast_core::sync::CancelFlag;
 
-pub struct BallastCancel(CancelFlag);
+pub struct BallastCancel(pub(crate) CancelFlag);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ballast_cancel_new() -> *mut BallastCancel {

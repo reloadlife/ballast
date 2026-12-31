@@ -2,13 +2,19 @@
 //! in `include/ballast.h`.
 
 mod boundary;
+mod clean;
 mod job;
+mod read;
+mod rules;
 mod scan;
 
 pub use boundary::{Code, ballast_string_free};
+pub use clean::{BallastCleaning, BallastVerdict, ballast_clean, ballast_verdict_set};
 pub use job::{
     BallastCancel, BallastJob, BallastProgress, ballast_cancel_free, ballast_cancel_new, ballast_cancel_set,
 };
+pub use read::{BallastReader, ballast_reader_ask, ballast_reader_close, ballast_reader_open};
+pub use rules::{BallastRules, ballast_assess, ballast_assess_action, ballast_rules_free, ballast_rules_new};
 pub use scan::{ballast_full_scan, ballast_graft, ballast_rescan, ballast_update};
 
 use std::ffi::c_char;

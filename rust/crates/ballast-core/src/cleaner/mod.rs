@@ -66,7 +66,12 @@ pub struct Cleaner<'a> {
     /// Look for open apps again before each item. Off in tests, which bring
     /// their own.
     pub look_again: bool,
+    /// Asked right before each item; a reason means it stays. For what paths
+    /// alone don't decide: commands, databases and uninstalls.
+    pub refuse: Option<Refuse<'a>>,
 }
+
+pub type Refuse<'a> = Box<dyn Fn(&PlanItem) -> Option<String> + 'a>;
 
 type Attempt<T> = Result<T, String>;
 
@@ -96,6 +101,7 @@ impl<'a> Cleaner<'a> {
             wait: None,
             cancel: CancelFlag::new(),
             look_again: false,
+            refuse: None,
         }
     }
 
@@ -117,7 +123,8 @@ impl<'a> Cleaner<'a> {
                 self.rules.apps = self.rules.apps.refreshed();
             }
             let mut moves = Vec::new();
-            let result = self.clean_one(item, &purge, &mut moves);
+            let refused = self.refuse.as_ref().and_then(|refuse| refuse(item));
+            let result = refused.map_or_else(|| self.clean_one(item, &purge, &mut moves), Err);
             // Whatever did reach the Trash can be put back even on failure.
             let (error, note) = match result {
                 Ok(note) => (None, note),

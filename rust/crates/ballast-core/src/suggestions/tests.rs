@@ -79,6 +79,9 @@ fn answers_questions_about_the_index() {
     assert_eq!(reader.child_names(&paths::join(&disk.root, "a")).unwrap(), ["big", "small"]);
     assert_eq!(reader.size(&paths::join(&disk.root, "nope")), None);
     assert_eq!(reader.search("B_", 10).unwrap()[0].path, paths::join(&disk.root, "b_1"));
-    let hot: Vec<String> = reader.hotspots(10, 1).unwrap().into_iter().map(|f| f.path).collect();
-    assert_eq!(hot, [paths::join(&disk.root, "a/big"), paths::join(&disk.root, "b_1")]);
+    let hot = |floor| -> Vec<String> { reader.hotspots(10, floor).unwrap().into_iter().map(|f| f.path).collect() };
+    let at = |path: &str| paths::join(&disk.root, path);
+    assert_eq!(hot(10 * MB as i64), [at("a/big"), at("b_1")]);
+    // On a small drive less counts too.
+    assert_eq!(hot(1), [at("a/big"), at("b_1"), at("a/small")]);
 }
