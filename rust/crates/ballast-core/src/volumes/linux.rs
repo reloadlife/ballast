@@ -74,8 +74,15 @@ pub(super) fn drive(table: &MountTable, path: &str) -> Option<DriveFacts> {
     Some(facts)
 }
 
+/// The partition with the home folder. The startup disk's index covers it
+/// (`IndexTarget::also`), so it isn't another drive.
+fn holds_home(table: &MountTable, mount: &Mount, home: &str) -> bool {
+    table.of(home).is_some_and(|m| m.path == mount.path)
+}
+
 pub(super) fn mounted(table: &MountTable) -> (Vec<MountedVolume>, Vec<UnsupportedVolume>) {
     let root = crate::walker::device("/");
+    let home = &paths::canonical(paths::home());
     let mut seen: Vec<&str> = Vec::new();
     let (mut indexable, mut unsupported) = (Vec::new(), Vec::new());
     for mount in table.mounts() {
@@ -94,7 +101,11 @@ pub(super) fn mounted(table: &MountTable) -> (Vec<MountedVolume>, Vec<Unsupporte
             || ["/boot", "/efi", "/snap", "/var", "/nix", "/etc", "/usr"]
                 .iter()
                 .any(|s| mount.path == *s || is_inside(&mount.path, s));
-        if is_system || !REAL.contains(&mount.format.as_str()) || seen.contains(&mount.source.as_str()) {
+        if is_system
+            || holds_home(table, mount, home)
+            || !REAL.contains(&mount.format.as_str())
+            || seen.contains(&mount.source.as_str())
+        {
             continue;
         }
         let device = crate::walker::device(&mount.path);
@@ -137,4 +148,18 @@ pub(super) fn trashes(table: &MountTable) -> Vec<String> {
         .flat_map(|m| [join(&m.path, &format!(".Trash/{user}")), join(&m.path, &format!(".Trash-{user}"))])
         .filter(|t| std::fs::symlink_metadata(t).is_ok_and(|m| m.is_dir()) && crate::temporary::is_owned_by_user(t))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_partition_is_part_of_the_startup_disk() {
+        let mount = |path: &str| Mount { path: path.into(), format: "ext4".into(), is_local: true, ..Mount::default() };
+        let table = MountTable(["/", "/home", "/media/me/Backup"].map(mount).into());
+        let held = |home: &str| -> Vec<bool> { table.mounts().iter().map(|m| holds_home(&table, m, home)).collect() };
+        assert_eq!(held("/home/me"), [false, true, false]);
+        assert_eq!(held("/root"), [true, false, false]);
+    }
 }
