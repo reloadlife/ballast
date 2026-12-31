@@ -13,9 +13,9 @@ macro_rules! icons {
 
 icons! {
     "activity" "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause"
-    "copy" "copy-check" "external-link" "eye" "file" "flame" "folder" "folder-open" "folder-tree" "git-branch"
-    "hard-drive" "heart-pulse" "history" "house" "info" "layout-grid" "lock" "minus" "package" "plus" "refresh-cw"
-    "search" "settings" "shield" "sparkles" "square" "terminal" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb"
+    "copy" "copy-check" "download" "external-link" "eye" "fan" "file" "flame" "folder" "folder-open" "folder-tree" "git-branch"
+    "hard-drive" "heart-pulse" "history" "house" "info" "layers" "layout-grid" "lock" "minus" "music" "package" "plus" "refresh-cw"
+    "search" "settings" "shield" "sparkles" "square" "terminal" "thermometer" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb"
     "x"
 }
 

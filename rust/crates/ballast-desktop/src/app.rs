@@ -218,7 +218,7 @@ impl Root {
                 rows.push(if is_narrow {
                     div().h(px(14.)).into_any_element()
                 } else {
-                    div().px_3().pt_4().pb_1().text_sm().text_color(t.quiet).child(group).into_any_element()
+                    div().px_3().pt_3().pb_1().text_sm().text_color(t.quiet).child(group).into_any_element()
                 });
             }
             rows.push(self.page_row(page, is_narrow, has_keyboard, cx).into_any_element());
@@ -261,7 +261,7 @@ impl Root {
             .flex()
             .items_center()
             .gap_3()
-            .h(px(36.))
+            .h(px(31.))
             .mb(px(2.))
             .px_3()
             .rounded(px(6.))
@@ -340,8 +340,10 @@ impl Root {
                     "{error}. Nothing can be cleaned until it's fixed, because it says which folders are protected."
                 )
             }
-            None => model.error.clone()?,
+            None => model.error.clone().or_else(|| model.notice.clone())?,
         };
+        let is_good = !is_fixed && model.error.is_none();
+        let mark = if is_good { icon("circle-check", 17., t.safe) } else { icon("circle-alert", 17., t.hazard) };
         Some(
             div()
                 .id("banner")
@@ -356,13 +358,13 @@ impl Root {
                 .bg(t.shoal)
                 .border_b_1()
                 .border_color(t.contour)
-                .child(icon("circle-alert", 17., t.hazard))
+                .child(mark)
                 .child(div().flex_1().min_w_0().text_sm().child(text))
                 .when(!is_fixed, |this| {
                     this.child(Button::new("dismiss-error", "Dismiss").icon_only("x").on_click(cx.listener(
                         |this, _, _, cx| {
                             this.model.update(cx, |model, cx| {
-                                model.error = None;
+                                (model.error, model.notice) = (None, None);
                                 cx.notify();
                             })
                         },
