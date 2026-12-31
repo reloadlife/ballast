@@ -26,6 +26,10 @@ for arch in ${ARCHS:-$(uname -m)}; do
     esac
     # Homebrew's Rust has no rustup and only this Mac's target.
     if command -v rustup >/dev/null 2>&1; then rustup target add "$triple" >/dev/null 2>&1 || true; fi
+    if [ ! -d "$(rustc --print target-libdir --target "$triple")" ]; then
+        echo "error: this Rust can't build for $arch. Install Rust from https://rustup.rs (Homebrew's only builds for this Mac), then run this again." >&2
+        exit 1
+    fi
     cargo build --release --locked --package ballast-ffi --target "$triple"
     set -- "$@" "target/$triple/release/libballast_ffi.a"
 done

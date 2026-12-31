@@ -66,6 +66,7 @@ jobs:
           # The widget extension is inside, signed inside out.
           plutil -lint Ballast.app/Contents/Info.plist Ballast.app/Contents/PlugIns/BallastWidget.appex/Contents/Info.plist
           codesign --verify --strict --verbose=2 Ballast.app
+          lipo Ballast.app/Contents/MacOS/Ballast -verify_arch arm64 x86_64
 
       - name: Smoke-test the binary
         # The admin-scan entry point measures a folder and writes a plist;
@@ -73,3 +74,5 @@ jobs:
         run: |
           ./Ballast.app/Contents/MacOS/Ballast --admin-scan "$RUNNER_TEMP/walk.plist" "$GITHUB_WORKSPACE/Sources"
           plutil -lint "$RUNNER_TEMP/walk.plist"
+          # The Rust engine, as it ships.
+          ./Ballast.app/Contents/MacOS/Ballast --benchmark-scan rust "$GITHUB_WORKSPACE/Sources" "$RUNNER_TEMP/smoke/index.sqlite"

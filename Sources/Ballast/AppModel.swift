@@ -611,9 +611,11 @@ final class AppModel {
     var preferences = Preferences.load() {
         didSet {
             guard preferences != oldValue else { return }
-            preferences.remember()
-            schedulePreferencesSave()
-            noteChanges(from: oldValue)
+            if !isRereadingSettings {
+                Preferences.shared.change(from: oldValue, to: preferences)
+                schedulePreferencesSave()
+                noteChanges(from: oldValue)
+            }
             if preferences.protectedFolders != oldValue.protectedFolders { scheduleSafetyRefresh(after: .zero) }
             if preferences.staleMonths != oldValue.staleMonths {
                 Task { await reloadSuggestions() }
@@ -635,6 +637,18 @@ final class AppModel {
 
     @ObservationIgnored private var preferencesSave: Task<Void, Never>?
     @ObservationIgnored private var preferencesDirty = false
+    @ObservationIgnored private var isRereadingSettings = false
+
+    /// Shows what the command line changed in the settings meanwhile: when
+    /// the app comes to the front, and before it cleans. Two `stat` calls
+    /// when nothing did.
+    func rereadSettings() {
+        let (preferences, autoClean) = (Preferences.current, AutoCleanSettings.load())
+        isRereadingSettings = true
+        defer { isRereadingSettings = false }
+        if preferences != self.preferences { self.preferences = preferences }
+        if autoClean != self.autoClean { self.autoClean = autoClean }
+    }
 
     private func schedulePreferencesSave() {
         preferencesDirty = true
@@ -645,7 +659,7 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             await previous?.value
             let preferences = self.preferences
-            await Task.detached(priority: .utility) { preferences.save() }.value
+            await Task.detached(priority: .utility) { Preferences.shared.save() }.value
             // Clean only once it's on disk: a quit meanwhile writes it again.
             if self.preferences == preferences { preferencesDirty = false }
         }
@@ -1390,6 +1404,7 @@ final class AppModel {
             end(ticket)
             return
         }
+        rereadSettings()
         let freeBefore = freeBytes
         let drivesBefore = driveFree(items.map(\.path))
         let volumes = disks.compactMap(\.mounted)
@@ -1477,12 +1492,12 @@ final class AppModel {
         preferencesSave?.cancel()
         if preferencesDirty {
             preferencesDirty = false
-            preferences.save()
+            Preferences.shared.save()
         }
         autoCleanSave?.cancel()
         if autoCleanDirty {
             autoCleanDirty = false
-            autoClean.save()
+            AutoCleanSettings.shared.save()
         }
         if agentSyncPending {
             agentSync?.cancel()
@@ -1498,9 +1513,12 @@ final class AppModel {
     var autoClean = AutoCleanSettings.load() {
         didSet {
             guard autoClean != oldValue else { return }
-            scheduleAutoCleanSave()
-            if autoClean.background != oldValue.background { noteSetting(.autoCleanBackground, .on(autoClean.background)) }
-            if autoClean.rules != oldValue.rules { noteSetting(.autoCleanRules, nil) }
+            if !isRereadingSettings {
+                AutoCleanSettings.shared.change(from: oldValue, to: autoClean)
+                scheduleAutoCleanSave()
+                if autoClean.background != oldValue.background { noteSetting(.autoCleanBackground, .on(autoClean.background)) }
+                if autoClean.rules != oldValue.rules { noteSetting(.autoCleanRules, nil) }
+            }
             if autoClean.background && !oldValue.background { Notify.requestPermission() }
             scheduleAgentSync()
             Task { await recomputeVerdicts(reassess: false) }
@@ -1534,7 +1552,7 @@ final class AppModel {
     private func saveAutoCleanNow() async {
         guard autoCleanDirty else { return }
         let settings = autoClean
-        await Task.detached(priority: .utility) { settings.save() }.value
+        await Task.detached(priority: .utility) { AutoCleanSettings.shared.save() }.value
         if autoClean == settings { autoCleanDirty = false }
     }
 

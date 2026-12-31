@@ -46,8 +46,8 @@ if [ -n "$POSTHOG_API_KEY" ]; then
     fi
 fi
 
-# The engine the app links, first.
-./scripts/build-rust.sh
+# The engine the app links, first. A release build is for both kinds of Mac.
+ARCHS="arm64 x86_64" ./scripts/build-rust.sh
 
 # Builds both products: the app and its widget extension. The Shortcuts
 # actions need SwiftPM's Swift Build backend (the default in Xcode 27's
