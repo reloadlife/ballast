@@ -113,21 +113,25 @@ pub fn refresh_capacity() -> Result<Status> {
 
 /// Every figure again, from the index and what can be cleaned.
 pub fn rebuild(reader: &Reader, list: &[Suggestion]) -> Result<Status> {
+    let status = measure(&reader.overview()?, list)?;
+    status.save()?;
+    Ok(status)
+}
+
+/// The figures `rebuild` saves, without saving them.
+pub fn measure(overview: &Overview, list: &[Suggestion]) -> Result<Status> {
     let capacity = capacity().ok_or_else(|| Error::other("Couldn't read the disk's free space."))?;
-    let overview = reader.overview()?;
     let safe = suggestions::safe(list, Catalog::current());
-    let status = Status {
+    Ok(Status {
         date: unix_now(),
         volume_name: platform::volume_name(),
         total_bytes: capacity.total,
         free_bytes: capacity.free,
-        segments: segments(&overview, list, (capacity.total - capacity.free).max(0), System::CURRENT, paths::home()),
+        segments: segments(overview, list, (capacity.total - capacity.free).max(0), System::CURRENT, paths::home()),
         safe_to_clean: Reclaim::total(safe.iter().map(|s| s.item.reclaim)).certain(),
         freed_last_week: readings::freed(&readings::load(), 7),
         scanned_at: overview.scanned_at,
-    };
-    status.save()?;
-    Ok(status)
+    })
 }
 
 /// Applications, the home folder split into caches, build files and the
