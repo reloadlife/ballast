@@ -1,11 +1,16 @@
+mod alerts;
 mod clean;
 mod explain;
+mod fans;
 mod folder;
 mod list;
 mod mcp;
+mod monitor;
 mod person;
 mod scan;
+mod sensors;
 mod status;
+mod top;
 mod undo;
 
 use ballast_core::apps::Inventory;
@@ -34,6 +39,16 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// Processor, memory, disk, network, battery and heat, right now
+    Monitor(monitor::Options),
+    /// The apps that use most, and quitting them
+    Top(top::Options),
+    /// What slowed the computer down lately
+    Alerts(alerts::Options),
+    /// Every temperature and fan this computer reports
+    Sensors,
+    /// Fans, and holding them at a speed
+    Fans(fans::Options),
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -47,6 +62,11 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::Monitor(options) => monitor::run(&options, output),
+        Command::Top(options) => top::run(&options, output),
+        Command::Alerts(options) => alerts::run(&options, output),
+        Command::Sensors => sensors::run(output),
+        Command::Fans(options) => fans::run(&options, output),
         Command::Mcp => mcp::serve(),
     }
 }

@@ -167,6 +167,8 @@ pub struct Monitor {
     gpu: Paced<Option<f64>>,
     thermals: Paced<Thermals>,
     sample: u64,
+    /// Also list processes too small and idle to matter.
+    pub show_idle: bool,
 }
 
 impl Default for Monitor {
@@ -191,6 +193,7 @@ impl Monitor {
             gpu: Paced::every(0),
             thermals: Paced::every(3),
             sample: 0,
+            show_idle: false,
         }
     }
 
@@ -274,7 +277,7 @@ impl Monitor {
             let used = raw.time.saturating_sub(std::mem::replace(&mut known.time, raw.time));
             known.sample = self.sample;
             let cpu = elapsed.map_or(0.0, |e| used as f64 / 1e9 / e * 100.0);
-            if cpu < IDLE && raw.memory < SMALL {
+            if cpu < IDLE && raw.memory < SMALL && !self.show_idle {
                 continue;
             }
             let program = known.program.get_or_insert_with(|| {
@@ -328,6 +331,8 @@ pub fn missing_sensors() -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     /// A real sample of this computer, whichever it is.
@@ -341,14 +346,22 @@ mod tests {
         while Instant::now() < end {
             sum = std::hint::black_box(sum.wrapping_add(1));
         }
-        let start = Instant::now();
         let now = monitor.sample();
-        println!("a sample takes {:?}", start.elapsed());
-        println!("{} {:?} {:?}\n{:?} {:?}", chip().unwrap_or_default(), now.cpu, now.memory, now.network, now.disk);
-        println!("{:?} {:?} {:?} up {}", now.battery, now.gpu, now.thermals, text::uptime(now.uptime));
+
+        // Past the test's capture: what each system answers and what asking
+        // costs is worth seeing in every run.
+        let mut out = std::io::stderr().lock();
+        let _ = writeln!(out, "{} {:?} {:?}", chip().unwrap_or_default(), now.cpu, now.memory);
+        let _ = writeln!(out, "{:?} {:?} {:?} gpu {:?}", now.network, now.disk, now.battery, now.gpu);
+        let _ = writeln!(out, "{:?} {:?} up {}", now.thermal_state, now.thermals, text::uptime(now.uptime));
         for group in now.groups.iter().take(12) {
-            println!("{:>6.1}% {:>9} {} ×{}", group.cpu, text::memory(group.memory), group.name, group.processes.len());
+            let memory = text::memory(group.memory);
+            let _ = writeln!(out, "{:>6.1}% {memory:>9} {} ×{}", group.cpu, group.name, group.processes.len());
         }
+        let start = Instant::now();
+        (0..20).for_each(|_| drop(monitor.sample()));
+        let _ = writeln!(out, "{} processes, {:?} a sample", monitor.raws.len(), start.elapsed() / 20);
+        drop(out);
 
         assert!(!now.cpu.per_core.is_empty() && now.cpu.total > 0.0 && now.cpu.total <= 1.0);
         assert!(now.memory.total > 1 << 28 && now.memory.used > 0 && now.memory.used <= now.memory.total);

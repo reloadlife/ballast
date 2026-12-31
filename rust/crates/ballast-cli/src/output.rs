@@ -24,6 +24,13 @@ impl Output {
         Ok(())
     }
 
+    /// One answer of many: JSON on a line of its own.
+    pub fn line<T: Serialize>(&self, answer: &T) -> ballast_core::Result<()> {
+        let value = serde_json::to_value(answer).map_err(|e| ballast_core::Error::other(e.to_string()))?;
+        println!("{value}");
+        Ok(())
+    }
+
     pub fn fail(&self, message: &str) {
         if self.json {
             println!("{}", serde_json::json!({ "error": message }));
