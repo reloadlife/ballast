@@ -49,6 +49,14 @@ impl Repository {
         std::fs::write(path, text).unwrap();
     }
 
+    /// What Git keeps while it's in the middle of something.
+    fn leave(&self, folder: &str, file: &str) {
+        let git = self.git(folder, &["rev-parse", "--absolute-git-dir"]);
+        let path = join(&git, file);
+        std::fs::create_dir_all(paths::parent(&path).unwrap()).unwrap();
+        std::fs::write(path, "x\n").unwrap();
+    }
+
     fn commit(&self, folder: &str) {
         self.git(folder, &["add", "."]);
         self.git(folder, &["commit", "-q", "--allow-empty", "-m", "x"]);
@@ -194,6 +202,71 @@ fn a_repositorys_config_never_runs_commands() {
     git.remove(&tree, &test.main, &rules).unwrap();
     assert!(!paths::exists(&tree.path));
     assert!(!paths::exists(&marker), "something in the repository's config ran");
+}
+
+/// Work Git's own answers leave out, each on its own.
+#[test]
+fn work_that_looks_like_nothing_keeps_a_worktree() {
+    type Lay = fn(&Repository, &str);
+    let cases: [(&str, Lay); 13] = [
+        ("a repository in a build folder", |t, side| {
+            t.write("work/side/node_modules/pages/file", "x");
+            t.git(&join(side, "node_modules/pages"), &["init", "-q"]);
+        }),
+        ("another worktree as the build folder", |t, side| {
+            let pages = join(side, "node_modules");
+            t.git(&t.main, &["worktree", "add", "-q", "-b", "pages", &pages]);
+        }),
+        ("a bare repository in a build folder", |t, side| {
+            t.git(side, &["init", "-q", "--bare", "node_modules/a/b/c/d/store"]);
+        }),
+        ("skip-worktree", |t, side| {
+            t.git(side, &["update-index", "--skip-worktree", "tracked"]);
+            t.write("work/side/tracked", "changed\n");
+        }),
+        ("assume-unchanged", |t, side| {
+            t.git(side, &["update-index", "--assume-unchanged", "tracked"]);
+            t.write("work/side/tracked", "changed\n");
+        }),
+        ("a stopped rebase", |t, side| t.leave(side, "rebase-merge/autostash")),
+        ("a stopped am", |t, side| t.leave(side, "rebase-apply/next")),
+        ("a merge", |t, side| t.leave(side, "MERGE_HEAD")),
+        ("a merge's autostash", |t, side| t.leave(side, "MERGE_AUTOSTASH")),
+        ("a cherry-pick", |t, side| t.leave(side, "CHERRY_PICK_HEAD")),
+        ("a revert", |t, side| t.leave(side, "REVERT_HEAD")),
+        ("a bisect", |t, side| t.leave(side, "BISECT_LOG")),
+        ("checks pointed elsewhere", |t, side| {
+            t.git(&t.main, &["config", "extensions.worktreeConfig", "true"]);
+            t.git(side, &["config", "--worktree", "core.worktree", &t.main]);
+            t.write("work/side/untracked", "x");
+        }),
+    ];
+    let mut lost = Vec::new();
+    for (what, lay) in cases {
+        let test = Repository::new();
+        let side = test.path("work/side");
+        test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &side]);
+        let (git, rules, tree) = (Git::default(), rules(&test), test.worktree("work/side"));
+        assert_eq!(git.check(&tree, &rules).unwrap(), None, "{what}: before");
+        lay(&test, &side);
+        let is_called_clean = matches!(git.check(&tree, &rules), Ok(None));
+        if is_called_clean || git.remove(&tree, &test.main, &rules).is_ok() || !paths::exists(&side) {
+            lost.push(what);
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// Sparse checkouts skip files that aren't there: nothing to lose.
+#[test]
+fn a_skipped_file_that_is_not_there_holds_nothing_up() {
+    let test = Repository::new();
+    let side = test.path("work/side");
+    test.git(&test.main, &["worktree", "add", "-q", "-b", "side", &side]);
+    test.git(&side, &["update-index", "--skip-worktree", "tracked"]);
+    std::fs::remove_file(join(&side, "tracked")).unwrap();
+    let tree = test.worktree("work/side");
+    assert_eq!(Git::default().check(&tree, &rules(&test)).unwrap(), None);
 }
 
 /// The same however the repository spells it.

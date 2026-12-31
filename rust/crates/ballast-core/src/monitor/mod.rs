@@ -9,6 +9,7 @@
 pub mod alerts;
 pub mod groups;
 pub mod history;
+pub mod hold_lock;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -334,6 +335,12 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    /// The apps sample away from the thread that draws.
+    const _: () = {
+        const fn can_move<T: Send>() {}
+        can_move::<Monitor>();
+    };
 
     /// A real sample of this computer, whichever it is.
     #[test]

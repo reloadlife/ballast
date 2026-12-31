@@ -186,3 +186,46 @@ fn a_worktree_goes_once_its_name_is_typed() {
     assert!(shown.contains("Worktree removed") && !Path::new(&side).exists(), "{shown}");
     git(&["rev-parse", "--verify", "side"]);
 }
+
+/// Nothing goes online here: every answer is no, or nobody's.
+#[test]
+fn package_names_stay_here_until_someone_says_yes() {
+    let home = Home::new();
+    home.write("projects/app/requirements.txt", b"ballast-made-up==1.0\n");
+    let line = ["health", "--vulnerabilities", "--send-package-names"];
+    let alone = home.command(&line).env("HTTPS_PROXY", "http://127.0.0.1:9").stdin(Stdio::null()).output().unwrap();
+    assert!(!alone.status.success() && String::from_utf8_lossy(&alone.stderr).contains("a person's decision"));
+    let mut agent = home.command(&line);
+    agent.env("HTTPS_PROXY", "http://127.0.0.1:9").env("AI_AGENT", "1");
+    let agent = agent.stdin(Stdio::null()).output().unwrap();
+    assert!(!agent.status.success() && String::from_utf8_lossy(&agent.stderr).contains("AI agent"));
+    for answer in ["", "n", "all of them"] {
+        let shown = home.answer(&line, answer);
+        assert!(
+            shown.contains("PyPI") && shown.contains("to osv.dev?") && shown.contains("Nothing was sent"),
+            "{shown}"
+        );
+    }
+}
+
+/// Only Linux can scan without being given access first.
+#[cfg(target_os = "linux")]
+#[test]
+fn undo_puts_back_the_last_cleanup_whoever_made_it() {
+    let home = Home::new();
+    home.write("projects/app/package.json", b"{}");
+    let build = home.write("projects/app/node_modules/a", &vec![7; 2 << 20]);
+    let download = home.write("Downloads/ballast-made-up.deb", &vec![7; 11 << 20]);
+    let is_there = |path: &str| Path::new(path).exists();
+    common::scan_only(Path::new(&home.path));
+    let run = |line: &[&str]| home.command(line).stdin(Stdio::null()).output().unwrap().status.success();
+    assert!(run(&["scan"]) && run(&["clean", "--yes", Path::new(&build).parent().unwrap().to_str().unwrap()]));
+    home.answer(&["installers", "--review"], "y");
+    assert!(!is_there(&build) && !is_there(&download));
+    // A person means the last there was, and an agent its own.
+    let shown = home.answer(&["undo"], "");
+    assert!(!is_there(&build) && is_there(&download), "{shown}");
+    home.answer(&["installers", "--review"], "y");
+    assert!(run(&["undo"]) && is_there(&build) && !is_there(&download));
+    assert!(!run(&["undo"]), "nothing of an agent's is left");
+}

@@ -667,6 +667,13 @@ impl<'a> Rules<'a> {
             && !entry.never_touch
             && let Some(newer) = newer_sibling(&known.path)
         {
+            if self.is_started_from(&known.path) {
+                return Safety::blocked(format!(
+                    "{}: a command in ~/.local/bin starts {}, though {newer} is newer.",
+                    entry.name,
+                    paths::name(&known.path)
+                ));
+            }
             let reason = format!(
                 "{}: {} is for an older version than {newer} beside it, so nothing uses it now.",
                 entry.name,
@@ -686,6 +693,17 @@ impl<'a> Rules<'a> {
             return Safety::caution(known.reason());
         }
         Safety::safe(known.reason())
+    }
+
+    /// Whether a command people start leads to this version: someone may have
+    /// gone back to an older one.
+    fn is_started_from(&self, path: &str) -> bool {
+        let (commands, version) = (paths::join(&self.home, ".local/bin"), paths::canonical(path));
+        paths::names_in(&commands).iter().any(|name| {
+            let command = paths::join(&commands, name);
+            let started = paths::canonical(&command);
+            started != command && (started == version || paths::is_inside(&started, &version))
+        })
     }
 
     /// `cursor-sandbox-cache` in this account's temporary folder: build

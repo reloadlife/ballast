@@ -120,7 +120,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
 - **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
-- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
+- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, something else changes them, the processor reaches 92 °C, or any part gets near its own limit. Only one hold runs at a time, and a graphics card keeps its own fan.
 - **The system's own processes can't be quit**, even those of this account, such as Finder.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
@@ -136,7 +136,11 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.
-- **Private packages aren't sent to OSV.** Lockfile entries from a registry of someone's own, a path or a repository are counted and left out.
+- **Only clearly public packages are sent to OSV**, on purpose stricter than Swift, which sends every name it finds. What a private registry, a path, a repository, `GOPRIVATE`, a replaced module or an index of someone's own could explain is counted and left out, and so is a lockfile entry that doesn't say where it's from. It takes a person's yes at a terminal, each time.
+- **An older version of a tool stays while a command in `~/.local/bin` starts it**, for someone who went back to it. Swift only looks at the numbers.
+- **Build output with a repository in it stays**, wherever in it that is, unless a package manager cloned it (`.build/checkouts`, `_deps`, `.terraform/modules`). Swift looks two folders down, and only for worktrees.
+- **A worktree stays for more reasons**, on purpose stricter than Swift: a repository or worktree inside a build folder (or one too big to look through), files marked skip-worktree or assume-unchanged, a rebase or merge that hasn't finished, and a config that points Git's checks at another folder.
+- **Two photos copied to one file delete neither original**, and a file that was there before never counts as a copy.
 - **Worktrees say what's on no remote.** It doesn't stop a removal, since the branch stays, but whoever decides sees it.
 - **A moved photo's copy is on the disk itself** before the phone is told to delete the original, not only in the system's cache.
 - **Auto-clean looks at each project on the disk** once, right before its first folder goes: the index only proposes. It leaves a project alone when nobody can tell when it last changed: something in it is dated more than a day ahead, can't be read or is on another disk. Changes in excluded folders count too. The Swift app goes by the index alone, where a date in the future counts as none and excluded folders are missing, so it can take a project in use for an old one.
@@ -145,4 +149,4 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Auto-clean that can't log a cleanup stops there**, since it couldn't be put back. Rules that can't be read are an error, and nothing is saved over them.
 - **Nothing is scheduled by itself.** The app installs its hourly check while the low-space alert is on, which it is at first. Here a person turns it on (`check-space on`). On macOS both use the same two launch agents, and one the app installed stays the app's.
 - **The administrator's process writes only into a file made for it**: empty, with one name, belonging to the person who asked. The Swift app gives it a path to write to.
-- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned.
+- **Changing rules and settings, and putting back a person's cleanup, needs someone at a terminal.** Agents can look, and undo what they cleaned. `undo` typed at a terminal puts back the last cleanup, a person's own included.

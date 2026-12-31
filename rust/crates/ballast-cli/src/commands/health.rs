@@ -6,7 +6,7 @@ use ballast_core::vulnerabilities::{self, Ecosystem, Inventory};
 use ballast_core::{Result, dates, paths};
 use serde::Serialize;
 
-use super::absolute;
+use super::{absolute, person};
 use crate::output::Output;
 
 #[derive(clap::Args)]
@@ -14,7 +14,7 @@ pub struct Options {
     /// List the installed packages an online check for vulnerabilities would ask about
     #[arg(long)]
     vulnerabilities: bool,
-    /// Send those packages' names and versions to osv.dev and show what is known about them. Asked for every time, never remembered
+    /// Send those packages' names and versions to osv.dev, after you say yes at a terminal, and show what is known about them. Never remembered
     #[arg(long, requires = "vulnerabilities")]
     send_package_names: bool,
     /// Another folder to look for lockfiles in
@@ -81,10 +81,20 @@ struct Found {
 }
 
 fn check_packages(options: &Options, output: &Output) -> Result<()> {
+    if options.send_package_names {
+        person::required()?;
+    }
     let more = options.projects.iter().map(|p| absolute(p)).collect::<Result<Vec<_>>>()?;
     let inventory = Inventory::read(paths::home(), &more)?;
-    let report =
-        if options.send_package_names { Some(vulnerabilities::check(&inventory, &CancelFlag::new())?) } else { None };
+    let agreed = options.send_package_names && {
+        let counts: Vec<String> = inventory.counts().iter().map(|(e, count)| format!("{count} {}", e.name())).collect();
+        person::agrees(&format!(
+            "Send {} package names and versions ({}) to osv.dev? It also sees your IP address.",
+            inventory.packages.len(),
+            counts.join(", ")
+        ))?
+    };
+    let report = agreed.then(|| vulnerabilities::check(&inventory, &CancelFlag::new())).transpose()?;
     let found = |m: vulnerabilities::Match| Found {
         url: m.url(),
         ecosystem: m.package.ecosystem,
@@ -108,7 +118,7 @@ fn check_packages(options: &Options, output: &Output) -> Result<()> {
         println!("{:>6}  left out: private, or from somewhere OSV doesn't know", a.excluded);
         let Some(found) = &a.vulnerabilities else {
             println!(
-                "Nothing was sent. Add --send-package-names to send these {} names and versions to osv.dev, which also sees your IP address.",
+                "Nothing was sent. With --send-package-names, Ballast asks you before sending these {} names and versions to osv.dev.",
                 a.packages
             );
             return;

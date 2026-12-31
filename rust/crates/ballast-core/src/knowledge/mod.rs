@@ -355,6 +355,9 @@ impl Knowledge {
 
 // MARK: Building blocks for the Linux and Windows tables
 
+const CURSOR_AGENT: &str =
+    "A downloaded Cursor Agent program. Older versions beside the newest one are left over after upgrades.";
+
 fn entry(id: &str, name: &str, path: &str, kind: Kind, verdict: Level, regenerates: &str) -> Entry {
     Entry {
         id: id.into(),
@@ -386,6 +389,18 @@ fn review(id: &str, name: &str, path: &str, kind: Kind, regenerates: &str) -> En
 
 fn protected(id: &str, name: &str, path: &str, kind: Kind, regenerates: &str) -> Entry {
     entry(id, name, path, kind, Level::Blocked, regenerates)
+}
+
+/// A program that keeps every version it downloaded: only older ones can go.
+fn older_versions(id: &str, name: &str, path: &str, regenerates: &str) -> Entry {
+    Entry { older_versions_safe: true, ..protected(id, name, path, Kind::Download, regenerates) }
+}
+
+/// The Linux virtual machine Claude's desktop app runs tasks in. It goes as a
+/// whole or not at all.
+fn claude_machine(id: &str, path: &str, owners: &[&str]) -> Entry {
+    let again = "The Linux virtual machine Claude downloads to run tasks. Claude downloads it again the next time a task needs it.";
+    review(id, "Claude's Linux VM image", path, Kind::Download, again).inside(Level::Blocked).owners(owners)
 }
 
 /// Files that may not have reached the server yet.
@@ -635,7 +650,43 @@ fn shared_developer_tools() -> Vec<Entry> {
             AppSupport,
             "Your settings, sessions, memories and skills for Claude Code.",
         ),
+        review(
+            "claude.project-history",
+            "Claude Code project transcripts",
+            ".claude/projects/*",
+            Kind::Log,
+            "Conversations and tool logs for one project, and what Claude Code remembered about it. Removing it clears that project's history.",
+        ),
+        older_versions(
+            "claude.cli-versions",
+            "Claude Code CLI version",
+            ".local/share/claude/versions/*",
+            "A downloaded Claude Code program. Older versions beside the newest one are left over after upgrades.",
+        ),
+        older_versions(
+            "cursor.agent-versions",
+            "Cursor Agent CLI version",
+            ".local/share/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["cursor", "Cursor"]),
         protected("codex.home", "Codex's data", ".codex", AppSupport, "Your settings and sessions for Codex."),
+        review(
+            "codex.archived-sessions",
+            "Codex archived sessions",
+            ".codex/archived_sessions",
+            Kind::Log,
+            "Conversations you archived in Codex. Removing them clears that history.",
+        )
+        .owners(&["codex", "Codex"]),
+        review(
+            "codex.sessions",
+            "Codex session transcripts",
+            ".codex/sessions",
+            Kind::Log,
+            "Your conversations with Codex. Removing them clears that history.",
+        )
+        .owners(&["codex", "Codex"]),
         review(
             "vscode.extensions",
             "VS Code extensions",

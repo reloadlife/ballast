@@ -28,6 +28,28 @@ pub(super) fn entries() -> Vec<Entry> {
         all.extend(electron(id, app, root, owners));
     }
     all.extend([
+        // MARK: AI tools
+        claude_machine("claude.vm-bundles", "AppData/Roaming/Claude/vm_bundles", &["claude"]),
+        claude_machine(
+            "claude.vm-bundles.store",
+            "AppData/Local/Packages/Claude_*/LocalCache/Roaming/Claude/vm_bundles",
+            &["claude"],
+        ),
+        older_versions(
+            "cursor.agent-versions.local",
+            "Cursor Agent CLI version",
+            "AppData/Local/cursor-agent/versions/*",
+            CURSOR_AGENT,
+        )
+        .owners(&["Cursor"]),
+        cache(
+            "android-studio.index",
+            "Android Studio indexes",
+            "AppData/Local/Google/AndroidStudio*/index",
+            "The IDE builds them again when you open a project.",
+        )
+        .quit_first()
+        .owners(&["Android Studio", "studio64", "studio"]),
         // MARK: Windows and any app
         cache(
             "windows.temp",
