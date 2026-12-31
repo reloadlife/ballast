@@ -66,6 +66,19 @@ import Testing
         #expect(phone.deleteCalls.isEmpty)
     }
 
+    /// Names come from the device, so none may point outside the folder.
+    @Test func deviceNamesStayInTheFolder() {
+        func name(_ claimed: String?) -> String { PhoneTransfer.fileName(claimed, fallback: "Photo 1") }
+        #expect(name("IMG_0001.HEIC") == "IMG_0001.HEIC" && name("Été 2026.mov") == "Été 2026.mov")
+        #expect(name("../../.zshrc") == "Photo 1" && name("..") == "Photo 1" && name(".hidden") == "Photo 1")
+        #expect(name("/etc/hosts") == "-etc-hosts" && name("a/../b") == "a-..-b" && name("a\0b") == "a-b")
+        #expect(name(nil) == "Photo 1" && name("  ") == "Photo 1")
+        let folder = URL(fileURLWithPath: "/tmp/photos")
+        #expect(PhoneTransfer.isInside(folder.appendingPathComponent("a.mov"), folder))
+        #expect(!PhoneTransfer.isInside(folder.appendingPathComponent("../a.mov"), folder))
+        #expect(!PhoneTransfer.isInside(folder.appendingPathComponent("sub/a.mov"), folder))
+    }
+
     @Test func groups() {
         let groups = PhoneGroups.make([
             item("small.MOV", bytes: 5, video: true), item("long.MOV", bytes: 900_000_000, video: true), item("longer.MOV", bytes: 2_000_000_000, video: true),

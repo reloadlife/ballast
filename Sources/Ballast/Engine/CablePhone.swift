@@ -168,13 +168,14 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     func copy(_ id: String, to folder: URL) async throws -> URL {
         guard let file = files[id] else { throw PhoneError("It's no longer on \(name)") }
         let options: [ICDownloadOption: Any] = [
-            .downloadsDirectoryURL: folder, .saveAsFilename: file.originalFilename ?? file.name ?? id,
+            .downloadsDirectoryURL: folder,
+            .saveAsFilename: PhoneTransfer.fileName(file.originalFilename ?? file.name, fallback: "Photo \(id)"),
             .overwrite: false, .sidecarFiles: true,
         ]
         return try await request { finish in
             file.requestDownload(options: options) { filename, error in
                 let result: Result<URL, Error> = if let filename, error == nil {
-                    .success(folder.appendingPathComponent((filename as NSString).lastPathComponent))
+                    .success(folder.appendingPathComponent(PhoneTransfer.fileName((filename as NSString).lastPathComponent, fallback: "")))
                 } else {
                     .failure(PhoneError(error?.localizedDescription ?? "It couldn't be copied"))
                 }

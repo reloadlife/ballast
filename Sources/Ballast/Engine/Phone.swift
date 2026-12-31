@@ -81,7 +81,7 @@ enum PhoneTransfer {
             progress(index)
             do {
                 let copy = try await device.copy(item.id, to: folder)
-                guard isComplete(copy, item) else { throw PhoneError("The copy of \(item.name) isn't complete") }
+                guard isInside(copy, folder), isComplete(copy, item) else { throw PhoneError("The copy of \(item.name) isn't complete") }
                 outcome.copied += 1
                 safe.append(item)
             } catch {
@@ -111,6 +111,20 @@ enum PhoneTransfer {
         }
         outcome.kept = items.count - outcome.deleted
         return outcome
+    }
+
+    /// A device's file name as one plain name inside the chosen folder. The
+    /// name is whatever the device says, so it can't be trusted as a path.
+    nonisolated static func fileName(_ claimed: String?, fallback: String) -> String {
+        let name = (claimed ?? "").map { "/:\\\0".contains($0) || $0.isNewline ? "-" : String($0) }.joined()
+            .trimmingCharacters(in: .whitespaces)
+        return name.isEmpty || name.hasPrefix(".") || name.utf8.count > 200 ? fallback : name
+    }
+
+    /// Whether a finished copy really is directly inside the chosen folder.
+    nonisolated static func isInside(_ copy: URL, _ folder: URL) -> Bool {
+        copy.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
+            == folder.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     private static func isComplete(_ copy: URL, _ item: PhoneItem) -> Bool {
