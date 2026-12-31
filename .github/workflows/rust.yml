@@ -1,0 +1,134 @@
+name: Rust
+
+on:
+  push:
+    # Parts of the Rust port are built on branches of their own.
+    branches: [main, "feat/rust-core-*"]
+    paths: ["rust/**", "Sources/Ballast/Engine/**", "scripts/build-rust.sh", "scripts/benchmark-scan.py", ".github/workflows/rust.yml", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["rust/**", "Sources/Ballast/Engine/**", "scripts/build-rust.sh", "scripts/benchmark-scan.py", ".github/workflows/rust.yml", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: rust
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The app has a job of its own. On macOS it's an empty program, which
+        # has to keep building with the rest.
+        include:
+          - { os: ubuntu-latest, packages: "--workspace --exclude ballast-desktop" }
+          - { os: macos-26, packages: "--workspace" }
+          - { os: windows-latest, packages: "--workspace --exclude ballast-desktop" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo fmt --all --check
+      - run: cargo clippy ${{ matrix.packages }} --all-targets --locked -- -D warnings
+      - run: cargo test ${{ matrix.packages }} --locked
+      # These schedule a real job and show a real notification, so they only
+      # run here, on a machine that's thrown away.
+      - name: Real scheduler and notifications
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo loginctl enable-linger "$USER"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          fi
+          cargo build --locked -p ballast-cli
+          export BALLAST_TEST_REAL_SCHEDULER="$PWD/target/debug/ballast"
+          if [ "$RUNNER_OS" = Windows ]; then
+            BALLAST_TEST_REAL_SCHEDULER="$(cygpath -m "$PWD")/target/debug/ballast.exe"
+          fi
+          cargo test --locked -p ballast-core --lib -- --ignored --nocapture _real_
+      # On disk images of their own, but with a Snapper configuration and a
+      # ZFS pool that the whole system sees.
+      - name: Real snapshots
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends btrfs-progs snapper zfsutils-linux zfs-auto-snapshot
+          sudo modprobe zfs || echo "::notice::No ZFS in this kernel, so it isn't tried."
+          program=$(cargo test --locked -p ballast-cli --test person --no-run --message-format=json |
+            jq -r 'select(.executable and .target.name == "person").executable')
+          sudo "$program" --ignored --nocapture --test-threads 1 _real_
+
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+
+  parity:
+    # The same folders measured by both walkers: totals have to be equal.
+    name: Rust and Swift agree
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build both
+        run: |
+          ../scripts/build-rust.sh
+          cargo build --release --locked --example parity
+          (cd .. && swift build -c release --product Ballast)
+      - name: Compare
+        run: |
+          app="$(cd .. && swift build -c release --show-bin-path)/Ballast"
+          folders=(/usr /opt /Library/Developer "$(dirname "$(dirname "$(xcode-select -p)")")")
+          # Once each to warm the cache, so neither gets the cold run.
+          "$app" --admin-scan "$RUNNER_TEMP/walk.plist" "${folders[@]}"
+          time "$app" --admin-scan "$RUNNER_TEMP/walk.plist" "${folders[@]}"
+          target/release/examples/parity "$RUNNER_TEMP/walk.plist"
+
+  benchmark:
+    # Time, memory and writes of a full scan by both engines, in the job's
+    # summary. It reports; it doesn't fail on a slow run.
+    name: Full scan benchmark
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        run: |
+          ./scripts/build-rust.sh
+          swift build -c release --product Ballast
+      - name: Scan with both
+        run: |
+          {
+            echo "## Full scan: Swift and Rust"
+            echo
+            echo "$(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) >> 30)) GB, macOS $(sw_vers -productVersion)"
+            python3 scripts/benchmark-scan.py "$(swift build -c release --show-bin-path)/Ballast" --disk
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

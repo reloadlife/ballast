@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-ffi", "crates/ballast-desktop"]
+# The app needs system libraries and takes long to build: `-p ballast-desktop`.
+default-members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-ffi"]
+
+[workspace.package]
+version = "0.20.0"
+edition = "2024"
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+repository = "https://github.com/reloadlife/ballast"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

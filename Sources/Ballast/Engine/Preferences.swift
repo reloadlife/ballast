@@ -1,5 +1,4 @@
 import Foundation
-import os
 
 /// Settings the engine needs too: the app, `--index`, `--auto-clean` and
 /// `--check-space` all read the same file. Auto-clean rules keep their own
@@ -44,6 +43,10 @@ struct Preferences: Codable, Equatable, Sendable {
     var vulnerabilityAlert = true
     /// USB drives, SD cards and disk images in the sidebar's Disks section.
     var showRemovableDrives = true
+    /// Parts of the work the Rust engine does instead of this one, by
+    /// `RustEngine.Part` name: all of them, unless the file says otherwise.
+    /// Not in Settings: it's the way back should something go wrong.
+    var rustEngine = RustEngine.Part.allCases.map(\.rawValue)
 
     static let staleChoices = [3, 6, 12, 24]
     static let lowSpaceChoices = [5, 10, 20, 50, 100]
@@ -80,39 +83,17 @@ struct Preferences: Codable, Equatable, Sendable {
         highTempThresholdC = try c.decodeIfPresent(Int.self, forKey: .highTempThresholdC) ?? defaults.highTempThresholdC
         vulnerabilityAlert = try c.decodeIfPresent(Bool.self, forKey: .vulnerabilityAlert) ?? defaults.vulnerabilityAlert
         showRemovableDrives = try c.decodeIfPresent(Bool.self, forKey: .showRemovableDrives) ?? defaults.showRemovableDrives
+        rustEngine = try c.decodeIfPresent([String].self, forKey: .rustEngine) ?? defaults.rustEngine
     }
 
-    private static var url: URL { URL(fileURLWithPath: Paths.supportDir + "/settings.json") }
+    /// Shared with the command line, which can change it while the app is
+    /// open. Read again when it did, so hot paths (safety checks, walks)
+    /// cost one `stat`.
+    static let shared = SharedSettings(URL(fileURLWithPath: Paths.supportDir + "/settings.json"), defaults: Preferences())
 
-    /// Last loaded or saved copy, so hot paths (safety checks, walks) don't
-    /// read the file each time.
-    private static let cache = OSAllocatedUnfairLock<Preferences?>(initialState: nil)
+    static var current: Preferences { shared.current }
 
-    static var current: Preferences {
-        if let cached = cache.withLock({ $0 }) { return cached }
-        return load()
-    }
-
-    static func load() -> Preferences {
-        let loaded = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
-            ?? Preferences()
-        cache.withLock { $0 = loaded }
-        return loaded
-    }
-
-    /// Makes these the settings `current` returns, without writing the file:
-    /// the app saves a moment later, once a slider stops moving.
-    func remember() {
-        Self.cache.withLock { $0 = self }
-    }
-
-    func save() {
-        remember()
-        try? FileManager.default.createDirectory(atPath: Paths.supportDir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(self).write(to: Self.url, options: .atomic)
-    }
+    static func load() -> Preferences { shared.current }
 
     /// The form folders are stored in: symlinks resolved (/tmp is
     /// /private/tmp), no trailing slash.

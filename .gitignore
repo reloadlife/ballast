@@ -11,3 +11,4 @@ scripts/signing.local
 .impeccable/direction-payload.json
 .impeccable/brief-body.md
 .impeccable/questions/
+rust/target/

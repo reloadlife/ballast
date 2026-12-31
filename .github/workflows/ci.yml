@@ -29,11 +29,38 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the Rust engine
+        run: ./scripts/build-rust.sh
+
       - name: Build (debug)
         run: swift build
 
-      - name: Test
+      - name: Test with the Swift engine
+        env:
+          BALLAST_RUST: none
         run: swift test
+
+      - name: Test again with the Rust engine, as it ships
+        # Also after a failure above: one run shows both.
+        if: success() || failure()
+        # Every verdict any test asks for comes from both engines then. One
+        # they don't agree on is a bug.
+        env:
+          BALLAST_RUST: all
+          BALLAST_DISAGREEMENTS: ${{ runner.temp }}/disagreements.txt
+        run: |
+          status=0
+          swift test --skip-build || status=$?
+          if [ -s "$BALLAST_DISAGREEMENTS" ]; then
+            sort -u "$BALLAST_DISAGREEMENTS"
+            echo "::error::The Swift and Rust engines disagree about $(sort -u "$BALLAST_DISAGREEMENTS" | wc -l) verdicts"
+            exit 1
+          fi
+          exit $status
 
       - name: Build app bundle
         run: |
@@ -41,6 +68,7 @@ jobs:
           # The widget extension is inside, signed inside out.
           plutil -lint Ballast.app/Contents/Info.plist Ballast.app/Contents/PlugIns/BallastWidget.appex/Contents/Info.plist
           codesign --verify --strict --verbose=2 Ballast.app
+          lipo Ballast.app/Contents/MacOS/Ballast -verify_arch arm64 x86_64
 
       - name: Smoke-test the binary
         # The admin-scan entry point measures a folder and writes a plist;
@@ -48,3 +76,5 @@ jobs:
         run: |
           ./Ballast.app/Contents/MacOS/Ballast --admin-scan "$RUNNER_TEMP/walk.plist" "$GITHUB_WORKSPACE/Sources"
           plutil -lint "$RUNNER_TEMP/walk.plist"
+          # The Rust engine, as it ships.
+          ./Ballast.app/Contents/MacOS/Ballast --benchmark-scan rust "$GITHUB_WORKSPACE/Sources" "$RUNNER_TEMP/smoke/index.sqlite"

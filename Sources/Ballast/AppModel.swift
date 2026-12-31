@@ -611,9 +611,11 @@ final class AppModel {
     var preferences = Preferences.load() {
         didSet {
             guard preferences != oldValue else { return }
-            preferences.remember()
-            schedulePreferencesSave()
-            noteChanges(from: oldValue)
+            if !isRereadingSettings {
+                Preferences.shared.change(from: oldValue, to: preferences)
+                schedulePreferencesSave()
+                noteChanges(from: oldValue)
+            }
             if preferences.protectedFolders != oldValue.protectedFolders { scheduleSafetyRefresh(after: .zero) }
             if preferences.staleMonths != oldValue.staleMonths {
                 Task { await reloadSuggestions() }
@@ -635,6 +637,18 @@ final class AppModel {
 
     @ObservationIgnored private var preferencesSave: Task<Void, Never>?
     @ObservationIgnored private var preferencesDirty = false
+    @ObservationIgnored private var isRereadingSettings = false
+
+    /// Shows what the command line changed in the settings meanwhile: when
+    /// the app comes to the front, and before it cleans. Two `stat` calls
+    /// when nothing did.
+    func rereadSettings() {
+        let (preferences, autoClean) = (Preferences.current, AutoCleanSettings.load())
+        isRereadingSettings = true
+        defer { isRereadingSettings = false }
+        if preferences != self.preferences { self.preferences = preferences }
+        if autoClean != self.autoClean { self.autoClean = autoClean }
+    }
 
     private func schedulePreferencesSave() {
         preferencesDirty = true
@@ -645,7 +659,7 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             await previous?.value
             let preferences = self.preferences
-            await Task.detached(priority: .utility) { preferences.save() }.value
+            await Task.detached(priority: .utility) { Preferences.shared.save() }.value
             // Clean only once it's on disk: a quit meanwhile writes it again.
             if self.preferences == preferences { preferencesDirty = false }
         }
@@ -1390,6 +1404,7 @@ final class AppModel {
             end(ticket)
             return
         }
+        rereadSettings()
         let freeBefore = freeBytes
         let drivesBefore = driveFree(items.map(\.path))
         let volumes = disks.compactMap(\.mounted)
@@ -1399,24 +1414,11 @@ final class AppModel {
 
         let outcome = await execute(ticket, reloading: .all) { report, cancel -> Cleaned in
             let log = TrashLog.standard
-            var outcomes: [CleanOutcome] = []
-            var record: CleanupRecord?
-            for (index, item) in items.enumerated() {
-                if cancel.isSet { break }
-                report(ScanStatus(title: "Cleaning \(index + 1) of \(items.count)", walk: WalkProgress(path: item.path)))
-                outcomes += Cleaner.clean([item], permanently: permanently, apps: apps, cancel: cancel) { _, _ in }
-                // Logged after every item, before anything else can fail, so
-                // whatever reached the Trash can always be put back, even if
-                // Ballast quits halfway through.
-                if var next = CleanupRecord(outcomes: outcomes, permanent: permanently) {
-                    if let record {
-                        next.id = record.id
-                        next.date = record.date
-                    }
-                    log.update(next)
-                    record = next
-                }
+            let done = Cleaner.cleanLogged(items, permanently: permanently, origin: .person, log: log, cancel: cancel, apps: { apps }) {
+                report(ScanStatus(title: "Cleaning \($0 + 1) of \(items.count)", walk: WalkProgress(path: $1.path)))
             }
+            let outcomes = done.outcomes
+            if let problem = done.problem { ScanEngine.log.error("Cleanup: \(problem, privacy: .public)") }
             // Display paths, each remeasured in its own volume's index.
             var touched = outcomes.map(\.item.path)
             for outcome in outcomes {
@@ -1428,7 +1430,7 @@ final class AppModel {
             }
             if emptiesTrash { touched += Drives.trashes() }
             let measured = Remeasure.run(touched, volumes: volumes, report: report, cancel: cancel)
-            return Cleaned(outcomes: outcomes, record: record, log: log.load(), measured: measured)
+            return Cleaned(outcomes: outcomes, record: done.record, log: log.load(), measured: measured)
         }
         guard let cleaned = outcome.value else { return }
         let outcomes = cleaned.outcomes
@@ -1490,12 +1492,12 @@ final class AppModel {
         preferencesSave?.cancel()
         if preferencesDirty {
             preferencesDirty = false
-            preferences.save()
+            Preferences.shared.save()
         }
         autoCleanSave?.cancel()
         if autoCleanDirty {
             autoCleanDirty = false
-            autoClean.save()
+            AutoCleanSettings.shared.save()
         }
         if agentSyncPending {
             agentSync?.cancel()
@@ -1511,9 +1513,12 @@ final class AppModel {
     var autoClean = AutoCleanSettings.load() {
         didSet {
             guard autoClean != oldValue else { return }
-            scheduleAutoCleanSave()
-            if autoClean.background != oldValue.background { noteSetting(.autoCleanBackground, .on(autoClean.background)) }
-            if autoClean.rules != oldValue.rules { noteSetting(.autoCleanRules, nil) }
+            if !isRereadingSettings {
+                AutoCleanSettings.shared.change(from: oldValue, to: autoClean)
+                scheduleAutoCleanSave()
+                if autoClean.background != oldValue.background { noteSetting(.autoCleanBackground, .on(autoClean.background)) }
+                if autoClean.rules != oldValue.rules { noteSetting(.autoCleanRules, nil) }
+            }
             if autoClean.background && !oldValue.background { Notify.requestPermission() }
             scheduleAgentSync()
             Task { await recomputeVerdicts(reassess: false) }
@@ -1547,7 +1552,7 @@ final class AppModel {
     private func saveAutoCleanNow() async {
         guard autoCleanDirty else { return }
         let settings = autoClean
-        await Task.detached(priority: .utility) { settings.save() }.value
+        await Task.detached(priority: .utility) { AutoCleanSettings.shared.save() }.value
         if autoClean == settings { autoCleanDirty = false }
     }
 
@@ -1605,9 +1610,7 @@ final class AppModel {
         let volumes = disks.compactMap(\.mounted)
         let outcome = await run("Putting back", purpose: .putBack, reloading: .all) { report, _ -> (PutBackReport?, [CleanupRecord]) in
             let log = TrashLog.standard
-            guard var record = log.load().first(where: { $0.id == id }) else { return (nil, log.load()) }
-            let result = PutBack.run(&record)
-            log.update(record)
+            guard let result = PutBack.run(id, in: log) else { return (nil, log.load()) }
             var touched = Set(result.restored.map { ($0.from as NSString).deletingLastPathComponent })
             if !result.restored.isEmpty { touched.insert(NSHomeDirectory() + "/.Trash") }
             _ = Remeasure.run(Array(touched), volumes: volumes, report: report)

@@ -14,6 +14,10 @@ if arguments.count >= 3, arguments[1] == FanController.flag {
     exit(FanController.main(arguments: Array(arguments.dropFirst(2))))
 }
 
+if arguments.count >= 2, arguments[1] == ScanBenchmark.flag {
+    exit(ScanBenchmark.main(Array(arguments.dropFirst(2))))
+}
+
 // Headless index maintenance: `Ballast --index full|update`.
 if arguments.count == 3, arguments[1] == "--index" {
     let report: StatusHandler = { status in

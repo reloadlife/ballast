@@ -1,0 +1,39 @@
+[package]
+name = "ballast-desktop"
+description = "Ballast's app for Linux and Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ballast-desktop"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+# The Mac has the SwiftUI app: there this crate is an empty program, so
+# `--workspace` still works and nothing of GPUI is built.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ballast-core = { path = "../ballast-core" }
+gpui = { version = "=0.3.0", default-features = false }
+futures-channel = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+
+# Not through `gpui_platform`, which brings a manifest of its own: a program
+# can have only one, and ours allows long paths.
+[target.'cfg(windows)'.dependencies]
+gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile = "3"

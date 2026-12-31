@@ -107,15 +107,26 @@ import Testing
     /// A failed launch used to keep its Process and four pipe descriptors
     /// alive for good (a handler cycle and an unbalanced group).
     @Test func failedLaunchesReleaseTheirPipes() {
-        func descriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        // Only pipes: suites running alongside open and close hundreds of
+        // files, databases above all, which say nothing about this.
+        func isPipe(_ descriptor: Int32) -> Bool {
+            var info = stat()
+            return fstat(descriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFIFO
+        }
+        func pipes() -> Int {
+            let open = (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? []
+            return open.compactMap { Int32($0) }.filter(isPipe).count
+        }
+        let sample = Pipe()
+        #expect(isPipe(sample.fileHandleForReading.fileDescriptor) && isPipe(sample.fileHandleForWriting.fileDescriptor))
         let environment = environment
         autoreleasepool { _ = try? CommandRunner.runSync("/nonexistent/ballast-tool", environment: environment) }
-        let before = descriptors()
+        let before = pipes()
         for _ in 0..<75 {
             autoreleasepool { _ = try? CommandRunner.runSync("/nonexistent/ballast-tool", environment: environment) }
         }
         // 300 leaked before the fix; leave room for 90 suites running alongside.
-        #expect(descriptors() - before < 150)
+        #expect(pipes() - before < 150)
     }
 
     @Test func userToolFoldersComeAfterTheShellsOwnPath() throws {

@@ -1,0 +1,27 @@
+[package]
+name = "ballast-cli"
+description = "Ballast on the command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ballast"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ballast-core = { path = "../ballast-core" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
