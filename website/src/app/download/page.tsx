@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { IconBrandApple, IconArrowUpRight } from "@tabler/icons-react";
+import { IconArrowUpRight, IconBrandApple } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { download, github } from "@/lib/site";
 import { pageMetadata } from "@/lib/metadata";
+import { download, github, releases } from "@/lib/site";
 export const metadata = pageMetadata(
-  "Download Ballast for Mac",
-  "Download the free, open-source Ballast disk cleaner for macOS 26+. Installation steps, release notes, and first-launch guidance.",
+  "Download Ballast for Mac, Linux and Windows",
+  "Download the free, open-source Ballast disk cleaner for macOS 26 and later, or try the preview for Linux and Windows. Requirements and first steps.",
   "download/",
 );
 export default function Download() {
@@ -14,16 +14,14 @@ export default function Download() {
       <Link href="/" className="breadcrumb">
         Ballast / Download
       </Link>
-      <h1>
-        A fresh start
-        <br />
-        for your storage.
-      </h1>
+      <h1>Get Ballast.</h1>
       <p className="lede">
-        Get the full app. Free, open source, and ready to help you understand
-        your disk.
+        The whole app, free and open source. For the Mac, and as a preview for
+        Linux and Windows.
       </p>
       <div className="download-callout">
+        <h2 style={{ marginTop: 0 }}>Mac</h2>
+        <p>macOS 26 or later, on Apple silicon or Intel.</p>
         <Button asChild size="lg">
           <a href={download}>
             <IconBrandApple size={20} />
@@ -31,57 +29,92 @@ export default function Download() {
           </a>
         </Button>
         <p>
-          Requires macOS 26 or later. Downloads the latest release from GitHub.
+          <a href={releases}>What’s new, and the checksum</a>
         </p>
-        <a className="text-link" href={`${github}/releases/latest`}>
-          Release notes & checksum
-          <IconArrowUpRight size={16} />
-        </a>
       </div>
-      <h2>New in 0.10: System Monitor &amp; Signed Updates</h2>
-      <p>
-        Ballast now includes a live CPU, RAM, network, disk I/O, and top
-        processes monitor with a hover-to-peek topbar panel—and ships signed
-        with a Developer ID certificate and Apple notarization so your Full Disk
-        Access and privacy permissions stay intact across every Sparkle update.
-      </p>
-      <h2>Install in a few steps</h2>
-
+      <div className="download-callout" id="linux-windows">
+        <h2 style={{ marginTop: 0 }}>Linux and Windows, a preview</h2>
+        <p>
+          For 64-bit Intel and AMD computers. The files are on the latest
+          release’s page, under Assets.
+        </p>
+        <table className="comparison-table">
+          <tbody>
+            <tr>
+              <th scope="row">Ubuntu 22.04 and newer, and systems like it</th>
+              <td>The .deb</td>
+            </tr>
+            <tr>
+              <th scope="row">Other Linux</th>
+              <td>The .tar.gz. It needs a Vulkan driver</td>
+            </tr>
+            <tr>
+              <th scope="row">Windows</th>
+              <td>
+                The .zip. Unpack it and open Ballast.exe. It isn’t signed, so
+                SmartScreen warns first
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <Button asChild variant="outline" size="lg">
+          <a href={releases}>
+            Open the latest release
+            <IconArrowUpRight size={18} />
+          </a>
+        </Button>
+        <p>
+          It passes its tests on both systems, but it’s new. No real phone,
+          password prompt or commercial Windows uninstaller has been tried with
+          it. Photos, snapshots and apps are removed for good, so have a backup
+          before you use those pages. These versions don’t update themselves.
+        </p>
+      </div>
+      <h2>New in 0.20</h2>
+      <ul>
+        <li>
+          A new engine, written in Rust. It scans, reads and cleans on all
+          three systems.
+        </li>
+        <li>
+          A new look on the Mac: Home draws your disk as a solid block and says
+          what to do first.
+        </li>
+        <li>
+          Photos and videos on a phone connected by cable, to copy, move or
+          delete.
+        </li>
+        <li>The first app for Linux and Windows.</li>
+      </ul>
+      <h2>First steps on a Mac</h2>
       <ol>
-        <li>Download Ballast.zip and unzip it.</li>
-        <li>Move Ballast to your Applications folder.</li>
+        <li>Unzip Ballast.zip and move Ballast to Applications.</li>
         <li>
-          Open Ballast. Releases are signed with a Developer ID certificate so
-          macOS preserves your privacy grants across in-app updates.
+          Open it. Releases are signed with a Developer ID and notarized by
+          Apple.
         </li>
         <li>
-          Let the initial disk scan finish. If you want to measure
-          privacy-protected folders (Mail, Photos, app containers), grant Full
-          Disk Access once in System Settings.
+          To measure Mail, Photos and app data too, turn on Ballast in System
+          Settings, Privacy &amp; Security, Full Disk Access, then reopen it.
         </li>
+        <li>Let the first scan finish. It takes about two minutes for 500 GB.</li>
       </ol>
       <p>
-        Check the release notes for the current signing status and requirements.
-        Ballast explains folders it cannot read; you can start exploring without
-        granting every optional permission.
+        You can start without granting anything. Ballast names the folders it
+        can’t read.
       </p>
-      <h2>Updates stay your choice.</h2>
+      <h2>Updates are your choice</h2>
       <p>
-        Ballast asks before enabling automatic update checks. You can also
-        choose Check for Updates from the app. Downloaded updates are verified
+        The Mac app asks before it checks for updates by itself. You can always
+        choose Check for Updates… in the Ballast menu. Each update is checked
         against the signing key built into the app.
       </p>
-      <h2>Prefer to build it yourself?</h2>
+      <h2>Build it yourself</h2>
       <p>
-        The Swift source, build instructions, and safety checks are public in
-        the <a href={github}>Ballast repository</a>. Ballast is licensed under
-        AGPL-3.0.
-      </p>
-      <p>
-        <Link href="/guides/safe-mac-cleanup/">
-          Read the safe cleanup guide
-        </Link>{" "}
-        before your first cleanup.
+        The source and the steps are in the{" "}
+        <a href={github}>Ballast repository</a>, under AGPL-3.0. Before your
+        first cleanup, read{" "}
+        <Link href="/guides/safe-mac-cleanup/">how to clean carefully</Link>.
       </p>
     </main>
   );

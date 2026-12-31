@@ -5,6 +5,7 @@ export const basePath = new URL(siteUrl).pathname.replace(/\/$/, "");
 export const asset = (path: string) => `${basePath}/${path.replace(/^\//, "")}`;
 export const absolute = (path = "") => `${siteUrl}/${path.replace(/^\//, "")}`;
 export const github = "https://github.com/reloadlife/ballast";
-export const download = `${github}/releases/latest/download/Ballast.zip`;
+export const releases = `${github}/releases/latest`;
+export const download = `${releases}/download/Ballast.zip`;
 export const description =
-  "Free, open-source Mac disk analyzer, safe cleaner, and live CPU/RAM menu bar monitor. Reclaim storage and watch system vitals in native SwiftUI.";
+  "Free, open-source disk analyzer and safe cleaner for Mac, with a preview for Linux and Windows. See what fills your disk and clean what can go. The engine is written in Rust.";

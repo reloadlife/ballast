@@ -89,11 +89,11 @@ export default async function GuidePage({
       ))}
       <p className="article-source">
         Source: <a href={`${github}#readme`}>Ballast’s README</a> and{" "}
-        <a href={`${github}/tree/main/Sources/Ballast/Engine`}>
+        <a href={`${github}/tree/main/rust/crates/ballast-core`}>
           open-source engine
         </a>
         . <Link href="/download/">Download Ballast</Link> for macOS 26 and
-        later.
+        later, or as a preview for Linux and Windows.
       </p>
       <h2>Keep exploring</h2>
       <ul>

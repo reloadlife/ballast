@@ -1,22 +1,28 @@
 import Link from "next/link";
 import {
-  IconActivity,
+  IconArrowBackUp,
   IconArrowRight,
   IconArrowUpRight,
   IconBrandApple,
-  IconBrandGithub,
+  IconBrandUbuntu,
+  IconBrandWindows,
   IconShieldCheck,
   IconTrash,
-  IconArrowBackUp,
-  IconCode,
-  IconCheck,
 } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
-import { StorageSculpture } from "@/components/storage-sculpture";
-import { MonitorShowcase } from "@/components/monitor-showcase";
+import { AppGallery } from "@/components/app-gallery";
+import { DiskBlock } from "@/components/disk-block";
 import { JsonLd } from "@/components/json-ld";
-import { absolute, asset, github, description } from "@/lib/site";
+import { Button } from "@/components/ui/button";
 import { faqs } from "@/lib/content";
+import { absolute, asset, description, github, releases } from "@/lib/site";
+
+const verdicts = [
+  ["safe", "Safe", "App caches, node_modules, DerivedData, old installers", "Cleaned"],
+  ["quit", "Quit the app first", "Chrome’s cache while Chrome is open", "Waits for the app to close"],
+  ["check", "Check first", "Git repositories, temporary working copies, apps", "Only after you confirm it"],
+  ["blocked", "Protected", "App data, keychains, mail, photo libraries, .ssh", "Never cleaned"],
+];
+
 export default function Home() {
   return (
     <main id="main">
@@ -28,9 +34,9 @@ export default function Home() {
             name: "Ballast",
             description,
             applicationCategory: "UtilitiesApplication",
-            operatingSystem: "macOS 26 or later",
+            operatingSystem: "macOS 26 or later; Linux and Windows (preview)",
             url: absolute(),
-            downloadUrl: `${github}/releases/latest`,
+            downloadUrl: releases,
             isAccessibleForFree: true,
             license: `${github}/blob/main/LICENSE`,
             sameAs: github,
@@ -48,17 +54,13 @@ export default function Home() {
           },
         ]}
       />
+
       <section className="hero section-width">
         <div className="hero-copy">
-          <h1>
-            Make room
-            <br />
-            for what’s <span>next.</span>
-          </h1>
+          <h1>Make room for what’s next.</h1>
           <p>
-            See every gigabyte on your Mac, drop caches and build ballast
-            safely, and monitor live CPU, RAM, and network right from your menu
-            bar.
+            Ballast shows what fills your disk, says what can safely go and
+            why, and cleans it once you agree.
           </p>
           <div className="hero-actions">
             <Button asChild size="lg">
@@ -67,324 +69,270 @@ export default function Home() {
                 Download for Mac
               </Link>
             </Button>
-            <a className="text-link" href={github}>
-              View source
-              <IconArrowUpRight size={17} />
-            </a>
+            <Link className="text-link" href="/download/#linux-windows">
+              Linux and Windows preview
+              <IconArrowRight size={17} />
+            </Link>
           </div>
           <p className="hero-note">
-            Free · Open source · Developer ID signed &amp; notarized · macOS 26+
+            Free and open source. The engine is written in Rust.
           </p>
         </div>
-        <StorageSculpture />
+        <DiskBlock />
       </section>
-      <div className="promise-strip section-width">
-        <span>
-          <IconBrandApple />
-          Native SwiftUI &amp; Notarized
-        </span>
-        <span>
-          <IconActivity />
-          Live CPU, RAM &amp; Disk Monitor
-        </span>
-        <span>
-          <IconShieldCheck />
-          Review before you remove
-        </span>
-        <span>
-          <IconBrandGithub />
-          100% Open Source
-        </span>
-      </div>
-      <section className="overview-section section-width" id="features">
-        <div className="section-heading">
-          <h2>
-            From “disk full”
-            <br />
-            to the full picture.
-          </h2>
-          <p>
-            A disk cleaner that starts with understanding.
-            <br />
-            Ballast maps your storage, explains what it finds, and helps you
-            decide what can go.
-          </p>
-        </div>
-        <figure className="app-preview">
-          <div className="window-bar" aria-hidden="true">
-            <div>
-              <i />
-              <i />
-              <i />
-            </div>
-            <span>Ballast</span>
-            <span>Overview</span>
-          </div>
-          <div className="app-screen">
-            <aside aria-hidden="true">
-              <span className="sidebar-active">Overview</span>
-              <span>Explorer</span>
-              <span>Suggestions</span>
-              <div>Tools</div>
-              <span>System Monitor</span>
-              <span>Health</span>
-              <span>Homebrew</span>
-              <span>Git Worktrees</span>
-              <small>Macintosh HD</small>
-            </aside>
+
+      <section className="section-width band" id="features">
+        <div className="split split-wide">
+          <figure className="picture">
             <img
-              src={asset("overview-light.png")}
-              width="830"
-              height="390"
+              src={asset("app/mac-home.webp")}
+              width="1400"
+              height="1365"
               loading="lazy"
-              alt="Ballast’s real Overview screen: storage by category, 79.08 GB available, and 39.08 GB of caches and build files identified for review."
+              alt="Ballast’s Home on a Mac: 73 GB free, the disk drawn as blocks, and a list that starts with 31 GB of caches and build files that come back safely."
             />
-          </div>
-          <figcaption>
-            Actual Ballast Overview, shown inside an illustrative window. Your
-            disk will tell its own story.
-          </figcaption>
-        </figure>
-        <div className="feature-notes">
-          <div>
-            <h3>See where it went.</h3>
-            <p>
-              Explore a visual map of your folders. Find large files,
-              duplicates, and the folders that grew since your last visit.
-            </p>
-          </div>
-          <div>
-            <h3>Know what can go.</h3>
-            <p>
-              Get suggestions with plain-language reasons. Review caches, old
-              installers, unused apps, and more in one cleanup list.
-            </p>
-          </div>
-        </div>
-      </section>
-      <section className="monitor-section" id="monitor">
-        <div className="section-width">
-          <div className="section-heading monitor-heading">
-            <h2>
-              Monitor everything.
-              <br />
-              Right from the top bar.
-            </h2>
-            <p>
-              Hover the menu bar strip to peek at live CPU cores, memory
-              pressure, swap, network, disk I/O, battery, and top processes—or
-              click to pin it open without breaking focus.
-            </p>
-          </div>
-          <MonitorShowcase />
-        </div>
-      </section>
-      <section className="speed-section">
-        <div className="section-width speed-layout">
-          <div
-            className="index-visual"
-            aria-label="Ballast measures the disk once, then updates only changed folders"
-          >
-            <div className="index-sheet">
-              <div className="index-title">
-                Your disk, remembered.
-                <IconCheck size={20} />
-              </div>
-              {[
-                "Applications",
-                "Documents",
-                "Projects",
-                "Library",
-                "Downloads",
-              ].map((name, i) => (
-                <div className="index-row" key={name}>
-                  <span className={`folder-tile folder-${i}`} />
-                  <span>{name}</span>
-                  <span>{i === 2 ? "Updated" : "Unchanged"}</span>
-                </div>
-              ))}
-              <div className="index-foot">
-                Only what changed needs another look.
-              </div>
+            <figcaption>Home on a Mac, with sample figures.</figcaption>
+          </figure>
+          <div className="notes">
+            <h2>From “disk full” to the full picture.</h2>
+            <div>
+              <h3>Every folder, measured</h3>
+              <p>
+                The disk is drawn as one solid object. Each block covers its
+                true share, and the bare deck is what’s free.
+              </p>
+            </div>
+            <div>
+              <h3>What to do first</h3>
+              <p>
+                At most five things worth doing, most important first, each
+                with one button.
+              </p>
+            </div>
+            <div>
+              <h3>What really comes back</h3>
+              <p>
+                Files can share their data. Ballast measures that, so a row
+                says what you get back for certain, not only a folder’s size.
+              </p>
             </div>
           </div>
-          <div className="speed-copy">
-            <h2>
-              The next scan?
-              <br />
-              Already a step ahead.
-            </h2>
+        </div>
+      </section>
+
+      <section className="engine" id="engine">
+        <div className="section-width split">
+          <div>
+            <h2>A new engine, written in Rust.</h2>
             <p>
-              Most of your disk hasn’t changed. Why measure it all over again?
+              It scans, reads and cleans on all three systems. On a Mac it
+              works behind the same native SwiftUI app.
             </p>
             <p>
-              Ballast builds a full index once, then follows the change log
-              macOS already keeps. Only changed folders need another look.
+              After the first scan, a Mac only looks again at folders that
+              changed. Linux and Windows keep no list of changes Ballast can
+              read, so there an update reads the disk again.
             </p>
             <Link className="text-link" href="/guides/how-ballast-works/">
-              Meet the engine
+              How the engine works
+              <IconArrowRight size={17} />
+            </Link>
+          </div>
+          <div>
+            <dl className="figures">
+              <div>
+                <dt>as fast as Ballast’s earlier engine, for a whole disk</dt>
+                <dd>1.7 to 2.3×</dd>
+              </div>
+              <div>
+                <dt>of memory at its highest, for 410,000 folders</dt>
+                <dd>103 MB</dd>
+              </div>
+              <div>
+                <dt>written to your disk by a full scan, once</dt>
+                <dd>42 MB</dd>
+              </div>
+            </dl>
+            <p className="fine">
+              From three scans of a virtual M1 Mac’s disk with 1.8 million
+              files. Yours will differ. The earlier engine used less memory, 33
+              to 37 MB. A hard drive is read by one thread, and at most half
+              the processor’s cores are used.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="section-width band" id="platforms">
+        <div className="section-heading">
+          <h2>Now on Linux and Windows, too.</h2>
+          <p>
+            An app of its own and the <code>ballast</code> command, for 64-bit
+            Linux and Windows. It’s a preview: it passes its tests on both, but
+            hardly anyone has used it on their own computer yet.
+          </p>
+        </div>
+        <AppGallery />
+        <ul className="systems">
+          <li>
+            <IconBrandApple />
+            <strong>Mac</strong>
+            <span>macOS 26 or later. Signed, notarized, updates itself.</span>
+          </li>
+          <li>
+            <IconBrandUbuntu />
+            <strong>Linux, preview</strong>
+            <span>A .deb for Ubuntu 22.04 and newer, a .tar.gz for others.</span>
+          </li>
+          <li>
+            <IconBrandWindows />
+            <strong>Windows, preview</strong>
+            <span>A .zip to unpack. It isn’t signed yet, so Windows warns first.</span>
+          </li>
+        </ul>
+        <Link className="text-link" href="/download/">
+          All downloads
+          <IconArrowRight size={17} />
+        </Link>
+      </section>
+
+      <section className="section-width band" id="safety">
+        <div className="section-heading">
+          <h2>It’s your disk. You make the call.</h2>
+          <p>
+            Everything gets one of four verdicts, with a plain reason. It’s
+            checked again right before it goes.
+          </p>
+        </div>
+        <table className="verdicts">
+          <thead>
+            <tr>
+              <th scope="col">Verdict</th>
+              <th scope="col">For example</th>
+              <th scope="col">What happens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {verdicts.map(([id, name, example, result]) => (
+              <tr key={id}>
+                <th scope="row">
+                  <i className={`verdict-${id}`} />
+                  {name}
+                </th>
+                <td>{example}</td>
+                <td>{result}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="promises">
+          <div>
+            <IconTrash />
+            <h3>The Trash comes first</h3>
+            <p>Files go to the Trash unless you choose to delete them for good.</p>
+          </div>
+          <div>
+            <IconArrowBackUp />
+            <h3>A way back</h3>
+            <p>
+              Put Back returns what’s still in the Trash, never over something
+              new. A tool’s own cleanup and deleting for good can’t be undone.
+            </p>
+          </div>
+          <div>
+            <IconShieldCheck />
+            <h3>Nothing on its own</h3>
+            <p>
+              Automatic cleaning is off until you turn on a rule and choose
+              what it covers.
+            </p>
+          </div>
+        </div>
+        <Link className="text-link" href="/guides/safe-mac-cleanup/">
+          How cleaning stays careful
+          <IconArrowRight size={17} />
+        </Link>
+      </section>
+
+      <section className="section-width band" id="developers">
+        <div className="split">
+          <div>
+            <h2>For the things you build, too.</h2>
+            <p>
+              Old projects keep their build folders. Ballast knows{" "}
+              <code>node_modules</code>, <code>target</code>,{" "}
+              <code>.next</code>, <code>DerivedData</code> and many more, and
+              looks at what’s beside a folder before it trusts the name.
+            </p>
+            <p>
+              It also covers npm, pnpm, Bun, pip, uv, Cargo, Go and Gradle,
+              Docker images, local AI models, coding agents and Git worktrees.
+            </p>
+            <Link className="text-link" href="/guides/developer-cache-cleanup/">
+              Developer cleanup
+              <IconArrowRight size={17} />
+            </Link>
+          </div>
+          <div>
+            <pre className="terminal" tabIndex={0} aria-label="Commands of the ballast command line">
+              <code>
+                <b>ballast status</b>
+                {"\n"}Free space, and what’s safe to clean{"\n\n"}
+                <b>ballast list</b>
+                {"\n"}What can be cleaned, with a verdict for each{"\n\n"}
+                <b>ballast clean --safe</b>
+                {"\n"}A preview. Add --yes to move it to the Trash{"\n\n"}
+                <b>ballast mcp</b>
+                {"\n"}The same, for AI agents
+              </code>
+            </pre>
+            <p className="fine">
+              An AI agent can look and move safe items to the Trash. It can’t
+              delete anything for good.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="section-width band" id="monitor">
+        <div className="split split-wide">
+          <figure className="picture">
+            <img
+              src={asset("app/linux-performance.webp")}
+              width="1680"
+              height="1170"
+              loading="lazy"
+              alt="The Performance page: processor and memory use, a bar for each core, disk, network and heat, and the busiest apps."
+            />
+            <figcaption>Performance, on Linux.</figcaption>
+          </figure>
+          <div className="notes">
+            <h2>See what’s busy, and what’s wearing out.</h2>
+            <div>
+              <h3>Performance</h3>
+              <p>
+                Processor, memory, disk, network, heat and the apps behind it.
+                On a Mac it’s in the menu bar as well.
+              </p>
+            </div>
+            <div id="health">
+              <h3>Health</h3>
+              <p>
+                What your drives say about themselves, and whether encryption
+                and the firewall are on. A reading that isn’t there is shown as
+                unavailable, never as passed.
+              </p>
+            </div>
+            <Link className="text-link" href="/guides/mac-health-checks/">
+              What Health checks, and what it doesn’t
               <IconArrowRight size={17} />
             </Link>
           </div>
         </div>
       </section>
-      <section className="safety-section section-width">
-        <div>
-          <h2>
-            It’s your disk.
-            <br />
-            You make the call.
-          </h2>
-          <p>
-            Cleaning should feel considered. Every item comes with a safety
-            verdict, checked again right before removal.
-          </p>
-          <Link className="text-link" href="/guides/safe-mac-cleanup/">
-            How cleanup stays careful
-            <IconArrowRight size={17} />
-          </Link>
-        </div>
-        <div className="safety-steps">
-          <article>
-            <IconShieldCheck />
-            <div>
-              <h3>A reason, not a guess.</h3>
-              <p>
-                Safe to clean, quit the app first, check first, or protected.
-                You can see why.
-              </p>
-            </div>
-          </article>
-          <article>
-            <IconTrash />
-            <div>
-              <h3>The Trash comes first.</h3>
-              <p>
-                Regular file cleanup moves items to the Trash by default.
-                Permanent deletion is a separate choice.
-              </p>
-            </div>
-          </article>
-          <article>
-            <IconArrowBackUp />
-            <div>
-              <h3>A way back.</h3>
-              <p>
-                Put Back restores items still in the Trash without overwriting
-                new files. Tool commands and permanent deletion cannot be
-                undone.
-              </p>
-            </div>
-          </article>
-        </div>
-      </section>
-      <section className="safety-section section-width" id="health">
-        <div>
-          <h2>More than space.<br />A little peace of mind.</h2>
-          <p>
-            Health reads your drive’s warning signs, reviews Mac security
-            settings, and checks supported packages for known vulnerabilities.
-            Every check explains what it can see. Keep a current backup; no
-            check is a guarantee.
-          </p>
-          <Link className="text-link" href="/guides/mac-health-checks/">
-            What Health checks—and what it doesn’t
-            <IconArrowUpRight size={17} />
-          </Link>
-        </div>
-        <dl className="health-checks">
-          <div>
-            <dt>Understand your drive</dt>
-            <dd>SMART status, SSD endurance, spare capacity, and media errors where macOS exposes them. Unavailable data stays unavailable.</dd>
-          </div>
-          <div>
-            <dt>Review your protections</dt>
-            <dd>FileVault, SIP, Gatekeeper, and firewall status. Read-only checks, with clear next steps in System Settings.</dd>
-          </div>
-          <div>
-            <dt>Know what needs an update</dt>
-            <dd>Opt-in OSV advisory checks for installed Homebrew core formulae. Review package names and versions before sending. Mac apps and casks aren’t covered.</dd>
-          </div>
 
-        </dl>
-      </section>
-      <section className="developer-section section-width">
-
-        <div className="developer-copy">
-          <IconCode size={30} />
-          <h2>
-            For the things
-            <br />
-            you build, too.
-          </h2>
-          <p>
-            That abandoned side project still has a node_modules folder. Ballast
-            speaks developer, so you don’t have to hunt for every leftover.
-          </p>
-          <Link className="text-link" href="/guides/developer-cache-cleanup/">
-            Explore developer cleanup
-            <IconArrowUpRight size={17} />
-          </Link>
-        </div>
-        <div
-          className="developer-files"
-          aria-label="Supported developer cleanup categories"
-        >
-          <div>
-            <code>node_modules</code>
-            <span>Project dependencies</span>
-          </div>
-          <div>
-            <code>DerivedData</code>
-            <span>Xcode build output</span>
-          </div>
-          <div>
-            <code>.next / target / .build</code>
-            <span>Recognized build folders</span>
-          </div>
-          <div>
-            <code>Docker / Simulators / AI</code>
-            <span>Buildx caches, unused images, Ollama, HF &amp; Android SDK</span>
-          </div>
-          <div>
-            <code>brew / git worktree</code>
-            <span>Managed safely through their own tools</span>
-          </div>
-          <p>
-            Plus npm, Bun, pnpm, pip, uv, Cargo, Gradle, SQLite VACUUM,
-            Telegram, Photos caches, and coding agent sandboxes.
-          </p>
-        </div>
-      </section>
-      <section className="open-section section-width">
-        <div className="open-symbol" aria-hidden="true">{`{ }`}</div>
-        <div>
-          <h2>
-            Good software.
-            <br />
-            Nothing to hide.
-          </h2>
-          <p>
-            Every line of Ballast is open source. Read the safety rules, build
-            it yourself, or help make it better. No subscription. No locked
-            features.
-          </p>
-          <a className="text-link" href={github}>
-            Explore Ballast on GitHub
-            <IconArrowUpRight size={18} />
-          </a>
-          <p className="small-copy">
-            AGPL-3.0 licensed. App update checks are opt-in. Anonymous usage data
-            is on by default and easy to turn off.
-          </p>
-        </div>
-      </section>
-      <section className="faq-section section-width">
-        <h2>
-          A little clarity
-          <br />
-          before you clean.
-        </h2>
+      <section className="faq section-width band">
+        <h2>Before you clean.</h2>
         <div>
           {faqs.map(([question, answer]) => (
             <details key={question}>
@@ -401,19 +349,22 @@ export default function Home() {
           </Link>
         </div>
       </section>
-      <section className="closing-section section-width">
-        <h2>
-          Your next big thing
-          <br />
-          could use a little space.
-        </h2>
-        <Button asChild size="lg">
-          <Link href="/download/">
-            <IconBrandApple size={20} />
-            Get Ballast. It’s free.
-          </Link>
-        </Button>
-        <p>Made for macOS 26 and later.</p>
+
+      <section className="closing section-width band">
+        <h2>Free, and open to look inside.</h2>
+        <p>
+          No subscription and no locked features. Read the safety rules, build
+          it yourself, or help make it better.
+        </p>
+        <div className="hero-actions">
+          <Button asChild size="lg">
+            <Link href="/download/">Get Ballast</Link>
+          </Button>
+          <a className="text-link" href={github}>
+            Source on GitHub
+            <IconArrowUpRight size={17} />
+          </a>
+        </div>
       </section>
     </main>
   );

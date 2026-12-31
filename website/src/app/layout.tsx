@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
-const manrope = localFont({
-  src: "../../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",
-  variable: "--font-manrope",
+const inter = localFont({
+  src: "../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+  variable: "--font-inter",
   display: "swap",
-  weight: "200 800",
+  weight: "100 900",
   adjustFontFallback: "Arial",
+});
+const barlow = localFont({
+  src: "../../node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2",
+  variable: "--font-barlow",
+  display: "swap",
+  weight: "700",
+  adjustFontFallback: false,
 });
 import "./globals.css";
 import { Header } from "@/components/header";
@@ -14,7 +21,7 @@ import { absolute, asset, description, siteUrl } from "@/lib/site";
 export const metadata: Metadata = {
   metadataBase: new URL(`${siteUrl}/`),
   title: {
-    default: "Ballast — Free, open-source Mac disk cleaner",
+    default: "Ballast: free, open-source disk cleaner for Mac, Linux and Windows",
     template: "%s | Ballast",
   },
   description,
@@ -24,7 +31,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_US",
     siteName: "Ballast",
-    title: "Ballast — Make room for what’s next.",
+    title: "Ballast: make room for what’s next",
     description,
     url: absolute(),
     images: [
@@ -32,13 +39,13 @@ export const metadata: Metadata = {
         url: absolute("og.png"),
         width: 1200,
         height: 630,
-        alt: "Ballast — Free, open-source Mac disk cleanup",
+        alt: "Ballast: make room for what’s next. The disk drawn as a deck of blocks.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Ballast — Make room for what’s next.",
+    title: "Ballast: make room for what’s next",
     description,
     images: [absolute("og.png")],
   },
@@ -49,7 +56,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={manrope.variable}>
+    <html lang="en" className={`${inter.variable} ${barlow.variable}`}>
       <body>
         <a className="skip-link" href="#main">
           Skip to content

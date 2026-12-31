@@ -14,14 +14,12 @@ export default function Alternative() {
         Ballast / Alternatives
       </Link>
       <h1>
-        A Mac cleaner
-        <br />
-        you can look inside.
+        A Mac cleaner you can look inside.
       </h1>
       <p className="lede">
         Looking for a free, open-source CleanMyMac alternative? Ballast focuses
         on understanding disk space and reviewing what you remove, with a native
-        SwiftUI interface and useful depth for developers.
+        Mac app, an engine written in Rust, and useful depth for developers.
       </p>
       <Button asChild>
         <Link href="/download/">Try Ballast for free</Link>
@@ -67,11 +65,11 @@ export default function Alternative() {
           </tr>
           <tr>
             <th scope="row">Inspect the code</th>
-            <td>Fully open-source Swift code under AGPL-3.0</td>
+            <td>Fully open source under AGPL-3.0: a Rust engine and a SwiftUI app</td>
           </tr>
           <tr>
             <th scope="row">Compatibility</th>
-            <td>macOS 26 and later</td>
+            <td>macOS 26 and later. Linux and Windows as a preview</td>
           </tr>
         </tbody>
       </table>

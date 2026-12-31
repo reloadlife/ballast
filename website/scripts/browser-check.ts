@@ -1,89 +1,74 @@
-import { chromium } from "playwright-core";
+/**
+ * Every page in a real browser, against `bun run preview` or BALLAST_QA_URL:
+ * errors, width, accessibility, and what can be pressed. Pictures go to the
+ * folder given, if any.
+ */
 import AxeBuilder from "@axe-core/playwright";
+import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-const output = "/tmp/ballast-website-review";
-await mkdir(output, { recursive: true });
-const browser = await chromium.launch({
-  executablePath:
-    process.env.CHROME_PATH ||
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  headless: true,
-});
-const results: unknown[] = [];
-for (const [name, width, height] of [
-  ["desktop", 1440, 1000],
-  ["mobile", 390, 844],
-] as const) {
-  const context = await browser.newContext({
-    viewport: { width, height },
-    deviceScaleFactor: 1,
-  });
+import { guides } from "../src/lib/content";
+import { base, launch } from "./chrome";
+const out = process.argv[2];
+if (out) await mkdir(out, { recursive: true });
+const routes = ["", "download/", "privacy/", "guides/", "cleanmymac-alternative/", ...guides.map((g) => `guides/${g.slug}/`)];
+const browser = await launch();
+
+async function check(name: string, width: number, height: number, deviceScaleFactor = 1) {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("http://127.0.0.1:4173/ballast/", {
-    waitUntil: "networkidle",
-  });
-  await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
-  await page.screenshot({ path: `${output}/${name}-hero.png` });
-  const check = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > innerWidth,
-  );
-  const button = page.getByRole("button", { name: "A little room to breathe" });
-  await button.click();
-  await page.locator("canvas").waitFor();
-  await page.waitForFunction(
-    () =>
-      !document
-        .getElementById("sculpture-status")
-        ?.textContent?.includes("Loading"),
-  );
-  await page.waitForTimeout(800);
-  const toggled = await page
-    .getByRole("button", { name: "Bring it back together" })
-    .getAttribute("aria-pressed");
-  if (name === "desktop")
-    await page.screenshot({ path: `${output}/desktop-open.png` });
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  for (const route of routes) {
+    const response = await page.goto(base + route, { waitUntil: "networkidle" });
+    assert.equal(response?.status(), 200, route);
+    assert.equal(await page.locator("h1").count(), 1, route);
+    const { wide, over } = await page.evaluate(() => ({
+      wide: document.documentElement.scrollWidth,
+      over: [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length,
+    }));
+    assert.ok(wide <= width, `${name} /${route}: ${wide} px wide, ${over} elements stick out`);
+    const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    assert.deepEqual(violations.map((v) => [v.id, v.nodes.map((n) => `${n.target}: ${n.failureSummary}`)]), [], `${name} /${route}`);
+    if (out) {
+      // Pictures load once they're near the screen.
+      for (const image of await page.locator("img[loading=lazy]").all()) await image.scrollIntoViewIfNeeded();
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: `${out}/${name}-${route.replaceAll("/", "_") || "home"}.png`, fullPage: true });
+    }
+  }
+  await page.goto(base, { waitUntil: "networkidle" });
+  const free = page.locator(".disk-free strong");
+  assert.equal(await free.textContent(), "73 GB");
+  await page.getByRole("button", { name: "Lift off caches and build files" }).click();
+  assert.equal(await free.textContent(), "143 GB");
+  await page.waitForTimeout(900);
+  if (out) await page.screenshot({ path: `${out}/${name}-lifted.png` });
+  await page.getByRole("button", { name: "Put them back" }).click();
+  assert.equal(await free.textContent(), "73 GB");
+  const before = await page.locator(".disk-drawing").innerHTML();
+  const box = (await page.locator(".disk-drawing").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  assert.notEqual(await page.locator(".disk-drawing").innerHTML(), before, "dragging turns the disk");
+  await page.getByRole("tab", { name: "Home" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("tab", { name: "Clean Up" }).getAttribute("aria-selected"), "true");
   await page.locator("details summary").first().click();
-  const disclosure = await page.locator("details").first().getAttribute("open");
-  results.push({
-    name,
-    overflow,
-    errors,
-    toggled,
-    disclosure,
-    violations: check.violations.map((v) => ({
-      id: v.id,
-      impact: v.impact,
-      nodes: v.nodes.map((n) => ({
-        target: n.target,
-        summary: n.failureSummary,
-      })),
-    })),
-  });
+  assert.notEqual(await page.locator("details").first().getAttribute("open"), null);
+  assert.deepEqual(errors, [], name);
   await context.close();
+  console.log(`${name}: ${routes.length} pages, no errors, nothing too wide, no accessibility violations`);
 }
-const reduced = await browser.newPage({
-  viewport: { width: 390, height: 844 },
-  reducedMotion: "reduce",
-});
-await reduced.goto("http://127.0.0.1:4173/ballast/", {
-  waitUntil: "networkidle",
-});
-results.push({
-  reducedMotion: await reduced.evaluate(
-    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
-  ),
-});
-const noJS = await browser.newPage({ javaScriptEnabled: false });
-await noJS.goto("http://127.0.0.1:4173/ballast/");
-results.push({
-  noJSHeading: await noJS.locator("h1").textContent(),
-  noJSFAQs: await noJS.locator("details").count(),
-});
-await Bun.write(`${output}/checks.json`, JSON.stringify(results, null, 2));
-console.log(JSON.stringify(results, null, 2));
+await Promise.all([check("desktop", 1440, 900), check("tablet", 834, 1112), check("phone", 390, 844, 2), check("small", 320, 640)]);
+
+const plain = await browser.newPage({ javaScriptEnabled: false });
+await plain.goto(base);
+assert.ok((await plain.locator(".disk-drawing polygon").count()) > 20, "the disk is drawn without JavaScript");
+assert.equal((await plain.goto(`${base}missing-page/`))?.status(), 404);
+console.log("without JavaScript: the disk and every text are there; a missing page is a 404");
 await browser.close();

@@ -20,7 +20,7 @@
 
 </div>
 
-**Ballast is a free, open-source macOS app that measures every folder on your disk, shows what is using the space, and cleans what is safe to remove.** It is built for anyone whose Mac is full, and especially for developers: `node_modules`, Xcode DerivedData, Docker images, package caches and build output pile up fast and are hard to find.
+**Ballast is a free, open-source app for the Mac, with a preview for Linux and Windows, that measures every folder on your disk, shows what is using the space, and cleans what is safe to remove.** It is built for anyone whose Mac is full, and especially for developers: `node_modules`, Xcode DerivedData, Docker images, package caches and build output pile up fast and are hard to find.
 
 ## Quick start
 
@@ -86,7 +86,8 @@ Vulnerability coverage currently includes Homebrew core formulae in `/opt/homebr
 - **For AI agents and scripts.** An MCP server and plain commands to see what fills the disk and clean what's safe, to the Trash only. See [how to connect one](docs/how-it-works.md#ai-agents-mcp).
 - **Homebrew and Git worktree management**, with checks before anything is removed.
 - **Other drives.** External drives and disk images get their own index.
-- **Native SwiftUI**, Dark Mode, keyboard shortcuts and Reduce Motion.
+- **An engine in Rust**, shared by all three systems. [How it works](docs/rust-core.md).
+- **Native SwiftUI** on the Mac, Dark Mode, keyboard shortcuts and Reduce Motion.
 
 See [every feature in detail](docs/features.md).
 
