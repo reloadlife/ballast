@@ -174,6 +174,6 @@ import Testing
     }
 
     @Test func noAnswerBlocks() {
-        #expect(Safety.Level(word: "fine by me") == .blocked)
+        #expect(Safety.Level(engineName: "fine by me") == .blocked)
     }
 }

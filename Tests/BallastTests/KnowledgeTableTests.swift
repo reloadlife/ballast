@@ -24,8 +24,8 @@ import Testing
             path = entry.id == "cursor.sandbox-cache" ? "$TMPDIR/" + TemporarySuggestions.cursorSandboxCacheName : entry.pathPattern
             owners = entry.owners.isEmpty ? nil : entry.owners
             kind = entry.kind.rawValue
-            verdict = entry.verdict.word
-            inside = entry.insideVerdict?.word
+            verdict = entry.verdict.engineName
+            inside = entry.insideVerdict?.engineName
             regenerates = entry.regenerates
             guidance = entry.guidance
             fullDiskAccess = entry.needsFullDiskAccess ? true : nil

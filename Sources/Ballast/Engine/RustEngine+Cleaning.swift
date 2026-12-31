@@ -88,7 +88,7 @@ extension RustEngine {
         let app: App?
 
         var safety: Safety {
-            Safety(level: Safety.Level(word: level), reason: reason,
+            Safety(level: Safety.Level(engineName: level), reason: reason,
                    app: app.map { RunningApp(name: $0.name, bundleID: $0.id, pid: $0.pid, bundlePath: $0.path) })
         }
     }
@@ -236,7 +236,7 @@ extension RustEngine {
                                       staging: stagingRoot, stagingThreshold: stagingThreshold, waitSeconds: 10)
             let list = items.map {
                 ItemJSON(name: $0.name, path: $0.path, bytes: $0.bytes, action: ActionJSON($0.action), isDirectory: $0.isDirectory,
-                         level: $0.safety.level.word, reason: $0.safety.reason, included: $0.included)
+                         level: $0.safety.level.engineName, reason: $0.safety.reason, included: $0.included)
             }
             // The library is done with both once the call returns.
             return outcomes(try withoutActuallyEscaping(progress) { progress in
@@ -278,8 +278,8 @@ extension RustEngine {
 
 extension Safety.Level {
     /// The name the library uses. A word it doesn't know blocks.
-    init(word: String) {
-        self = switch word {
+    init(engineName: String) {
+        self = switch engineName {
         case "safe": .safe
         case "quitFirst": .quitFirst
         case "caution": .caution
@@ -287,7 +287,7 @@ extension Safety.Level {
         }
     }
 
-    var word: String {
+    var engineName: String {
         switch self {
         case .safe: "safe"
         case .quitFirst: "quitFirst"
