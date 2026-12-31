@@ -681,10 +681,7 @@ impl Ballast {
             return;
         }
         let consequences = Consequences::of(&items, permanently);
-        let mut text = vec![consequences.undo()];
-        if consequences.count > 1 {
-            text.insert(0, format!("{}.", consequences.summary()));
-        }
+        let text = consequences.details().into_iter().chain([consequences.undo()]).collect();
         self.show(
             Question {
                 title: consequences.question(),

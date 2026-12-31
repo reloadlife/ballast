@@ -37,6 +37,7 @@ fn key(list: FolderList) -> &'static str {
 struct Background {
     rules: std::result::Result<autoclean::Settings, String>,
     checks_space: bool,
+    cleans_daily: bool,
     last: Option<Run>,
 }
 
@@ -45,6 +46,7 @@ impl Background {
         Self {
             rules: autoclean::Settings::load().map_err(|e| e.to_string()),
             checks_space: schedule::is_installed(Task::SpaceCheck),
+            cleans_daily: schedule::is_installed(Task::AutoClean),
             last: Run::last(),
         }
     }
@@ -300,10 +302,15 @@ impl Settings {
             let count = text::plural(run.cleaned().count(), "folder");
             format!(" Last run {}: {count}, {}.", dates::ago(run.date), format::bytes(run.cleaned_bytes()))
         });
-        let daily = format!(
-            "Around 12:30, started by the system's scheduler, with a notification when it cleaned something.{}",
-            last.unwrap_or_default()
-        );
+        let is_scheduled = self.background.as_ref().is_some_and(|b| b.cleans_daily);
+        let daily = if rules.background && !is_scheduled {
+            "It isn't scheduled: this computer's scheduler didn't take it.".to_owned()
+        } else {
+            let last = last.unwrap_or_default();
+            format!(
+                "Around 12:30, started by the system's scheduler, with a notification when it cleaned something.{last}"
+            )
+        };
         let entity = cx.entity();
         let run_daily = switch("auto-clean", "Run every day", rules.background, cx, move |on, _, cx| {
             entity.update(cx, |this, cx| this.change_rules(|rules| rules.background = on, cx));

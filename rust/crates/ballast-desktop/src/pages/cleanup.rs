@@ -465,7 +465,7 @@ impl CleanUp {
             .gap_2()
             .pt_6()
             .pb_2()
-            .px_1()
+            .px_3()
             .child(tick_box("all-picked", "All of these", state, cx, move |on, _, cx| {
                 entity.update(cx, |model, cx| model.tick(&items, on, cx));
             }))
@@ -630,6 +630,7 @@ impl CleanUp {
         let trashed: i64 = done.iter().filter(|o| !o.moves.is_empty()).map(|o| o.item.bytes).sum();
         let can_put_back =
             put_back.is_none() && report.record.is_some() && report.outcomes.iter().any(|o| !o.moves.is_empty());
+        let is_back = put_back.is_some();
         let has_problem = !failed.is_empty() || report.problem.is_some();
         let (mark, color) = if has_problem { ("triangle-alert", t.caution) } else { ("circle-check", t.safe) };
         let title = match (has_problem, done.is_empty()) {
@@ -718,7 +719,12 @@ impl CleanUp {
                             .child(format::bytes(bytes))
                     }))
                     .child(div().text_color(t.quiet).child(meaning))
-                    .child(quiet(format!("{} of {} cleaned", done.len(), plural(report.outcomes.len(), "item")), cx)),
+                    .when(!is_back, |this| {
+                        this.child(quiet(
+                            format!("{} of {} cleaned", done.len(), plural(report.outcomes.len(), "item")),
+                            cx,
+                        ))
+                    }),
             )
             .children(put_back_note)
             .children(notes.into_iter().map(|note| {

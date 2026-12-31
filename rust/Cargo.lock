@@ -572,6 +572,7 @@ dependencies = [
  "futures-channel",
  "gpui",
  "gpui_platform",
+ "gpui_platform_windows",
  "serde",
  "serde_json",
  "tempfile",

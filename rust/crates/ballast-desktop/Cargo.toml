@@ -19,7 +19,6 @@ workspace = true
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 ballast-core = { path = "../ballast-core" }
 gpui = { version = "=0.3.0", default-features = false }
-gpui_platform = { version = "=0.3.0", default-features = false }
 futures-channel = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,6 +26,11 @@ unicode-segmentation = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+
+# Not through `gpui_platform`, which brings a manifest of its own: a program
+# can have only one, and ours allows long paths.
+[target.'cfg(windows)'.dependencies]
+gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"

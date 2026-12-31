@@ -6,8 +6,23 @@ use crate::ui::{Theme, assets};
 
 const ID: &str = "dev.mamad.ballast";
 
+#[cfg(not(windows))]
+fn application() -> gpui::Result<gpui::Application> {
+    Ok(gpui_platform::application())
+}
+
+#[cfg(windows)]
+fn application() -> gpui::Result<gpui::Application> {
+    let platform = gpui_platform_windows::WindowsPlatform::new(false)?;
+    Ok(gpui::Application::with_platform(std::rc::Rc::new(platform)))
+}
+
 pub fn run() {
-    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
+    let application = match application() {
+        Ok(application) => application,
+        Err(error) => return eprintln!("ballast: the window system couldn't be reached: {error:#}"),
+    };
+    application.with_assets(assets::Assets).run(|cx: &mut App| {
         if let Err(error) = assets::add_fonts(cx) {
             eprintln!("ballast: {error}");
         }

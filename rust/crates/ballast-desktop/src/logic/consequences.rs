@@ -53,18 +53,30 @@ impl Consequences {
 
     /// "3 to the Trash · 2 cleaned by their tools".
     pub fn summary(&self) -> String {
+        self.parts().join(" · ")
+    }
+
+    /// "2 items to the Trash", "1 cleaned by its tool".
+    fn parts(&self) -> Vec<String> {
         let mut parts = Vec::new();
+        let count = |count: usize, is_first: bool| if is_first { plural(count, "item") } else { count.to_string() };
         if self.trashed > 0 {
-            parts.push(format!("{} to the {TRASH}", self.trashed));
+            parts.push(format!("{} to the {TRASH}", count(self.trashed, true)));
         }
         if self.deleted > 0 {
-            parts.push(format!("{} deleted permanently ({})", self.deleted, format::bytes(self.deleted_bytes)));
+            let bytes = format::bytes(self.deleted_bytes);
+            parts.push(format!("{} deleted permanently ({bytes})", count(self.deleted, parts.is_empty())));
         }
         if self.in_place > 0 {
             let tools = if self.in_place == 1 { "its tool" } else { "their tools" };
-            parts.push(format!("{} cleaned by {tools}", self.in_place));
+            parts.push(format!("{} cleaned by {tools}", count(self.in_place, parts.is_empty())));
         }
-        parts.join(" · ")
+        parts
+    }
+
+    /// The summary, when the question alone doesn't say it.
+    pub fn details(&self) -> Option<String> {
+        (self.parts().len() > 1).then(|| format!("{}.", self.summary()))
     }
 
     /// What it means for getting things back.
@@ -138,7 +150,7 @@ mod tests {
         let (remove, empty) = (CleanAction::Remove, CleanAction::EmptyTrash);
         let trash = of(&[remove.clone(), CleanAction::Contents], false);
         assert!(!trash.is_irreversible());
-        assert_eq!(trash.summary(), format!("2 to the {TRASH}"));
+        assert_eq!(trash.summary(), format!("2 items to the {TRASH}"));
         assert_eq!(trash.question(), format!("Move 2 items (up to 2 KB) to the {TRASH}?"));
         assert_eq!(trash.confirm(), format!("Move to {TRASH}"));
 

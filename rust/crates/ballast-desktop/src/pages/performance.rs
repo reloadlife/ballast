@@ -16,7 +16,7 @@ use gpui::{
 
 use super::Page;
 use crate::logic::performance::{Sort, Trail, busiest, points};
-use crate::logic::text::plural;
+use crate::logic::text::{self, plural};
 use crate::state::{Ballast, Question};
 use crate::ui::{self, Button, HERO, hairline, icon, quiet, section, surface, tabular, theme};
 
@@ -101,13 +101,19 @@ impl Performance {
     fn ask(&mut self, group: Group, action: Action, cx: &mut Context<Self>) {
         let is_forced = action == Action::Force;
         let name = group.name.clone();
+        let program = group.processes.iter().find(|p| p.pid == group.primary).map(|p| text::path(&p.program.path));
+        let which = format!("{} · process {}", program.unwrap_or_default(), group.primary);
         let question = Question {
             title: if is_forced { format!("Force {name} to quit?") } else { format!("Quit {name}?") },
-            text: vec![if is_forced {
-                "It ends at once, and what isn't saved in it is lost.".into()
-            } else {
-                "It's asked to close, so it can save first. If it doesn't close, you can force it.".into()
-            }],
+            text: vec![
+                if is_forced {
+                    "It ends at once, and what isn't saved in it is lost.".into()
+                } else {
+                    "It's asked to close, so it can save first. If it doesn't close, you can force it.".into()
+                },
+                // Several can have one name.
+                which,
+            ],
             confirm: if is_forced { "Force Quit".into() } else { "Quit".into() },
             is_irreversible: is_forced,
             action: Box::new(move |model, cx| {
@@ -312,7 +318,7 @@ fn tile(name: &'static str, figure: String, note: String, trail: &VecDeque<f32>,
         )
         .child(tabular(quiet(note, cx)))
         .child(
-            div().mt_2().h(px(48.)).w_full().child(
+            div().mt_2().h(px(48.)).w_full().border_b_1().border_color(t.contour).child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
