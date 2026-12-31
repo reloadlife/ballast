@@ -5,7 +5,7 @@ Ballast's engine is moving to Rust so that one implementation serves macOS, Linu
 ```
 rust/crates/ballast-core   the engine: scanner, index, safety rules, cleaning
 rust/crates/ballast-cli    `ballast`, on all three systems
-rust/crates/ballast-ffi    Swift bindings (stage 3)
+rust/crates/ballast-ffi    the C interface the Mac app links
 rust/crates/ballast-desktop  the GPUI app (stage 4)
 ```
 
@@ -43,6 +43,32 @@ Rules for changing it:
 - **Files shared with the Mac app keep their format.** Unknown keys survive. Every read-modify-write holds a `FileLock` on that file.
 - **Programs are run through `command::Run`**, with a time limit, never through a shell unless the command is one of Ballast's own strings. Never run what a repository's Git configuration names.
 - **A command's JSON** has snake_case keys, sizes in bytes beside readable ones, and dates as ISO 8601.
+
+## In the Mac app
+
+`scripts/build-rust.sh` builds `ballast-ffi` into a static library, and `Package.swift` links it through `Sources/CBallast`. The contract is `rust/crates/ballast-ffi/include/ballast.h`; on the Swift side only the `RustEngine` files know about it. It calls the system's SQLite, as the app does: two copies in one process corrupt a database both have open, and the script and a test check there's one.
+
+The Swift engine does everything until `settings.json` says otherwise. There's no switch in the app:
+
+```json
+"rustEngine": ["scan", "reading", "cleaning"]
+```
+
+| Name | What the Rust engine does then |
+|---|---|
+| `scan` | Full scans, updates and rescans |
+| `reading` | Questions about an index, and the suggestion list. The command line's `list` and `status` still ask Swift. |
+| `cleaning` | Cleaning. Both engines judge every path, again right before it goes, and the stricter verdict stands. A difference is logged as a fault. |
+
+`BALLAST_RUST=scan,cleaning` (or `all`) does the same for one process, and `BALLAST_DISAGREEMENTS=<file>` collects verdicts that differ. CI runs every Swift test a second time that way. On people's machines nothing is ever scanned twice to compare.
+
+`Rust*Tests.swift` put the same folders, index, paths and cleanups to both. After changing a `Knowledge*.swift` table, write the Rust copy again:
+
+```sh
+BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
+```
+
+`scripts/benchmark-scan.py` measures a full scan with each; the "Full scan benchmark" job has the figures.
 
 ## Stages
 

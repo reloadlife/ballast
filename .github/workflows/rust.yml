@@ -4,9 +4,9 @@ on:
   push:
     # Parts of the Rust port are built on branches of their own.
     branches: [main, "feat/rust-core-*"]
-    paths: ["rust/**", "Sources/Ballast/Engine/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "Sources/Ballast/Engine/**", "scripts/build-rust.sh", "scripts/benchmark-scan.py", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "Sources/Ballast/Engine/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "Sources/Ballast/Engine/**", "scripts/build-rust.sh", "scripts/benchmark-scan.py", ".github/workflows/rust.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -66,3 +66,35 @@ jobs:
           "$app" --admin-scan "$RUNNER_TEMP/walk.plist" "${folders[@]}"
           time "$app" --admin-scan "$RUNNER_TEMP/walk.plist" "${folders[@]}"
           target/release/examples/parity "$RUNNER_TEMP/walk.plist"
+
+  benchmark:
+    # Time, memory and writes of a full scan by both engines, in the job's
+    # summary. It reports; it doesn't fail on a slow run.
+    name: Full scan benchmark
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v5
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build
+        run: |
+          ./scripts/build-rust.sh
+          swift build -c release --product Ballast
+      - name: Scan with both
+        run: |
+          {
+            echo "## Full scan: Swift and Rust"
+            echo
+            echo "$(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores, $(($(sysctl -n hw.memsize) >> 30)) GB, macOS $(sw_vers -productVersion)"
+            python3 scripts/benchmark-scan.py "$(swift build -c release --show-bin-path)/Ballast" --disk
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
