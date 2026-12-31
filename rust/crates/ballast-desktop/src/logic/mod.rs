@@ -1,0 +1,13 @@
+//! What the app decides and says, without GPUI, so it can be tested. The
+//! views only draw what these return.
+
+pub mod block;
+pub mod cleanup;
+pub mod consequences;
+pub mod editing;
+pub mod engine;
+pub mod explorer;
+pub mod findings;
+pub mod saved;
+pub mod text;
+pub mod treemap;

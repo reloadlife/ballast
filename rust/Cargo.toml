@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/ballast-core", "crates/ballast-cli"]
+members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-desktop"]
+# The app needs system libraries and takes long to build: `-p ballast-desktop`.
+default-members = ["crates/ballast-core", "crates/ballast-cli"]
 
 [workspace.package]
 version = "0.11.0"
