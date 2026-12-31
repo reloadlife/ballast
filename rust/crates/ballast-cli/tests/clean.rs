@@ -94,10 +94,10 @@ fn what_takes_a_person_is_refused_without_one() {
         let (answer, ok) = home.run(line);
         assert!(!ok && answer["error"].as_str().unwrap().contains("person's decision"), "{line:?}: {answer}");
     }
-    for line in [&["apps"][..], &["uninstall", "Slack"]] {
-        let (answer, ok) = home.run(line);
-        assert!(!ok && answer["error"].as_str().unwrap().contains("only works on macOS"), "{answer}");
-    }
+    let (answer, ok) = home.run(&["apps", "--all"]);
+    assert!(ok && answer["apps"].is_array() && answer["without_record"].is_number(), "{answer}");
+    let (answer, ok) = home.run(&["uninstall", "Slack"]);
+    assert!(!ok && answer["error"].as_str().unwrap().contains("person's decision"), "{answer}");
     assert!(Path::new(&folder).join("Tool_1.0_amd64.deb").exists());
 }
 

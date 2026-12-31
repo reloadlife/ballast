@@ -7,7 +7,8 @@
 //!
 //! 1. [`survey`] lists them, what they take where that's known, and what
 //!    couldn't be read, with the exact command an administrator would run. It
-//!    runs each tool once and changes nothing. Takes a second or so.
+//!    runs each tool once and changes nothing. Call it off the main
+//!    thread: under a second on Linux, but 13 were measured on Windows.
 //! 2. [`plan`] (or [`oldest`]) turns chosen ids into [`Step`]s, oldest first.
 //!    A pre/post pair is one step, and choosing half of it chooses both. It
 //!    fails for anything that has to stay; [`Snapshot::kept`] says why.

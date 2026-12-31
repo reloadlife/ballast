@@ -41,6 +41,7 @@ pub mod paths;
 pub mod phone;
 pub mod platform;
 pub mod preferences;
+pub mod programs;
 pub mod projects;
 pub mod reader;
 pub mod readings;

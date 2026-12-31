@@ -97,6 +97,7 @@ impl PlanItem {
             CleanAction::Uninstall { bundle_id, data } => {
                 rules.uninstall(path, bundle_id, data, &Locations::of(&rules.home))
             }
+            CleanAction::Leftovers { id } => rules.leftovers(path, id),
         }
     }
 }
