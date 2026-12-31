@@ -15,7 +15,7 @@ struct DuplicatesSection: View {
                      total: reclaimable, padded: false) {
             if case .done = model.duplicateSearch {
                 Button("Find Again") { Task { await model.findDuplicates() } }
-                    .buttonStyle(.link)
+                    .buttonStyle(.textLink)
             }
         } content: {
             content

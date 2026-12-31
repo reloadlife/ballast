@@ -64,9 +64,6 @@ import SwiftUI
 //   .loadingShimmer(_:)            The shimmer itself, for custom skeletons.
 //   EmptyChart(symbol:title:message:action:)  (ChartPieces.swift) All
 //       clear / empty states on open water with a static contour motif.
-//   ContourField()                 (ChartPieces.swift) Static, very quiet
-//       contour lines for a screen background (Overview, Welcome). Drawn
-//       once; hidden under Increase Contrast.
 //
 // Shell (RootView.swift + BallastDock.swift + BallastDrop.swift)
 //   BallastDock                    The floating glass dock showing the
@@ -174,7 +171,7 @@ struct ChartDivider: View {
 
 // MARK: Buttons
 
-/// The one opaque plate per screen: the primary action, in ink.
+/// The one opaque plate per screen: the primary action, in orange.
 struct InkButtonStyle: ButtonStyle {
     var large = false
     @Environment(\.isEnabled) private var isEnabled
@@ -182,18 +179,18 @@ struct InkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? .title3.weight(.semibold) : .body.weight(.semibold))
-            .foregroundStyle(Theme.onInk)
+            .foregroundStyle(isEnabled ? AnyShapeStyle(Theme.onAccent) : AnyShapeStyle(.secondary))
             .padding(.horizontal, large ? 22 : 16)
             .padding(.vertical, large ? 11 : 7)
-            .background(Theme.ink.opacity(isEnabled ? 1 : 0.35), in: .capsule)
+            .background(isEnabled ? Theme.accent : Theme.depth[0], in: .rect(cornerRadius: Theme.Radius.row))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
 }
 
 /// Irreversible destructive action button: unmistakable solid red
-/// capsule with white semibold label, so permanent deletion can never be
+/// plate with white semibold label, so permanent deletion can never be
 /// mistaken for a recoverable Move to Trash action.
 struct DestructiveInkButtonStyle: ButtonStyle {
     var large = false
@@ -206,11 +203,28 @@ struct DestructiveInkButtonStyle: ButtonStyle {
             .padding(.horizontal, large ? 22 : 16)
             .padding(.vertical, large ? 11 : 7)
             .background(Theme.destructive.opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35),
-                        in: .capsule)
+                        in: .rect(cornerRadius: Theme.Radius.row))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
+}
+
+/// A link in the text's own ink, underlined, instead of the system blue.
+struct TextLinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .underline(isEnabled, color: Theme.sea.opacity(0.5))
+            .foregroundStyle(isEnabled ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(.rect)
+    }
+}
+
+extension ButtonStyle where Self == TextLinkStyle {
+    static var textLink: TextLinkStyle { TextLinkStyle() }
 }
 
 extension ButtonStyle where Self == InkButtonStyle {

@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Home's shape in skeleton while the saved index opens at launch:
-/// a header, a bar and a few rows, shimmering only while it loads. Bounded:
+/// the figure, its list and a few rows, shimmering only while it loads. Bounded:
 /// if the index hasn't opened after `patience`, it shows `fallback` (the
 /// welcome and its Scan button), so it can never wait forever.
 struct OpeningHome<Fallback: View>: View {
-    var patience: Duration = .seconds(3)
+    var patience: Duration = .seconds(8)
     @ViewBuilder var fallback: Fallback
     @State private var gaveUp = false
 
@@ -26,33 +26,24 @@ struct OpeningHome<Fallback: View>: View {
     }
 }
 
-/// Placeholder Home: name and hero figure, the bar and the
-/// first rows, in the shapes they'll take.
+/// Placeholder Home: the figure, what's on the disk and the first rows,
+/// in the shapes they'll take.
 struct HomeSkeleton: View {
     var body: some View {
         // Not a ScrollView: a placeholder never scrolls, and the top of the
         // page is all it needs to show.
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .lastTextBaseline) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Capsule().frame(width: 150, height: 16)
-                                Capsule().frame(width: 190, height: 10).opacity(0.6)
-                            }
-                            Spacer()
-                            Capsule().frame(width: 140, height: 34)
-                        }
-                        RoundedRectangle(cornerRadius: Theme.Radius.bar, style: .continuous)
-                            .frame(height: 22)
-                        HStack(spacing: 18) {
-                            ForEach([96, 84, 70, 88], id: \.self) { width in
-                                Capsule().frame(width: CGFloat(width), height: 9).opacity(0.7)
-                            }
+                HStack(spacing: Theme.Space.section) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        RoundedRectangle(cornerRadius: Theme.Radius.card).frame(width: 270, height: 84)
+                        ForEach([150, 240, 210, 230, 190], id: \.self) { width in
+                            RoundedRectangle(cornerRadius: Theme.Radius.bar).frame(width: CGFloat(width), height: 12)
                         }
                     }
+                    Spacer(minLength: 0)
                 }
+                .frame(height: 380)
                 .foregroundStyle(Theme.depth[0])
                 .loadingShimmer(true)
 

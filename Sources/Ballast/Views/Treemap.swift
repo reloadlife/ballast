@@ -81,7 +81,7 @@ enum TreemapColoring: String, CaseIterable, Identifiable {
     }
 }
 
-/// A flat treemap drawn in a single Canvas with contrast-verified depth-band
+/// A treemap in low relief, drawn in a single Canvas with contrast-verified depth-band
 /// labels, crisp 2pt gutters, bidirectional hover/selection with the table,
 /// an unobstructed status/legend strip below the map, and single-click select
 /// + double-click open ergonomics.
@@ -282,11 +282,20 @@ struct TreemapCanvas: View {
         let hoverID = activeHoverID
         for (index, tile) in layout.tiles.enumerated() where index < layout.rects.count {
             // Crisp 2 pt total gutter between adjacent tiles.
-            let rect = layout.rects[index].insetBy(dx: 1, dy: 1)
-            guard rect.width > 1, rect.height > 1 else { continue }
-            let radius = min(Theme.Radius.tile, min(rect.width, rect.height) / 3)
-            let shape = Path(roundedRect: rect, cornerRadius: radius, style: .continuous)
+            let box = layout.rects[index].insetBy(dx: 1, dy: 1)
+            guard box.width > 1, box.height > 1 else { continue }
+            let radius = min(Theme.Radius.tile, min(box.width, box.height) / 3)
             let style = Self.style(for: tile, coloring: coloring, largest: layout.largest)
+            // Seen from above and a little in front: a heavier tile stands
+            // taller, so more of its front shows. The one under the pointer
+            // rises. The tile keeps its true area, front included.
+            let tall = style.outlined ? 0 : 3 + 7 * sqrt(min(Double(tile.bytes) / max(layout.largest, 1), 1))
+            let front = min(tall + (tile.id == hoverID && !style.outlined ? 3 : 0), box.height / 4)
+            let whole = Path(roundedRect: box, cornerRadius: radius)
+            context.fill(whole, with: .color(style.fill))
+            if front > 0 { context.fill(whole, with: .color(.black.opacity(0.42))) }
+            let rect = CGRect(x: box.minX, y: box.minY, width: box.width, height: box.height - front)
+            let shape = Path(roundedRect: rect, cornerRadius: radius)
             context.fill(shape, with: .color(style.fill))
             if style.outlined {
                 context.stroke(shape, with: .color(Theme.contour),
@@ -294,12 +303,8 @@ struct TreemapCanvas: View {
             }
             let inner = Path(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: max(radius - 1.5, 0),
                              style: .continuous)
-            if tile.planned {
-                context.stroke(inner, with: .color(style.label.opacity(0.85)),
-                               style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
-            }
             if tile.id == selectedID {
-                context.stroke(shape, with: .color(style.label), lineWidth: 2)
+                context.stroke(inner, with: .color(style.label), lineWidth: 2)
             } else if tile.id == hoverID {
                 context.stroke(shape, with: .color(style.label.opacity(0.75)), lineWidth: 1.5)
             }
@@ -331,6 +336,8 @@ struct TreemapCanvas: View {
     /// buckets), land for macOS's own folders, shoal for aggregates/locked/unknown.
     /// Every foreground/background pair uses explicit contrast-verified colors.
     static func style(for tile: TreemapTile, coloring: TreemapColoring, largest: Double, now: Date = .now) -> TileStyle {
+        // Gathered to clean: orange, as everywhere.
+        if tile.planned { return TileStyle(fill: Theme.accent, label: Theme.onAccent, outlined: false) }
         if tile.locked || tile.kind == .rest || tile.kind == .files {
             return TileStyle(fill: Theme.shoal, label: .secondary, outlined: true, dashed: tile.locked)
         }

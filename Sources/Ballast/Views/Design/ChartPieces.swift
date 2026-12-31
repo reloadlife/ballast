@@ -110,67 +110,6 @@ private struct ContourRings: View {
 
 // MARK: Background contours
 
-/// Soft depth contours for a screen's background (Overview, Welcome):
-/// a handful of long, gently curving hairlines in Theme.contour. Drawn
-/// once per size, no animation, no timers; deterministic for a seed so
-/// the chart doesn't change between launches. Hidden under Increase
-/// Contrast, where it would only compete with text.
-struct ContourField: View {
-    var lines = 6
-    var seed: UInt64 = 0xBA11A57
-
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        if contrast == .increased {
-            Color.clear.accessibilityHidden(true)
-        } else {
-            Canvas(rendersAsynchronously: true) { context, size in
-                var random = SeededRandom(seed: seed)
-                let hairline = 1 / max(displayScale, 1)
-                for line in 0..<lines {
-                    let base = size.height * (0.15 + 0.75 * CGFloat(line) / CGFloat(max(lines - 1, 1)))
-                    let amplitude = size.height * (0.02 + 0.04 * random.next())
-                    let frequency = 1.2 + 1.6 * random.next()
-                    let phase = random.next() * 2 * .pi
-                    let tilt = (random.next() - 0.5) * size.height * 0.12
-                    var path = Path()
-                    let steps = max(Int(size.width / 8), 16)
-                    for step in 0...steps {
-                        let x = size.width * CGFloat(step) / CGFloat(steps)
-                        let u = Double(step) / Double(steps)
-                        let y = base + tilt * u
-                            + amplitude * sin(u * frequency * 2 * .pi + phase)
-                            + amplitude * 0.4 * sin(u * frequency * 5.3 * .pi + phase * 1.7)
-                        step == 0 ? path.move(to: CGPoint(x: x, y: y)) : path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                    context.stroke(path, with: .color(Theme.contour.opacity(line.isMultiple(of: 3) ? 0.9 : 0.55)),
-                                   lineWidth: hairline)
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-/// A tiny deterministic generator (SplitMix64) so contours are stable.
-private struct SeededRandom {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-
-    /// 0..<1
-    mutating func next() -> CGFloat {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return CGFloat(z >> 11) / CGFloat(1 << 53)
-    }
-}
-
 // MARK: Loading
 
 /// Placeholder rows shaped like the list that's coming (icon, name, path,
@@ -217,7 +156,7 @@ private struct ChartPiecesPreview: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Space.section) {
                 ChartSection(title: "Largest folders", note: "Measured at the last update.", total: 214_000_000_000) {
-                    Button("Show All") {}.buttonStyle(.link)
+                    Button("Show All") {}.buttonStyle(.textLink)
                 } content: {
                     ForEach(["Library", "Developer", "Movies"], id: \.self) { name in
                         HStack {
@@ -237,7 +176,6 @@ private struct ChartPiecesPreview: View {
             .padding(Theme.Space.pageX)
         }
         .frame(width: 620, height: 760)
-        .background { ContourField() }
         .background(Theme.water)
     }
 }

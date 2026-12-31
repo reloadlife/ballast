@@ -49,8 +49,7 @@ struct HomeView: View {
                 StorageHeader(name: Paths.volumeName, detail: "\(shown.used.bytes) of \(shown.total.bytes) used",
                               free: shown.free, total: shown.total, segments: shown.segments, drain: shown.drain,
                               isLow: model.isLowOnSpace, systemData: { showingSystemData = true },
-                              onSelectCategory: selectCategory)
-                    .background(alignment: .top) { HeaderContours() }
+                              onSelectCategory: selectCategory, risen: false)
 
                 FindingsList(findings: showsAll ? open : Array(open.prefix(Self.shortList)), total: open.count,
                              hidden: all.count - open.count, showsAll: showsAll, busy: model.isBusyWithUserWork,
@@ -326,7 +325,7 @@ struct UsageDataNotice: View {
                 SettingsTab.select(.privacy)
                 openSettings()
             }
-            .buttonStyle(.link)
+            .buttonStyle(.textLink)
             Button("Turn Off") { answer(false) }
                 .buttonStyle(.bordered)
             Button("OK") { answer(true) }

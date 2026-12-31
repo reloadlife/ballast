@@ -176,7 +176,7 @@ struct WhatIsThisPanel: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("Open Privacy Settings") { Access.openFullDiskAccessSettings() }
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                         .font(.callout)
                 }
             }

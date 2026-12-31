@@ -255,7 +255,7 @@ struct CleanResultView: View {
                     .buttonStyle(.inkLarge)
                     .keyboardShortcut(.defaultAction)
                     Button("Cleanup History", action: history)
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                         .font(.callout)
                 }
                 .frame(maxWidth: .infinity)

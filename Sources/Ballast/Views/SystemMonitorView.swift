@@ -144,7 +144,6 @@ struct SystemMonitorView: View {
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
         }
-        .background(alignment: .top) { ContourField(lines: 5, seed: 0x5157E3) }
         .onAppear { monitor.beginDetailedViewing() }
         .onDisappear { monitor.endDetailedViewing() }
         .onChange(of: model.searchRequested) {

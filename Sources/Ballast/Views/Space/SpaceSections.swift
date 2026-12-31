@@ -136,7 +136,7 @@ struct LargestFilesSection: View {
                 .fixedSize()
                 if filtered.count > Self.shown {
                     Button("Show All") { showingAll = true }
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                 }
             }
         } content: {

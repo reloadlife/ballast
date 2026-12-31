@@ -17,10 +17,9 @@ struct StorageFigures: Equatable {
     var used: Int64 { max(total - free, 0) }
 }
 
-/// The top composition of an Overview: disk identity + live hover readout at
-/// the left, upright tabular available-space hero at the right, an interactive
-/// DepthBar with a signature waterline marker, and clickable category legend
-/// chips synchronized with the bar.
+/// What a disk has free and what fills it: the figure, the list of what's
+/// on it, and the disk itself as a block you can turn. The list and the
+/// block share one hover; clicking either goes there.
 struct StorageHeader: View {
     let name: String
     /// "412 GB of 994 GB used", plus a format line on other drives.
@@ -31,226 +30,129 @@ struct StorageHeader: View {
     let segments: [DepthBar.Segment]
     var drain: DepthBar.Drain?
     var isLow = false
-    /// The System Data legend item opens what it's made of.
+    /// The System Data row opens what it's made of.
     var systemData: (() -> Void)?
-    /// Hover text for the land band where it means something else
+    /// Hover text for the system row where it means something else
     /// ("Not in folders" on another drive).
     var systemNote: String?
-    /// Direct destination navigation when a user clicks a bar band or legend item.
+    /// Goes to a category when its row or block is clicked.
     var onSelectCategory: ((DepthBar.Category) -> Void)?
+    /// False raises the block's pieces once as the header appears.
+    var risen = true
 
     @State private var focusedCategory: DepthBar.Category?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        if let free {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .lastTextBaseline, spacing: Theme.Space.gap) {
-                    volume
-                    Spacer(minLength: Theme.Space.gap)
-                    hero(alignment: .trailing)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    volume
-                    hero(alignment: .leading)
-                }
-            }
-
-            if let free {
-                DepthBar(
-                    segments: segments,
-                    free: free,
-                    total: total,
-                    drain: drain,
-                    height: 24,
-                    focusedCategory: $focusedCategory,
-                    onSelect: handleSelect
-                )
-                FlowLayout(spacing: 12, lineSpacing: 6) {
-                    ForEach(segments) { segment in
-                        LegendItem(
-                            segment: segment,
-                            isFocused: focusedCategory == segment.category,
-                            info: action(for: segment.category),
-                            note: segment.category == .system ? systemNote : nil,
-                            onHoverChanged: { hovering in
-                                let next: DepthBar.Category? = hovering ? segment.category : (focusedCategory == segment.category ? nil : focusedCategory)
-                                if next != focusedCategory {
-                                    Motion.with(Motion.feedback) { focusedCategory = next }
-                                }
-                            }
-                        )
+                HStack(alignment: .center, spacing: Theme.Space.section) {
+                    VStack(alignment: .leading, spacing: 22) {
+                        figure(free, size: 104)
+                        legend.frame(width: 290)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    block(free).frame(minWidth: 330, maxWidth: .infinity).frame(height: 380)
                 }
-                .font(.callout)
+                VStack(alignment: .leading, spacing: 14) {
+                    figure(free, size: 76)
+                    block(free).frame(height: 250)
+                    legend
+                }
             }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.title2.weight(.semibold)).lineLimit(1)
+                Text(detail).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
-    private func handleSelect(_ category: DepthBar.Category) {
-        if category == .system, let systemData {
-            systemData()
-            return
+    private func figure(_ free: Int64, size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Sounding(bytes: free, font: Theme.hero(size), style: isLow ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+                .tracking(-size * 0.02)
+                .lineLimit(1)
+            HStack(spacing: 6) {
+                if isLow { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+                Text(isLow ? "free on \(name), running low" : "free on \(name)")
+            }
+            .font(.title3.weight(.medium))
+            .foregroundStyle(isLow ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
+            .lineLimit(1)
+            Text(detail)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .padding(.top, 2)
         }
-        onSelectCategory?(category)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func block(_ free: Int64) -> some View {
+        DiskBlock(segments: segments, free: free, drain: drain, focusedCategory: $focusedCategory, risen: risen) { category in
+            action(for: category)?()
+        }
+    }
+
+    private var legend: some View {
+        VStack(spacing: 0) {
+            ForEach(segments) { segment in
+                LegendRow(segment: segment, isFocused: focusedCategory == segment.category, open: action(for: segment.category),
+                          note: segment.category == .system ? systemNote : nil) { hovering in
+                    if hovering { focusedCategory = segment.category }
+                    else if focusedCategory == segment.category { focusedCategory = nil }
+                }
+            }
+        }
+        .padding(.horizontal, -LegendRow.inset)
     }
 
     private func action(for category: DepthBar.Category) -> (() -> Void)? {
         if category == .system, let systemData { return systemData }
         guard let onSelectCategory else { return nil }
         switch category {
-        case .applications, .yourFiles, .caches, .build, .trash:
-            return { onSelectCategory(category) }
-        case .system, .other, .free:
-            return nil
-        }
-    }
-
-    private var activeReadout: String? {
-        guard let focusedCategory else { return nil }
-        let bytes: Int64
-        let label: String
-        if focusedCategory == .free, let free {
-            bytes = max(free, 0)
-            label = DepthBar.Category.free.title
-        } else if let seg = segments.first(where: { $0.category == focusedCategory }) {
-            bytes = seg.bytes
-            label = seg.name
-        } else {
-            return nil
-        }
-        let pct = total > 0 ? Int((Double(bytes) / Double(total) * 100).rounded()) : 0
-        let hint = destinationHint(for: focusedCategory)
-        if let hint {
-            return "\(label) · \(bytes.bytes) (\(pct)%) · \(hint)"
-        }
-        return "\(label) · \(bytes.bytes) (\(pct)% of disk)"
-    }
-
-    private func destinationHint(for category: DepthBar.Category) -> String? {
-        if category == .system && systemData != nil { return "Click to inspect" }
-        guard onSelectCategory != nil else { return nil }
-        switch category {
-        case .applications: return "Click to open in Disk"
-        case .yourFiles: return "Click to open Home in Disk"
-        case .caches: return "Click to browse Caches"
-        case .build: return "Click to browse Build files"
-        case .trash: return "Click to open Trash in Disk"
+        case .applications, .yourFiles, .caches, .build, .trash: return { onSelectCategory(category) }
         case .system, .other, .free: return nil
         }
     }
-
-    private var volume: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name)
-                .font(.title2.weight(.semibold))
-                .lineLimit(1)
-            Text(activeReadout ?? detail)
-                .foregroundStyle(activeReadout != nil ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
-                .monospacedDigit()
-                .lineLimit(1)
-                .contentTransition(.opacity)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func hero(alignment: HorizontalAlignment) -> some View {
-        if let free {
-            VStack(alignment: alignment, spacing: 1) {
-                Sounding(bytes: free, font: Theme.hero(40),
-                         style: isLow ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
-                HStack(spacing: 4) {
-                    if isLow {
-                        Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
-                    }
-                    Text(isLow ? "available · running low" : "available")
-                }
-                .font(.callout)
-                .foregroundStyle(isLow ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.secondary))
-            }
-            .fixedSize()
-            .accessibilityElement(children: .combine)
-        }
-    }
 }
 
-/// One band in the legend: its swatch, name, and upright tabular size, kept
-/// whole when wrapping. Synchronizes hover state with `DepthBar` and acts as
-/// a crisp interactive destination button when wired.
-struct LegendItem: View {
+/// One thing on the disk: its color, name and size.
+private struct LegendRow: View {
     let segment: DepthBar.Segment
-    var isFocused = false
-    var info: (() -> Void)?
-    var note: String?
-    var onHoverChanged: ((Bool) -> Void)?
+    let isFocused: Bool
+    let open: (() -> Void)?
+    let note: String?
+    let hover: (Bool) -> Void
+
+    static let inset: CGFloat = 8
 
     var body: some View {
         Group {
-            if let info {
-                Button(action: info) {
-                    HStack(spacing: 5) {
-                        content
-                        if segment.category == .system {
-                            Image(systemName: "info.circle")
-                                .font(.caption)
-                                .foregroundStyle(Theme.sea)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isFocused ? Theme.sea.opacity(0.12) : .clear)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help(helpText)
-                .accessibilityHint(segment.category == .system ? "Shows what System Data is made of" : "Opens \(segment.name)")
+            if let open {
+                Button(action: open) { content }.buttonStyle(.plain)
+                    .accessibilityHint(segment.category == .system ? "Shows what System Data is made of" : "Opens \(segment.name)")
             } else {
                 content
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isFocused ? Theme.sea.opacity(0.10) : .clear)
-                    )
-                    .help(helpText)
             }
         }
-        .onHover { onHoverChanged?($0) }
-    }
-
-    private var helpText: String {
-        if segment.category == .system && info != nil {
-            return "See what System Data is made of"
-        }
-        return note ?? segment.category.help(bytes: segment.bytes, name: segment.name)
+        .help(note ?? segment.category.help(bytes: segment.bytes, name: segment.name))
+        .onHover(perform: hover)
     }
 
     private var content: some View {
-        HStack(spacing: 6) {
-            DepthSwatch(category: segment.category)
-                .frame(width: 10, height: 10)
+        HStack(spacing: 10) {
+            DepthSwatch(category: segment.category, corner: 2).frame(width: 12, height: 12)
             Text(segment.name)
-                .fontWeight(isFocused ? .medium : .regular)
-            Sounding(bytes: segment.bytes, font: Theme.soundingSmall, style: AnyShapeStyle(.secondary))
+            Spacer(minLength: 12)
+            Sounding(bytes: segment.bytes, font: Theme.sounding)
         }
         .lineLimit(1)
-        .fixedSize()
+        .padding(.horizontal, Self.inset)
+        .frame(height: 30)
+        .background(isFocused ? Theme.shoal : .clear, in: .rect(cornerRadius: Theme.Radius.row))
+        .contentShape(.rect)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// The quiet contour field behind an Overview's header: very low contrast,
-/// faded out before the lists start.
-struct HeaderContours: View {
-    var body: some View {
-        ContourField(lines: 5)
-            .padding(.horizontal, -Theme.Space.pageX)
-            .padding(.top, -Theme.Space.section)
-            .mask(LinearGradient(colors: [.black, .black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
-            .opacity(0.75)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }

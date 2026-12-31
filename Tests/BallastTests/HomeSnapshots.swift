@@ -37,7 +37,6 @@ import Testing
             StorageHeader(name: "Macintosh HD", detail: "\((input.total - input.free).bytes) of \(input.total.bytes) used",
                           free: input.free, total: input.total, segments: segments,
                           isLow: input.free < input.lowSpaceThreshold, systemData: {}, onSelectCategory: { _ in })
-                .background(alignment: .top) { HeaderContours() }
             FindingsList(findings: Array(all.prefix(HomeView.shortList)), total: all.count, hidden: 1)
             MacChecksLine(report: Self.report, isChecking: false)
         }

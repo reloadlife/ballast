@@ -24,7 +24,6 @@ import Testing
             VStack(alignment: .leading, spacing: 22) {
                 StorageHeader(name: "Macintosh HD", detail: "\((Self.total - Self.free).bytes) of \(Self.total.bytes) used",
                               free: Self.free, total: Self.total, segments: Self.segments, systemData: {})
-                .background(alignment: .top) { HeaderContours() }
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.gap) {

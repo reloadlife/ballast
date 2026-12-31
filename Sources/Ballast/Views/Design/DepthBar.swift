@@ -29,8 +29,8 @@ struct DepthBar: View {
             switch self {
             case .applications: Theme.depth[4]
             case .yourFiles: Theme.depth[3]
-            case .caches: Theme.depth[2]
-            case .build: Theme.depth[1]
+            case .caches: Theme.accent
+            case .build: Theme.accentSoft
             case .other: Theme.depth[0]
             case .system: Theme.land
             case .trash: DepthBar.trashBase
@@ -124,7 +124,7 @@ struct DepthBar: View {
 
     nonisolated static let gap: CGFloat = 1.5
     /// The Trash band's base: buff land washed toward grey.
-    nonisolated static var trashBase: Color { Theme.land.opacity(0.75) }
+    nonisolated static var trashBase: Color { Theme.verdictBlocked.opacity(0.35) }
 
     var body: some View {
         GeometryReader { geo in
@@ -151,7 +151,7 @@ struct DepthBar: View {
                 // used/available boundary that advances when space returns.
                 if usedEnd > 2, usedEnd < geo.size.width - 2 {
                     Rectangle()
-                        .fill(Theme.ink.opacity(0.55))
+                        .fill(Color.primary.opacity(0.55))
                         .frame(width: max(hairline * 1.5, 1.5), height: height)
                         .offset(x: usedEnd - 0.5)
                         .allowsHitTesting(false)
@@ -174,7 +174,7 @@ struct DepthBar: View {
         .animation(reduceMotion ? Motion.pane(reduceMotion: true) : nil, value: drain?.token)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Storage")
-        .accessibilityValue(summary)
+        .accessibilityValue(Self.summary(segments, free: free))
     }
 
     private func updateFocus(_ category: Category?) {
@@ -195,8 +195,7 @@ struct DepthBar: View {
                     .overlay {
                         if isFocused {
                             Rectangle()
-                                .strokeBorder(Theme.dataLabel(forBand: bandIndex(for: band.segment.category)),
-                                              lineWidth: 1.5)
+                                .strokeBorder(Color.primary, lineWidth: 1.5)
                         }
                     }
                     .contentShape(Rectangle())
@@ -214,16 +213,6 @@ struct DepthBar: View {
                     .help(band.segment.category.help(bytes: band.segment.bytes, name: band.segment.name))
             }
             Spacer(minLength: 0)
-        }
-    }
-
-    private func bandIndex(for category: Category) -> Int {
-        switch category {
-        case .applications: 4
-        case .yourFiles: 3
-        case .caches: 2
-        case .build: 1
-        case .other, .system, .trash, .free: 0
         }
     }
 
@@ -309,7 +298,8 @@ struct DepthBar: View {
         return (start, end, piece)
     }
 
-    private var summary: String {
+    /// The whole bar in words, for VoiceOver.
+    static func summary(_ segments: [Segment], free: Int64) -> String {
         let parts = segments.filter { $0.bytes > 0 }.map { $0.name + " " + $0.bytes.bytes }
         return (parts + [max(free, 0).bytes + " available"]).joined(separator: ", ")
     }

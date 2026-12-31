@@ -26,7 +26,6 @@ struct DriveFilesView: View {
                                 break
                             }
                         })
-                            .background(alignment: .top) { HeaderContours() }
                         DiskState(model: model, disk: disk) { forget(disk) }
                         if disk.isConnected, !disk.isReadOnly, builds > 0 {
                             QuietNotice(symbol: "shippingbox", title: "\(builds.bytes) of build folders on this drive",

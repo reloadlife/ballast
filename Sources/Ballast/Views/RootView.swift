@@ -117,10 +117,6 @@ struct RootView: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var sidebarSelection: Binding<Screen?> {
-        Binding(get: { current }, set: { if let screen = $0 { show(screen) } })
-    }
-
     private var shown: DetailScreen {
         let onOtherDisk = current.followsDisk && model.selectedDisk != .startup
         guard model.hasIndex || onOtherDisk || !current.needsIndex else { return .welcome }
@@ -129,7 +125,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(model: model, selection: sidebarSelection)
+            Sidebar(model: model, current: current, show: show)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 220)
         } detail: {
             // Keep a concrete detail host across destinations. A Group forwards
@@ -151,6 +147,7 @@ struct RootView: View {
             // flexible frame also keeps the dock's own width out of them.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Theme.water)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .navigationTitle(current.rawValue)
             .modifier(StatusSubtitle(model: model, screen: current))
             // Dropping onto any screen gathers the files; the dock shows them.
@@ -449,37 +446,59 @@ private struct DockHost: View {
 
 // MARK: Sidebar
 
+/// The pages, in groups. Not a List: its selection and icons only come in
+/// the system's accent color. Arrow keys move once it has focus, and the Go
+/// menu has every page.
 private struct Sidebar: View {
     let model: AppModel
-    @Binding var selection: Screen?
+    let current: Screen
+    let show: (Screen) -> Void
 
     var body: some View {
-        List(selection: $selection) {
-            ForEach(Screen.groups, id: \.screens) { group in
-                if let name = group.name {
-                    Section(name) { rows(group.screens) }
-                } else {
-                    rows(group.screens)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Screen.groups, id: \.screens) { group in
+                    if let name = group.name {
+                        Text(name)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 16)
+                            .padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.screens) { screen in
+                        SidebarRow(model: model, screen: screen, isSelected: screen == current) { show(screen) }
+                    }
                 }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            let all = Screen.allCases
+            guard let index = all.firstIndex(of: current) else { return }
+            switch direction {
+            case .up where index > 0: show(all[index - 1])
+            case .down where index < all.count - 1: show(all[index + 1])
+            default: break
             }
         }
         .safeAreaInset(edge: .bottom) { SidebarFooter(model: model) }
-    }
-
-    private func rows(_ screens: [Screen]) -> some View {
-        ForEach(screens) { screen in
-            Label(screen.rawValue, systemImage: screen.symbol)
-                .modifier(SidebarBadge(model: model, screen: screen))
-                .tag(screen)
-        }
+        .background { Theme.sidebar.ignoresSafeArea() }
     }
 }
 
-/// What's gathered to clean, and Homebrew updates Ballast already knows of
-/// (without asking the network). A leaf, so a change redraws one row.
-private struct SidebarBadge: ViewModifier {
+/// One page. Its badge is what's gathered to clean, or the Homebrew updates
+/// Ballast already knows of (without asking the network).
+private struct SidebarRow: View {
     let model: AppModel
     let screen: Screen
+    let isSelected: Bool
+    let show: () -> Void
+    @State private var isHovered = false
     private var tools: DeveloperToolsModel { .shared }
 
     private var count: Int {
@@ -490,7 +509,33 @@ private struct SidebarBadge: ViewModifier {
         }
     }
 
-    func body(content: Content) -> some View { content.badge(count) }
+    var body: some View {
+        Button(action: show) {
+            HStack(spacing: 10) {
+                Image(systemName: screen.symbol).frame(width: 20)
+                Text(screen.rawValue)
+                Spacer(minLength: 4)
+                if count > 0 {
+                    Text(count, format: .number)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(screen == .cleanup ? AnyShapeStyle(Theme.onAccent) : AnyShapeStyle(.primary))
+                        .padding(.horizontal, 6)
+                        .background(screen == .cleanup ? Theme.accent : Theme.contour, in: .rect(cornerRadius: 4))
+                }
+            }
+            .fontWeight(.medium)
+            .lineLimit(1)
+            .foregroundStyle(isSelected ? AnyShapeStyle(Theme.onInk) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(isSelected ? Theme.ink : isHovered ? Theme.contour : .clear, in: .rect(cornerRadius: Theme.Radius.row))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
 }
 
 /// Which disk the storage pages show, once there's more than one.
@@ -635,7 +680,7 @@ private struct SidebarFooter: View {
                         .help(error)
                     if !model.isBusyWithUserWork {
                         Button("Retry Update") { Task { await model.updateSelectedDisk() } }
-                            .buttonStyle(.link)
+                            .buttonStyle(.textLink)
                             .font(.caption)
                     }
                 }
@@ -695,10 +740,9 @@ private struct WelcomeView: View {
 
     private var welcome: some View {
         VStack(spacing: 20) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 96, height: 96)
-                .accessibilityHidden(true)
+            // All that's known before a scan: how much of the disk is used.
+            DiskBlock(segments: [.init(category: .yourFiles, name: "Used", bytes: model.usedBytes)], free: model.freeBytes, risen: false)
+                .frame(maxWidth: 420, maxHeight: 300)
             VStack(spacing: 8) {
                 Text(model.isScanning ? "Measuring your disk…" : "See what's taking up space")
                     .font(.largeTitle.weight(.semibold))
@@ -733,13 +777,12 @@ private struct WelcomeView: View {
                     Text("For a complete picture, allow Full Disk Access first.")
                         .foregroundStyle(.secondary)
                     Button("Open Settings") { Access.openFullDiskAccessSettings() }
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                 }
                 .font(.callout)
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { ContourField() }
     }
 }
