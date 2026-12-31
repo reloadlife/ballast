@@ -212,6 +212,18 @@ fn tools() -> Vec<Tool> {
             },
         ),
         reading(
+            "list_apps",
+            "Unused apps",
+            "Installed apps nobody opened for months, as far as the system records that, with size, package and whether anything stops \
+                uninstalling them. All of them with all. Many apps have no record of being opened, which doesn't make them unused. A \
+                person uninstalls with `ballast uninstall`; no tool here does.",
+            json!({"all": {"type": "boolean", "description": "Every app, however recently it was opened."}}),
+            |a| {
+                let all = if a.get("all") == Some(&Value::Bool(true)) { vec!["--all".into()] } else { Vec::new() };
+                Ok([vec!["apps".into()], all].concat())
+            },
+        ),
+        reading(
             "list_worktrees",
             "Git worktrees",
             "Extra Git worktrees, and for each whether removing it would lose anything. A person removes them; no tool here does.",

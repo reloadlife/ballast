@@ -38,9 +38,18 @@ const PLUMBING: [&str; 26] = [
 /// This account's programs, once per program, named after their desktop file
 /// or Flatpak where they have one.
 pub(super) fn running() -> Vec<RunningApp> {
+    named(&desktop_files())
+}
+
+/// The same with no desktop file read: each has its Flatpak's or program's
+/// own name.
+pub(super) fn open_programs() -> Vec<RunningApp> {
+    named(&Desktop { by_id: HashMap::new(), by_program: HashMap::new() })
+}
+
+fn named(desktop: &Desktop) -> Vec<RunningApp> {
     // SAFETY: takes no arguments and can't fail.
     let user = unsafe { libc::getuid() };
-    let desktop = desktop_files();
     let mut found: Vec<RunningApp> = Vec::new();
     for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };

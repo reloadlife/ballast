@@ -58,6 +58,12 @@ impl Home {
         self.answer_to(&mut self.command(line), answers)
     }
 
+    fn answer_with(&self, line: &[&str], answers: &str, change: impl FnOnce(&mut Command)) -> String {
+        let mut command = self.command(line);
+        change(&mut command);
+        self.answer_to(&mut command, answers)
+    }
+
     fn answer_to(&self, command: &mut Command, answers: &str) -> String {
         let (mut ours, mut theirs) = (0, 0);
         // SAFETY: both numbers are filled in, and each belongs to one `File`.
@@ -179,6 +185,71 @@ fn an_app_goes_with_its_data_only_when_someone_says_so() {
     assert_eq!(there(), (false, false), "{shown}");
     let shown = home.answer(&["put-back"], "y");
     assert_eq!(there(), (true, true), "{shown}");
+}
+
+/// Flatpak needs no administrator, so all of it can be played through: a
+/// stand-in lists, previews and removes a made-up app.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_uninstalled_flatpak_leaves_its_data_to_a_second_question() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::new();
+    let id = "dev.mamad.BallastMadeUp";
+    let data = home.write(&format!(".var/app/{id}/config/settings"), b"x");
+    let app = format!("flatpak/app/{id}/x86_64/stable");
+    let desktop = format!("{app}/active/export/share/applications/{id}.desktop");
+    home.write(&desktop, b"[Desktop Entry]\nType=Application\nName=Ballast Made Up\nExec=x\n");
+    let script = format!(
+        r#"#!/bin/sh
+echo "$*" >> "$HOME/calls"
+[ -e "$HOME/{app}" ] || exit 0
+case "$*" in
+list*) printf '{id}\t1.0\t5.0 MB\tuser\t{id}/x86_64/stable\n';;
+*--assumeyes*) rm -r "$HOME/flatpak/app/{id}";;
+uninstall*) printf ' 1.\t   \t{id}\tstable\tr\nProceed? [Y/n]: n\n'; exit 1;;
+esac
+"#
+    );
+    let tool = home.write("bin/flatpak", script.as_bytes());
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let there = || (Path::new(&format!("{}/{app}", home.path)).exists(), Path::new(&data).exists());
+    let answer = |line: &[&str], answers: &str| {
+        home.answer_with(line, answers, |command| {
+            let path = std::env::var("PATH").unwrap();
+            // Without TERM, as on a build machine, the login shell's PATH counts.
+            command.env("PATH", format!("{}/bin:{path}", home.path)).env("TERM", "xterm");
+            command.env("FLATPAK_USER_DIR", format!("{}/flatpak", home.path));
+        })
+    };
+
+    for no in ["", "y", "Ballast Made Up"] {
+        let shown = answer(&["uninstall", "ballast made up"], no);
+        assert!(shown.contains("removed for good") && shown.contains("Nothing was changed."), "{no}: {shown}");
+        assert_eq!(there(), (true, true), "{no}");
+    }
+    let calls = std::fs::read_to_string(format!("{}/calls", home.path)).unwrap();
+    assert!(!calls.contains("--assumeyes"), "{calls}");
+
+    let shown = answer(&["uninstall", id], &format!("{id}\ny"));
+    assert!(shown.contains("is uninstalled") && shown.contains("Move it to the Trash?"), "{shown}");
+    assert_eq!(there(), (false, false), "{shown}");
+    let shown = home.answer(&["put-back"], "y");
+    assert_eq!(there(), (false, true), "{shown}");
+}
+
+/// Whatever is installed here: nothing gets as far as a question.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn nobody_uninstalls_without_a_person() {
+    let home = Home::new();
+    let output = home.command(&["uninstall", "bash"]).stdin(Stdio::null()).output().unwrap();
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("a person's decision"));
+    let mut agent = home.command(&["uninstall", "bash"]);
+    let output = agent.env("AI_AGENT", "1").stdin(Stdio::null()).output().unwrap();
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("AI agent"));
+    let listed = home.command(&["--json", "apps", "--all"]).output().unwrap();
+    assert!(listed.status.success(), "{listed:?}");
 }
 
 #[test]

@@ -6,6 +6,7 @@
 //! system's rules are tested on every system.
 
 mod bundles;
+mod leftovers;
 mod linux;
 mod macos;
 #[cfg(test)]

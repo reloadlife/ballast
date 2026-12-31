@@ -36,6 +36,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
+| `programs` | Apps on Linux and Windows, when the system saw them opened, and uninstalling them by what installed them |
 | `snapshots` | Time Machine's local snapshots on macOS; Snapper's, Timeshift's and ZFS's on Linux, restore points and shadow copies on Windows |
 | `disk_images` | Mounted images, on macOS |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
@@ -80,6 +81,29 @@ Rules for changing it:
 - **The tools are asked again afterwards.** Timeshift and Snapper can report success for a snapshot that's still there.
 - **A tool that isn't set up isn't started,** and without an administrator Ballast shows the exact command. It never uses sudo itself. Where sudo started Ballast, the programs that called it are checked for an AI agent too, since sudo hides an agent's mark.
 - **`timeshift --list` mounts its disk for a moment and writes a small log,** as always. There's no other way to its tags and notes.
+
+## Uninstalling on Linux and Windows
+
+`ballast apps` lists what `ballast uninstall` can remove. macOS uses `apps::unused`; the other two use `programs`, whose module docs have the calls an app needs. Ballast never deletes an app's folder: what installed it removes it.
+
+| From | Listed with | What it would do | Removed with | Who asks |
+|---|---|---|---|---|
+| dpkg | `dpkg-query -S`, `-W` | `apt-get -s remove` | `apt-get remove` | pkexec |
+| rpm | `rpm -qf` | `rpm -e --test` | `rpm -e` | pkexec |
+| pacman | `pacman -Qo` and its records | `pacman -Rp` | `pacman -R` | pkexec |
+| Flatpak | `flatpak list` | `flatpak uninstall`, which shows its list and takes no for an answer without a terminal | `flatpak uninstall -y` | Flatpak itself |
+| Snap | snapd's files | `snap connections`, for who uses it | `snap remove` | pkexec |
+| Windows installer | The registry, both views, computer and account | Only its uninstaller knows, and it says so | The program its key names, or `msiexec /X` | UAC |
+| Windows package | The registry and the package's manifest | The one package, if `Get-AppxPackage` says it can go | `Remove-AppxPackage` | Nobody has to |
+
+- **It's gone for good**, so the package's name is typed at a terminal, and every other package that goes with it too. Right before it runs, the preview is made again; if it says anything else, nothing happens.
+- **What stays:** packages marked essential, protected or important, metapackages, whatever starts the desktop or the log-in screen, dnf's protected and pacman's held packages, and a list of names in `programs/needed.rs`. On Windows, parts of Windows and runtimes other programs share. If any of these would go along, the app stays. So does one that's open, one that another package needs (rpm, pacman, Snap), and one apt would replace with something else.
+- **Without pkexec** the command to type is shown. Ballast never runs sudo here.
+- **A removal has no deadline** and can't be cancelled from Ballast: a package manager stopped halfway leaves a broken system.
+- **"Unused" takes a record.** On Linux that's GNOME's `application_state`, which has the apps whose windows were used, Flatpak and Snap ones included. Flatpak keeps no such record itself. On Windows it's UserAssist: what was started from Start, the taskbar or a folder. Access times don't count.
+- **A record has to be one that would know.** An app isn't called unused when the record lacks one of the apps in its package, when it runs in a terminal, starts with the session or is open now, or when GNOME hasn't saved its file for a week. `--all` still shows the date. A program a script or another program starts is in neither record.
+- **"Installed" is when it was last updated**, where that's all a package manager keeps.
+- **Leftover data** is offered after, as a separate question, and goes to the Trash through `clean_logged`: only `~/.var/app/<id>` and `AppData/Local/Packages/<family>`, whose names say whose they are, and only once nothing installed has that name. Other apps' data stays: nothing says which folders are theirs. snapd and Windows delete an app's data themselves, and the preview says so.
 
 ## In the Mac app
 

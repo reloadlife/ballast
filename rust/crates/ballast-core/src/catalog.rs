@@ -81,6 +81,9 @@ pub enum CleanAction {
     Vacuum { owners: Vec<String>, requires_review: bool },
     /// Move an app and its data to the Trash.
     Uninstall { bundle_id: String, data: Vec<String> },
+    /// Move the data folder of an app that's gone to the Trash. `id` is the
+    /// app's identifier, and the folder's name.
+    Leftovers { id: String },
 }
 
 /// `{"type": "command", "command": "npm cache clean --force"}`
@@ -101,7 +104,7 @@ impl CleanAction {
     /// Uninstalls go to the Trash even when permanent deletion is chosen: an
     /// app's data is worth a way back.
     pub fn is_always_trashed(&self) -> bool {
-        matches!(self, Self::Uninstall { .. })
+        matches!(self, Self::Uninstall { .. } | Self::Leftovers { .. })
     }
 
     pub fn summary(&self) -> String {
@@ -113,6 +116,7 @@ impl CleanAction {
             Self::Vacuum { .. } => "Compact database in place (VACUUM)".into(),
             Self::Uninstall { data, .. } if data.is_empty() => "Move the app to the Trash".into(),
             Self::Uninstall { .. } => "Move the app and its data to the Trash".into(),
+            Self::Leftovers { .. } => "Move the data it left behind to the Trash".into(),
         }
     }
 }

@@ -110,9 +110,9 @@ pub enum Command {
     Health(health::Options),
     /// Photos and videos on a phone connected by cable
     Phone(phone::Options),
-    /// Apps nobody has opened in a while (macOS)
+    /// Apps nobody has opened in a while, where the system records that
     Apps(apps::Options),
-    /// Move apps and their data to the Trash, at a terminal (macOS)
+    /// Uninstall apps, at a terminal: to the Trash on macOS, elsewhere by what installed them
     Uninstall(uninstall::Options),
     /// Installers and disk images left in Downloads, Desktop and Documents
     Installers(installers::Options),

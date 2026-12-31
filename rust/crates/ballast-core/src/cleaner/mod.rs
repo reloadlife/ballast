@@ -239,6 +239,7 @@ impl<'a> Cleaner<'a> {
             CleanAction::Command(command) => self.run_tool(item, command).map(|()| None),
             CleanAction::Vacuum { owners, .. } => self.vacuum(item, owners).map(Some),
             CleanAction::Uninstall { bundle_id, data } => self.uninstall(item, bundle_id, data, moves),
+            CleanAction::Leftovers { id } => self.leftovers(item, id, moves).map(|()| None),
         }
     }
 
@@ -501,6 +502,19 @@ impl<'a> Cleaner<'a> {
         } else {
             "Database was already compact".into()
         })
+    }
+
+    fn leftovers(&self, item: &PlanItem, id: &str, moves: &mut Moves) -> Attempt<()> {
+        // Still gone, still that folder, nothing protected.
+        let now = self.rules.leftovers(&item.path, id);
+        if now.stops() {
+            return Err(now.reason);
+        }
+        if let Some(mount) = MountTable::read().inside(&paths::canonical(&item.path)) {
+            return Err(format!("Another disk is mounted inside it, at {}. Unmount it first.", mount.path));
+        }
+        // Always the Trash, as with an app.
+        moves.put(&item.path).map_err(|e| self.explain(&e, &item.path))
     }
 
     fn uninstall(&self, item: &PlanItem, id: &str, data: &[String], moves: &mut Moves) -> Attempt<Option<String>> {
