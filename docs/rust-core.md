@@ -30,6 +30,8 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 |---|---|
 | `walker`, `scan`, `index`, `changelog` | Measuring a disk and keeping its index current |
 | `reader`, `suggestions`, `catalog`, `artifacts`, `knowledge` | What's in the index, what could be cleaned, and what a path is |
+| `duplicates`, `growth`, `export` | Files with the same contents, what grew since an earlier day, and lists as files |
+| `sharing`, `unshared` | Clones and hard links, and what cleaning something really gives back |
 | `safety`, `apps`, `volumes` | Whether something may go: the rules, open and installed apps, drives |
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
@@ -67,4 +69,7 @@ Rules for changing it:
 - **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
 - **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
 - **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
+- **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
+- **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Growth writes only sizes that changed**, not the whole day's list again.
 - **Linux and Windows have no change log Ballast can read** without extra rights, so an update there is a full scan.

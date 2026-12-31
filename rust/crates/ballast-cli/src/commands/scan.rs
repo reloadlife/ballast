@@ -3,14 +3,16 @@ use std::time::Instant;
 use ballast_core::error::FullScanReason;
 use ballast_core::reader::Reader;
 use ballast_core::scan::{self, IndexTarget, Job};
-use ballast_core::{Error, Result, format, platform, readings, status};
+use ballast_core::{Error, Result, format, growth, platform, readings, status};
 use serde::Serialize;
 
-use super::Session;
+use super::{Session, drive::Which};
 use crate::output::Output;
 
 #[derive(clap::Args)]
 pub struct Options {
+    #[command(flatten)]
+    which: Which,
     /// Read the whole disk again
     #[arg(long)]
     full: bool,
@@ -43,7 +45,14 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     }
     let session = Session::new()?;
     let start = Instant::now();
-    let target = IndexTarget::startup(&session.preferences)?;
+    let target = match options.which.disk()? {
+        Some(disk) => {
+            let volume = disk.mounted.ok_or_else(|| Error::other(format!("{} isn't connected.", disk.name)))?;
+            IndexTarget::volume(volume, &session.preferences)
+                .ok_or_else(|| Error::other("Ballast can't keep an index for this drive."))?
+        }
+        None => IndexTarget::startup(&session.preferences)?,
+    };
     let report = |status| output.progress(&status);
     let job = Job { report: &report, ..Job::default() };
     let mut full = options.full;
@@ -56,23 +65,30 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         }
         // Someone waiting for seconds shouldn't be left hanging for minutes.
         Err(Error::NeedsFullScan(reason)) => Err(Error::other(format!(
-            "The whole disk has to be read again because {reason}. That can take minutes: run `ballast scan --full`."
+            "The whole disk has to be read again because {reason}. That can take minutes: run the same command with --full."
         ))),
         result => result,
     };
     output.end_progress();
     result?;
-    refresh_status(&session)?;
-    let free = status::capacity().map_or(0, |c| c.free);
-    let _ = readings::record(free, None);
+    let free = if target.is_startup() {
+        let reader = refresh_status(&session)?;
+        // For "what grew" and the free-space chart; the scan stands without.
+        let _ = growth::record(&reader);
+        let free = status::capacity().map_or(0, |c| c.free);
+        let _ = readings::record(free, None);
+        free
+    } else {
+        platform::capacity(&target.root).map_or(0, |c| c.free)
+    };
     let answer = Answer { free_bytes: free, free: format::bytes(free), seconds: start.elapsed().as_secs(), full };
     output.show(&answer, |a| println!("Done in {}s. {} free.", a.seconds, a.free))
 }
 
 /// After the index changed: the figures other surfaces show.
-pub fn refresh_status(session: &Session) -> Result<()> {
+pub fn refresh_status(session: &Session) -> Result<Reader> {
     let reader = Reader::startup()?;
     let list = session.suggestions(&reader, false)?;
     status::rebuild(&reader, &list)?;
-    Ok(())
+    Ok(reader)
 }

@@ -7,7 +7,7 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::{CFURL, CFURLRef};
 
-pub(super) use super::unix::capacity;
+pub(super) use super::unix::{capacity, local_offset};
 
 const TYPE_ATIME_UPDATES: i32 = 2;
 const TYPE_MATERIALIZE_DATALESS: i32 = 3;

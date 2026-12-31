@@ -211,6 +211,12 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
     let mut cleaner = Cleaner::current(&session.preferences);
     cleaner.permanently = permanently;
     let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
+    index_catches_up(&outcomes, session);
+    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
+}
+
+/// Measures again what a cleanup touched.
+pub(super) fn index_catches_up(outcomes: &[Outcome], session: &Session) {
     // What macOS hid in a partly emptied folder would be indexed as gone.
     let full = platform::has_full_disk_access();
     let mut touched: Vec<String> = outcomes
@@ -226,7 +232,6 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
     }
     // The index catches up later when this fails; the cleanup still stands.
     scan::remeasure(&touched, &[], &session.preferences, &Job::default());
-    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
 }
 
 #[cfg(test)]
