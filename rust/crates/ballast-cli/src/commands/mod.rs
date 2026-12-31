@@ -2,6 +2,7 @@ mod brew;
 mod clean;
 mod explain;
 mod folder;
+mod health;
 mod list;
 mod mcp;
 mod person;
@@ -43,6 +44,8 @@ pub enum Command {
     Worktrees(worktrees::Options),
     /// Homebrew: what's installed, updates, and what it can clean up
     Brew(brew::Options),
+    /// Drives, encryption, firewall and updates; known vulnerabilities too, if asked
+    Health(health::Options),
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -59,6 +62,7 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Projects(options) => projects::run(&options, output),
         Command::Worktrees(options) => worktrees::run(&options, output),
         Command::Brew(options) => brew::run(&options, output),
+        Command::Health(options) => health::run(&options, output),
         Command::Mcp => mcp::serve(),
     }
 }

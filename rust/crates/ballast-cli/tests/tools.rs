@@ -56,7 +56,7 @@ fn shows_projects_and_worktrees_and_leaves_removing_to_a_person() {
     home.write("code/side/notes", 10);
     assert!(home.run(&["scan"]).1);
 
-    let (projects, _) = home.run(&["projects"]);
+    let (projects, _) = home.run(&["projects", "--limit", "100000"]);
     let main = home.path("code/app");
     // The whole machine was scanned, so others' projects are there too.
     let app = projects["projects"].as_array().unwrap().iter().find(|p| p["path"] == *main.to_str().unwrap()).unwrap();
