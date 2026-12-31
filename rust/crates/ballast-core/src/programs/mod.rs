@@ -252,12 +252,11 @@ impl Programs {
             home: paths::home().to_owned(),
             root: String::new(),
             path: environment::path().to_owned(),
-            system_path: if cfg!(windows) {
-                let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-                format!(r"{windows}\System32;{windows}\System32\WindowsPowerShell\v1.0")
-            } else {
-                "/usr/bin:/bin:/usr/sbin:/sbin".into()
-            },
+            // Never from PATH or another variable, which anyone can set.
+            system_path: registry::system_folder().map_or_else(
+                || "/usr/bin:/bin:/usr/sbin:/sbin".into(),
+                |system| format!(r"{system};{system}\WindowsPowerShell\v1.0"),
+            ),
             is_root: cfg!(unix) && platform::user_id() == 0,
             registry: registry::read,
             open: Inventory::open_programs,

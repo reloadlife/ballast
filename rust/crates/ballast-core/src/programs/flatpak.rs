@@ -157,11 +157,15 @@ impl Programs {
         if (self.open)().iter().any(|o| o.id == program.package) {
             return Err(Error::other(format!("{} is open. Quit it first.", program.name)));
         }
-        // Asked with nobody at its terminal, it shows what would go and takes
-        // no for an answer.
+        // With no terminal it shows what would go and answers no by itself:
+        // `flatpak_yes_no_prompt` in every version since 1.12. `ask` always
+        // gives it a closed stdin and pipes, whatever Ballast itself has.
         let output = self
             .ask(&tool, &["uninstall", &which, "--app", &program.target])
             .map_err(|e| Error::other(e.to_string()))?;
+        if !self.is_installed(program) {
+            return Err(Error::other("Flatpak removed it instead of only showing what would go."));
+        }
         let removes = parse_preview(&output.text()).filter(|r| r.contains(&program.package));
         let removes = removes.ok_or_else(|| {
             Error::other(format!("Flatpak doesn't say what would go, so Ballast leaves it. {}", output.errors().trim()))

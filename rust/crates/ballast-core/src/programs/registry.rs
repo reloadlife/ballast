@@ -62,6 +62,9 @@ mod system {
     pub fn read() -> Registry {
         Registry::default()
     }
+    pub fn system_folder() -> Option<String> {
+        None
+    }
     pub fn has(_program: &Program) -> bool {
         true
     }
@@ -82,6 +85,7 @@ mod system {
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_BINARY, REG_QWORD,
         RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
     };
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
@@ -222,6 +226,14 @@ mod system {
         }
     }
 
+    /// "C:\Windows\System32", as Windows itself says.
+    pub fn system_folder() -> Option<String> {
+        let mut buffer = [0u16; 260];
+        // SAFETY: the length is the buffer's.
+        let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        (1..buffer.len()).contains(&length).then(|| text(&buffer))
+    }
+
     pub fn read() -> Registry {
         let mut registry = Registry::default();
         for (scope, root, view) in SCOPES {
@@ -255,7 +267,7 @@ mod system {
                 registry.folders.insert(name, folder);
             }
         }
-        if let Some(system) = registry.folders.get("SystemRoot").map(|f| format!(r"{f}\System32")) {
+        if let Some(system) = system_folder() {
             registry.folders.insert("System", system);
         }
         if let Some(own) = registry.folders.get("LOCALAPPDATA").map(|f| format!(r"{f}\Programs")) {
@@ -320,4 +332,4 @@ mod system {
     }
 }
 
-pub(super) use system::{has, has_family, launch, read};
+pub(super) use system::{has, has_family, launch, read, system_folder};
