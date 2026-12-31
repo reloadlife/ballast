@@ -3,6 +3,9 @@
 #![cfg(unix)]
 
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "common/phone.rs"]
+mod phone;
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -52,6 +55,10 @@ impl Home {
 
     /// Runs it with `answers` typed in, and returns what the terminal showed.
     fn answer(&self, line: &[&str], answers: &str) -> String {
+        self.answer_to(&mut self.command(line), answers)
+    }
+
+    fn answer_to(&self, command: &mut Command, answers: &str) -> String {
         let (mut ours, mut theirs) = (0, 0);
         // SAFETY: both numbers are filled in, and each belongs to one `File`.
         let (mut ours, theirs) = unsafe {
@@ -59,7 +66,9 @@ impl Home {
             (File::from_raw_fd(ours), File::from_raw_fd(theirs))
         };
         let end = || Stdio::from(theirs.try_clone().unwrap());
-        let mut child = self.command(line).stdin(end()).stdout(end()).stderr(end()).spawn().unwrap();
+        let mut child = command.stdin(end()).stdout(end()).stderr(end()).spawn().unwrap();
+        // The command would keep the other side open.
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // Then Control-D, so a question too many ends instead of waiting.
         ours.write_all(format!("{answers}\n\u{4}").as_bytes()).unwrap();
         // Read while it runs: a terminal holds little.
@@ -116,6 +125,36 @@ fn what_cannot_be_undone_takes_its_name() {
     }
     let shown = home.answer(&line, "node_modules");
     assert!(shown.contains(": done") && !Path::new(folder).exists(), "{shown}");
+}
+
+/// Through a stand-in for GVfs, with a phone that's a folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn photos_leave_a_phone_only_after_the_word_and_a_whole_copy() {
+    let (home, phone) = (Home::new(), phone::Phone::new());
+    let out = phone.dir.path().join("out");
+    let run = |line: &[&str], answers: &str| {
+        home.answer_to(home.command(&[&["phone"], line].concat()).envs(phone.environment()), answers)
+    };
+    let photo = "phone/Internal/DCIM/Camera/PXL_1.jpg";
+    let video = "phone/Internal/DCIM/Camera/PXL_2.mp4";
+    let copy = ["copy", out.to_str().unwrap(), "--name", "PXL_1.jpg", "--then-delete"];
+    for wrong in ["y", "yes", "Delete", ""] {
+        let shown = run(&copy, wrong);
+        assert!(shown.contains("can't be undone") && shown.contains("Nothing was changed."), "{wrong}: {shown}");
+        assert!(phone.has(photo) && !phone.has("out/PXL_1 (2).jpg"), "{wrong}");
+    }
+    let shown = run(&copy, "delete");
+    assert!(shown.contains("Deleted 1 from the phone"), "{shown}");
+    assert!(!phone.has(photo) && phone.has("out/PXL_1 (2).jpg") && phone.has(video));
+    // Its size and date were asked again right before.
+    let asked = phone.asked();
+    let removed = asked.iter().position(|a| a.starts_with("remove")).unwrap();
+    assert!(asked[removed - 1].starts_with("info"), "{asked:#?}");
+
+    assert!(run(&["delete", "--name", "PXL_2.mp4"], "y").contains("Nothing was changed.") && phone.has(video));
+    let shown = run(&["delete", "--name", "PXL_2.mp4"], "delete");
+    assert!(shown.contains("Deleted 1") && !phone.has(video), "{shown}");
 }
 
 #[cfg(target_os = "macos")]

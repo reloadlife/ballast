@@ -49,6 +49,15 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging",
 ] }
+# Phones on a cable: COM, which windows-sys leaves out.
+windows = { version = "0.62", default-features = false, features = [
+    "std", "Win32_Devices_PortableDevices", "Win32_Foundation", "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# A phone made of COM objects.
+windows-core = "0.62"

@@ -41,7 +41,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
 | `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |
 | `findings` | What's worth doing now, from what the others return |
-| `phone` | Photos and videos on a phone connected by cable (macOS) |
+| `phone` | Photos and videos on a phone connected by cable: ImageCaptureCore, GVfs or Windows' portable devices |
 | `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
 | `admin_scan` | Measuring folders locked by permissions, as administrator |
 | `command`, `docker`, `compaction`, `disk_images`, `temporary` | Tools and special files |
@@ -93,6 +93,28 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 - **Noticing:** every writer replaces the file, so a changed one has another inode, size or date. That's one `stat` when the settings are used, with no watcher and no timer.
 - **Saving:** only what was changed in the app is written, over what the file holds now, under the file's lock (`settings.json.lock`, `autoclean.json.lock`). Auto-clean's rules count one by one. Keys and rules it doesn't know stay.
 - **A file that can't be read** changes nothing: the folders protected so far stay protected. Saving then writes what's known and keeps the broken one as `….unreadable.json`. When it couldn't be read from the start, nothing is saved over it, and the Rust engine cleans nothing until it's repaired or removed.
+
+## Phones
+
+`ballast phone` lists photos and videos on a phone or camera connected by cable, copies them, and deletes originals once their copies are whole. `phone/mod.rs` has the rules and the calls for an app, the same on all three systems.
+
+| | Linux | Windows |
+|---|---|---|
+| Asked through | GVfs, with its `gio` command | The portable devices API |
+| Needs | `gvfs-backends`, or `gvfs-gphoto2` and `gvfs-mtp` | Nothing; the Media Feature Pack on N editions |
+| iPhone, iPad | List and copy | List and copy |
+| Android, cameras | List, copy, delete | List, copy, delete |
+
+- **Nothing runs while no phone is there.** Linux reads the kernel's list of USB devices, and starts `gio` only for a phone. Each folder is listed once, and on Android only `DCIM`, `Pictures` and `Movies`.
+- **Not through GVfs's mounted folder.** Opening a file there loads all of it into memory when the phone is read over PTP. `gio copy` streams it to the disk.
+- **An iPhone's originals aren't deleted** on Linux and Windows. It can convert photos on the way, and there nothing says whether it did, so no copy is known to stand for its original.
+- **A copy arrives under a name of its own**, `.ballast-copying-…`, and gets the photo's name once it has the size the phone listed. An HEIC photo also has to start like one. Nothing that failed is left.
+- **Before each deletion** its size and date are asked again. It counts as gone only when the phone said so for that one file, and only after the copy, and on Linux its name in the folder, are on the disk itself.
+- **A locked phone is an error that says what to tap.** Only macOS says when a phone is unlocked; elsewhere waiting for it would be polling.
+- **A phone Ballast mounted is let go** when the command ends, and one a file manager mounted stays. A copy that's stopped with Control-C can leave it mounted, as GVfs finishes that file first.
+- **Agents can only look**: `connected_phones` gives the totals.
+
+`BALLAST_USB_DEVICES` names another folder than `/sys/bus/usb/devices`, for trials on Linux.
 
 ## Stages
 

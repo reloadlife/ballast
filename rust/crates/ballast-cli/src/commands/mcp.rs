@@ -240,6 +240,14 @@ fn tools() -> Vec<Tool> {
             json!({}),
             |_| Ok(vec!["history".into()]),
         ),
+        reading(
+            "connected_phones",
+            "Photos on a phone",
+            "Phones and cameras connected by cable: how many large videos, screenshots and other photos each has, their size, and \
+                whether originals can be deleted from it. Copying is `ballast phone copy`; deleting is for a person at a terminal.",
+            json!({}),
+            |_| Ok(vec!["phone".into()]),
+        ),
         Tool {
             name: "clean",
             title: "Move to the Trash",
@@ -469,8 +477,20 @@ mod tests {
     /// command or an option that changes or sends anything.
     #[test]
     fn reading_tools_only_read() {
-        let words =
-            ["clean", "undo", "put-back", "uninstall", "auto-clean", "settings", "--review", "--quit", "--forget"];
+        let words = [
+            "copy",
+            "delete",
+            "--then-delete",
+            "clean",
+            "undo",
+            "put-back",
+            "uninstall",
+            "auto-clean",
+            "settings",
+            "--review",
+            "--quit",
+            "--forget",
+        ];
         for tool in tools().into_iter().filter(|t| t.destructive.is_none()) {
             let arguments = json!({"text": "--review", "path": if cfg!(windows) { "C:/a" } else { "/a" }});
             let line = (tool.command)(arguments.as_object().unwrap()).unwrap();
