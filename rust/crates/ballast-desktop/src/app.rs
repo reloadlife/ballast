@@ -1,16 +1,21 @@
 //! The window: the sidebar, the open page, and the questions over it.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gpui::{
     AnyElement, AnyView, App, Context, CursorStyle, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyBinding, MouseButton, ParentElement, Render, Role, SharedString, Styled, Window, actions, div, prelude::*, px,
+    KeyBinding, MouseButton, ParentElement, Pixels, Render, Role, SharedString, Styled, UniformListScrollHandle,
+    Window, actions, div, prelude::*, px, uniform_list,
 };
 
 use crate::logic::cleanup::Tick;
 use crate::logic::engine::DiskId;
+use crate::logic::text::is_typed;
 use crate::pages::{Page, PageId, cleanup, explorer, page, pages, settings};
 use crate::state::{Ballast, Event, Question, Work};
+use crate::ui::input::{Field, FieldEvent};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{self, Button, Theme, frame, icon, theme, tick_box};
 
 actions!(ballast, [NextFocus, PreviousFocus, Dismiss, Find, ScanAgain, OpenSettings, Quit, Up, Down, Open, Back]);
@@ -48,8 +53,22 @@ struct Asked {
     question: Question,
     /// The box that has to be ticked when something can't be undone.
     understood: bool,
+    /// Where the word is typed that some questions want in place of the box.
+    field: Option<Entity<Field>>,
+    rows: UniformListScrollHandle,
     /// Where the keyboard was before.
     before: Option<FocusHandle>,
+}
+
+impl Asked {
+    /// Whether a yes counts yet.
+    fn is_ready(&self, cx: &App) -> bool {
+        match (&self.question.typed, &self.field) {
+            (Some(typed), Some(field)) => is_typed(&typed.word, field.read(cx).text()),
+            (Some(_), None) => false,
+            (None, _) => !self.question.is_irreversible || self.understood,
+        }
+    }
 }
 
 pub struct Root {
@@ -65,7 +84,10 @@ pub struct Root {
 }
 
 /// Below this the sidebar is only its icons.
-const NARROW: gpui::Pixels = px(760.);
+const NARROW: Pixels = px(760.);
+
+/// Of the list of what goes for good.
+const ROW: Pixels = px(26.);
 
 impl Root {
     pub fn new(model: Entity<Ballast>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -118,8 +140,18 @@ impl Root {
 
     /// Questions carry what to do, so they're handed over, not looked at.
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
-        self.asked = Some(Asked { question, understood: false, before: window.focused(cx) });
+        let field = question.typed.is_some().then(|| cx.new(|cx| Field::new("Type it here", None, cx)));
+        let before = window.focused(cx);
         window.focus(&self.dialog, cx);
+        if let Some(field) = &field {
+            window.focus(&field.focus_handle(cx), cx);
+            cx.subscribe_in(field, window, |this, _, event, window, cx| match event {
+                FieldEvent::Submitted => this.answer(true, window, cx),
+                FieldEvent::Changed => cx.notify(),
+            })
+            .detach();
+        }
+        self.asked = Some(Asked { question, understood: false, field, rows: UniformListScrollHandle::new(), before });
         cx.notify();
     }
 
@@ -161,7 +193,7 @@ impl Root {
 
     fn answer(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(asked) = self.asked.take() else { return };
-        if confirmed && asked.question.is_irreversible && !asked.understood {
+        if confirmed && !asked.is_ready(cx) {
             self.asked = Some(asked);
             return;
         }
@@ -375,15 +407,16 @@ impl Root {
 
     fn question(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let t = theme(cx);
-        let Asked { question, understood, .. } = self.asked.as_ref()?;
-        let understood = *understood;
+        let asked = self.asked.as_ref()?;
+        let (question, understood, is_ready) = (&asked.question, asked.understood, asked.is_ready(cx));
         let confirm = Button::new("confirm", question.confirm.clone())
             .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx)));
         let confirm =
-            if question.is_irreversible { confirm.destructive().disabled(!understood) } else { confirm.primary() };
+            if question.is_irreversible { confirm.destructive().disabled(!is_ready) } else { confirm.primary() };
         let cancel =
             Button::new("cancel", "Cancel").on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx)));
-        let width = (window.viewport_size().width - px(48.)).min(px(460.));
+        let width =
+            (window.viewport_size().width - px(48.)).min(px(if question.typed.is_some() { 560. } else { 460. }));
         let toggle = cx.listener(|this, on: &bool, _, cx| {
             if let Some(asked) = &mut this.asked {
                 asked.understood = *on;
@@ -396,6 +429,10 @@ impl Root {
             }
             cx.notify();
         });
+        let list = question
+            .typed
+            .as_ref()
+            .map(|typed| self.goes(typed.items.len(), asked.rows.clone(), window.viewport_size().height, cx));
         let label = "I understand this can't be undone";
         Some(
             div()
@@ -429,7 +466,18 @@ impl Root {
                         .shadow_lg()
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(question.title.clone()))
                         .children(question.text.iter().map(|line| div().text_color(t.quiet).child(line.clone())))
-                        .when(question.is_irreversible, |this| {
+                        .children(asked.field.clone().zip(question.typed.as_ref()).zip(list).map(
+                            |((field, typed), list)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .child(list)
+                                    .child(format!("This can't be undone. Type {} to do it:", typed.word))
+                                    .child(field)
+                            },
+                        ))
+                        .when(question.is_irreversible && question.typed.is_none(), |this| {
                             this.child(
                                 div()
                                     .flex()
@@ -454,6 +502,41 @@ impl Root {
                         .child(div().flex().justify_end().gap_2().pt_2().child(cancel).child(confirm)),
                 ),
         )
+    }
+
+    fn goes_row(&self, at: usize, cx: &App) -> AnyElement {
+        let items = self.asked.as_ref().and_then(|a| a.question.typed.as_ref()).map(|t| &t.items);
+        let Some([name, facts]) = items.and_then(|items| items.get(at)) else { return div().into_any_element() };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .h(ROW)
+            .px_3()
+            .text_sm()
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .child(ui::tabular(div().flex_none().text_color(theme(cx).quiet).child(facts.clone())))
+            .into_any_element()
+    }
+
+    /// Everything that goes, however many there are.
+    fn goes(
+        &self,
+        count: usize,
+        rows: UniformListScrollHandle,
+        window: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let height = (ROW * count as f32).min((ROW * 9.5).min(window * 0.3));
+        let draw = cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.goes_row(at, cx)).collect());
+        div()
+            .relative()
+            .h(height)
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme(cx).contour)
+            .child(uniform_list("goes", count, draw).track_scroll(&rows).size_full())
+            .child(scrollbar(rows))
     }
 
     /// What closing during a cleanup waits for.

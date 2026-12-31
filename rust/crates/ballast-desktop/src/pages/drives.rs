@@ -80,6 +80,7 @@ impl Drives {
                     ],
                     confirm: "Forget".into(),
                     is_irreversible: false,
+                    typed: None,
                     action: Box::new(move |model, cx| model.forget_drive(&id, cx)),
                 };
                 this.model.update(cx, |model, cx| model.show(question, cx));

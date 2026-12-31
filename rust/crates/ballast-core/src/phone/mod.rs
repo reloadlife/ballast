@@ -24,7 +24,8 @@
 //!    Linux and Windows whose text says what to tap. Show it as it is.
 //! 3. [`Groups::new`] sorts them for the page.
 //! 4. [`check_room`], then [`transfer`] copies, one `progress` for each item.
-//!    The flag given to `read` stops a copy half-way too.
+//!    The flag given to `read` stops a copy half-way too, or the one from
+//!    `CablePhone::stop_with` on Linux and Windows.
 //! 5. Offer to delete only while [`CablePhone::can_delete`]; otherwise show
 //!    [`CablePhone::why_not_delete`]. Deleting is for good, so a person types
 //!    it out first, for `transfer` with `then_delete` as for [`delete`].

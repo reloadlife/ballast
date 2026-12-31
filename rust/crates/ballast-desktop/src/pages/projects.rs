@@ -140,6 +140,7 @@ impl Projects {
             text: lines,
             confirm: "Remove Worktree".into(),
             is_irreversible: true,
+            typed: None,
             action: Box::new(move |model, cx| {
                 let (path, at) = (repository.clone(), tree.tree.clone());
                 model.begin(

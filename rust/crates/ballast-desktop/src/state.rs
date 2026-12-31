@@ -91,7 +91,17 @@ pub struct Question {
     pub confirm: String,
     /// Something can't be undone: a red button, and a box to tick first.
     pub is_irreversible: bool,
+    /// Takes the place of the box to tick.
+    pub typed: Option<Typed>,
     pub action: Answer,
+}
+
+/// For what's gone from outside this computer's own files, with no Trash and
+/// no history: everything that goes is listed, and a yes is typed out.
+pub struct Typed {
+    pub word: String,
+    /// A name, and what's known about it.
+    pub items: Vec<[String; 2]>,
 }
 
 type Answer = Box<dyn FnOnce(&mut Ballast, &mut Context<Ballast>)>;
@@ -731,6 +741,7 @@ impl Ballast {
                 text,
                 confirm: consequences.confirm(),
                 is_irreversible: consequences.is_irreversible(),
+                typed: None,
                 action: Box::new(move |this, cx| this.clean(items, permanently, cx)),
             },
             cx,

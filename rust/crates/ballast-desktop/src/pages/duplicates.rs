@@ -138,6 +138,7 @@ impl Duplicates {
                             ],
                             confirm: format!("Move to {TRASH}"),
                             is_irreversible: false,
+                            typed: None,
                             action: Box::new(move |model, cx| {
                                 model.remove(all, cx, move |cancel, done| {
                                     tools::remove_duplicates(&report, &planned, cancel, done)
@@ -253,19 +254,10 @@ impl Duplicates {
 
     fn intro(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let job = model.job.as_ref().filter(|j| j.title == TITLE);
-        let working = job.map(|j| (j.detail.clone(), j.fraction, j.is_stopping()));
+        let working = model.job.as_ref().filter(|j| j.title == TITLE).map(|j| ui::working(j, self.model.clone(), cx));
         let is_busy = model.job.is_some();
         let body = match working {
-            Some((detail, fraction, is_stopping)) => surface(cx).p_4().gap_3().child(ui::heading(TITLE)).child(
-                ui::progress(fraction, cx),
-            ).child(tabular(quiet(detail, cx))).child(
-                div().flex().child(
-                    Button::new("stop-comparing", if is_stopping { "Stopping…" } else { "Stop" })
-                        .disabled(is_stopping)
-                        .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::stop))),
-                ),
-            ),
+            Some(working) => working,
             None => surface(cx).child(ui::empty(
                 "copy-check",
                 "Find files you have twice",

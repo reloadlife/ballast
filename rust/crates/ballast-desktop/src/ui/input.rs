@@ -71,7 +71,7 @@ pub struct Field {
 impl EventEmitter<FieldEvent> for Field {}
 
 impl Field {
-    pub fn new(placeholder: &'static str, icon: Option<&'static str>, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: impl Into<SharedString>, icon: Option<&'static str>, cx: &mut Context<Self>) -> Self {
         Self {
             line: Line::default(),
             placeholder: placeholder.into(),

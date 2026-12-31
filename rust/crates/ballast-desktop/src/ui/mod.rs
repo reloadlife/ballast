@@ -10,12 +10,13 @@ use std::rc::Rc;
 
 use ballast_core::safety::Level;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, Div, ElementId, FontFeatures, FontWeight, Hsla, IntoElement,
-    ParentElement, Pixels, Render, RenderOnce, Role, SharedString, Stateful, Styled, Svg, Toggled, Window, div,
-    prelude::*, px, relative, svg,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, CursorStyle, Div, ElementId, Entity, FontFeatures, FontWeight,
+    Hsla, IntoElement, ParentElement, Pixels, Render, RenderOnce, Role, SharedString, Stateful, Styled, Svg, Toggled,
+    Window, div, prelude::*, px, relative, svg,
 };
 
 use crate::logic::cleanup::Tick;
+use crate::state::{Ballast, Job};
 pub use theme::{HERO, TEXT, Theme, theme};
 
 /// The widest one column of rows gets: past this a name and its figure are
@@ -77,6 +78,36 @@ pub fn progress(fraction: Option<f32>, cx: &App) -> Div {
         .rounded_full()
         .bg(t.depth[0])
         .child(div().h_full().rounded_full().bg(t.depth[3]).w(relative(fraction.unwrap_or(0.).clamp(0., 1.))))
+}
+
+/// A line to run in a terminal, and a button that copies it.
+pub fn command(id: impl Into<ElementId>, line: impl Into<SharedString>) -> Div {
+    let line = line.into();
+    let copied = line.to_string();
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(line))
+        .child(Button::new(id, "Copy the Command").icon_only("copy").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        }))
+}
+
+/// How far something of this page's is, and a way to stop it.
+pub fn working(job: &Job, model: Entity<Ballast>, cx: &App) -> Div {
+    let is_stopping = job.is_stopping();
+    let stop = Button::new("stop-this", if is_stopping { "Stopping…" } else { "Stop" })
+        .disabled(is_stopping)
+        .on_click(move |_, _, cx| model.update(cx, Ballast::stop));
+    surface(cx)
+        .p_4()
+        .gap_3()
+        .child(heading(job.title.clone()))
+        .child(progress(job.fraction, cx))
+        .child(tabular(quiet(job.detail.clone(), cx)))
+        .when(job.cancel.is_some(), |this| this.child(div().flex().child(stop)))
 }
 
 /// An empty or all-clear page: what it means, and what to do next.

@@ -151,6 +151,7 @@ impl Brew {
                 ],
                 confirm: "Uninstall".into(),
                 is_irreversible: true,
+                typed: None,
                 action: Box::new(remove),
             };
             model.show(question, cx);
@@ -184,6 +185,7 @@ impl Brew {
             text: vec![text],
             confirm: confirm.into(),
             is_irreversible: change == BrewChange::Uninstall,
+            typed: None,
             action: Box::new(move |model, cx| {
                 model.begin(
                     Work::Change,
