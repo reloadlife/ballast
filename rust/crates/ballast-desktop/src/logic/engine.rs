@@ -10,13 +10,14 @@ use ballast_core::findings::Inputs;
 use ballast_core::history::{CleanupRecord, Origin, TrashLog};
 use ballast_core::installers;
 use ballast_core::locks::FileLock;
+use ballast_core::monitor::history::History;
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Rules;
 use ballast_core::scan::{self, IndexTarget, Job, ScanStatus};
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::sync::CancelFlag;
+use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::system::System;
 use ballast_core::volumes::{self, Disk, MountedVolume, UnsupportedVolume};
 use ballast_core::{Error, Result, admin_scan, autoclean, growth, index, paths, platform, readings, trash};
@@ -66,12 +67,14 @@ pub fn load(live: bool) -> Result<Loaded> {
     let rules = Rules::current(Inventory::current(), &preferences);
     let list = suggestions::current(&reader, &preferences, &rules, live)?;
     let overview = reader.overview()?;
-    let inputs = Inputs::new(System::CURRENT).disk(&reader, &list, Catalog::current(), &rules.apps)?.left_behind(
+    let mut inputs = Inputs::new(System::CURRENT).disk(&reader, &list, Catalog::current(), &rules.apps)?.left_behind(
         &reader,
         paths::home(),
         preferences.stale_months,
         &rules.apps,
     );
+    // Only what a monitor running elsewhere saved.
+    inputs.load = History::default().lasting(unix_now()).unwrap_or_default();
     Ok(Loaded {
         status: status::measure(&overview, &list)?,
         trash: inputs.trash,
