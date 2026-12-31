@@ -64,6 +64,7 @@ impl Rules<'_> {
         if below.iter().any(|p| is_cache_name(p)) {
             return Some(match running {
                 Some(app) => Safety::quit(app, "this cache"),
+                None if !below.iter().any(|p| is_plain_cache_name(p)) => Safety::caution(LOGS),
                 None => Safety::safe(format!("Cache inside {owner}'s data. Rebuilt when needed.")),
             });
         }
