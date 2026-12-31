@@ -194,7 +194,10 @@ pub(super) fn decide(candidates: Vec<PlanItem>, permanently: bool, session: &Ses
         let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
         println!("{}: {result}", outcome.item.path);
     }
-    refresh_status(session)?;
+    // An app or an installer can go before the first scan.
+    if paths::exists(&paths::index()) {
+        refresh_status(session)?;
+    }
     if let (Some(before), Some(after)) = (before, status::capacity().map(|c| c.free)) {
         let freed = (after - before).max(0);
         readings::record(after, Some(freed))?;
