@@ -99,8 +99,8 @@ struct AddToggle: View {
                         .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? false : isOn)
                 }
                 .buttonStyle(.borderless)
-                .help(isOn ? "Remove from Cleanup" : "Add to Clean Up")
-                .accessibilityLabel(isOn ? "Remove \(name) from Cleanup" : "Add \(name) to Clean Up")
+                .help(isOn ? "Remove from Clean Up" : "Add to Clean Up")
+                .accessibilityLabel(isOn ? "Remove \(name) from Clean Up" : "Add \(name) to Clean Up")
                 .transition(.opacity)
             } else {
                 Color.clear.accessibilityHidden(true)

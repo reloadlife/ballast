@@ -1947,7 +1947,7 @@ private struct ProcessInspectorSheet: View {
                         .buttonStyle(.bordered)
                     Button("Force Quit", role: .destructive, action: onForceQuit)
                         .buttonStyle(.borderedProminent)
-                        .tint(Theme.hazard)
+                        .tint(Theme.destructive)
                 } else {
                     Text("System process (read-only)")
                         .font(.caption)

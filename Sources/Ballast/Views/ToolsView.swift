@@ -101,7 +101,7 @@ struct ToolsView: View {
     // MARK: Toolchains
 
     private func toolchains(_ groups: [ToolGroup]) -> some View {
-        ChartSection(title: "Tools and models", note: "Tick what you don't need any more. It gathers in Cleanup, where nothing goes before you say so.",
+        ChartSection(title: "Tools and models", note: "Tick what you don't need any more. It gathers in Clean Up, where nothing goes before you say so.",
                      padded: false) {
             VStack(spacing: 0) {
                 ForEach(groups) { group in

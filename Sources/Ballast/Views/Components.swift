@@ -246,8 +246,8 @@ struct ListToggle: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.borderless)
-            .help(isOn ? "Remove from Cleanup" : "Add to Clean Up")
-            .accessibilityLabel(isOn ? "Remove \(item.name) from Cleanup" : "Add \(item.name) to Clean Up")
+            .help(isOn ? "Remove from Clean Up" : "Add to Clean Up")
+            .accessibilityLabel(isOn ? "Remove \(item.name) from Clean Up" : "Add \(item.name) to Clean Up")
         } else {
             // Protected or not removable: no control. The reason is in the
             // row's context menu.

@@ -476,7 +476,7 @@ struct MenuBarContent: View {
                             .background(Theme.sea.opacity(0.11), in: .capsule)
                         }
                         .buttonStyle(.plain)
-                        .help("\(model.reclaimable.compactBytes) safe to clean — open Cleanup")
+                        .help("\(model.reclaimable.compactBytes) safe to clean — open Clean Up")
                     }
                 }
                 if model.hasIndex && !segments.isEmpty {
@@ -759,7 +759,7 @@ struct MenuBarContent: View {
                 Button {
                     openPane(.cleanup)
                 } label: {
-                    Label("Review Cleanup", systemImage: "sparkles")
+                    Label("Review Clean Up", systemImage: "sparkles")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.ink)

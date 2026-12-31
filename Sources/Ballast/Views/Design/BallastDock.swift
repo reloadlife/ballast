@@ -25,10 +25,10 @@ struct BallastDock: View {
             }
         }
         .buttonStyle(DockButtonStyle())
-        .help("Open Cleanup")
-        .accessibilityLabel("Review Cleanup")
+        .help("Open Clean Up")
+        .accessibilityLabel("Review Clean Up")
         .accessibilityValue(accessibilityValue)
-        .accessibilityHint("Opens Cleanup")
+        .accessibilityHint("Opens Clean Up")
         .animation(Motion.animation(Motion.layout), value: shape)
     }
 

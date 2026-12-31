@@ -429,7 +429,7 @@ private struct ProjectDetail: View {
                 tools.reportGit(message: "No ignored build folders Ballast recognizes in \(tree.label). Explore shows everything else in it.")
             } else {
                 await model.add(urls: folders)
-                tools.reportGit(message: "Added \(folders.count) build \(folders.count == 1 ? "folder" : "folders") to Cleanup. The worktree and its source files stay.")
+                tools.reportGit(message: "Added \(folders.count) build \(folders.count == 1 ? "folder" : "folders") to Clean Up. The worktree and its source files stay.")
             }
         } catch is CancellationError {
             tools.reportGit(message: "Stopped looking for build folders. Nothing was added.")

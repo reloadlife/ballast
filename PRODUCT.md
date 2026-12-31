@@ -69,4 +69,4 @@ Two halves carry equal weight:
 ## Accessibility & Inclusion
 
 - Must respect Reduce Motion: every animation has a calm fallback.
-- Follow macOS standards for VoiceOver labels, keyboard navigation, Dynamic Type where available, and Increase Contrast / Reduce Transparency with Liquid Glass.
+- Follow macOS standards for VoiceOver labels, keyboard navigation, Dynamic Type where available, and Increase Contrast and Reduce Transparency.

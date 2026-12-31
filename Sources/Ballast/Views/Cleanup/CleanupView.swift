@@ -155,7 +155,7 @@ struct CleanupView: View {
                 .help("Add something to clean, or check again")
             }
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "Filter Cleanup")
+        .searchable(text: $query, placement: .toolbar, prompt: "Filter Clean Up")
         .searchFocused($searchFocused)
         .onAppear {
             applyRequestedSection()

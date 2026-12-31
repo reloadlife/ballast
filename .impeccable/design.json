@@ -7,10 +7,10 @@
       "accent": {
         "role": "primary",
         "displayName": "Orange",
-        "canonical": "Theme.accent: light #F4602A, dark #FF6B2C, light Increase Contrast #F4602A, dark Increase Contrast #FF6B2C",
+        "canonical": "Theme.accent: light #F4602A, dark #FF6B2C, light Increase Contrast #DD4A10, dark Increase Contrast #FF8A55",
         "dark": "#FF6B2C",
-        "lightHC": "#F4602A",
-        "darkHC": "#FF6B2C",
+        "lightHC": "#DD4A10",
+        "darkHC": "#FF8A55",
         "tonalRamp": [
           "#1E0100",
           "#460F00",

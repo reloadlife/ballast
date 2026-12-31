@@ -30,7 +30,7 @@ struct DriveFilesView: View {
                         if disk.isConnected, !disk.isReadOnly, builds > 0 {
                             QuietNotice(symbol: "shippingbox", title: "\(builds.bytes) of build folders on this drive",
                                         detail: "node_modules and other build output that the next install or build makes again.") {
-                                Button("Show in Cleanup") { model.openCleanup(.artifacts) }.buttonStyle(.bordered)
+                                Button("Show in Clean Up") { model.openCleanup(.artifacts) }.buttonStyle(.bordered)
                             }
                         }
                     }

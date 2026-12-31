@@ -274,7 +274,7 @@ struct RootView: View {
         isExporting = true
     }
 
-    /// E.g. Review Cleanup… in the menu bar item.
+    /// E.g. Review Clean Up… in the menu bar item.
     private func showRequestedPane() {
         guard let requested = model.requestedPane else { return }
         show(requested.screen)

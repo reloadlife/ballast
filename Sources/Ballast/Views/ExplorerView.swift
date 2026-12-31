@@ -507,7 +507,7 @@ struct ExplorerView: View {
         if let safety = verdict(row), safety.level == .blocked {
             Text("Protected: \(safety.reason)")
         } else if let path = row.path {
-            Button(model.isPlanned(path) ? "Remove from Cleanup" : "Add to Clean Up") { toggle(row) }
+            Button(model.isPlanned(path) ? "Remove from Clean Up" : "Add to Clean Up") { toggle(row) }
         }
         if row.path != nil {
             Button("What Is This?") {
@@ -728,7 +728,7 @@ struct ExplorerView: View {
                 Button("Show in Finder") { Finder.reveal(hit.path) }
                 Button("Quick Look") { QuickLook.toggle(hit.path) }
                 if hitVerdicts[hit.path]?.level != .blocked {
-                    Button(model.isPlanned(hit.path) ? "Remove from Cleanup" : "Add to Clean Up") {
+                    Button(model.isPlanned(hit.path) ? "Remove from Clean Up" : "Add to Clean Up") {
                         Motion.with(Motion.feedback) { model.toggle(model.listItem(for: hit)) }
                     }
                 }
