@@ -162,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidBecomeActive(_ notification: Notification) {
         model.refreshAccess()
+        model.rereadSettings()
     }
 
     /// Lets a cleanup finish the item it's on (every moved item is in the

@@ -19,10 +19,12 @@ impl IndexLock {
     }
 
     pub fn acquire(index: &str, job: &Job) -> Result<Self> {
-        Self::acquire_within(index, job, if job.wait { LONG_WAIT } else { Duration::ZERO })
+        Self::acquire_within(index, job, LONG_WAIT)
     }
 
+    /// `limit` is for a job that doesn't say how long it waits.
     pub fn acquire_within(index: &str, job: &Job, limit: Duration) -> Result<Self> {
+        let limit = if job.wait { job.patience.unwrap_or(limit) } else { Duration::ZERO };
         let path = Self::path(index);
         if let Some(folder) = paths::parent(&path) {
             std::fs::create_dir_all(paths::native(folder))?;

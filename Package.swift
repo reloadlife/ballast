@@ -12,9 +12,22 @@ let package = Package(
     targets: [
         // What the app and the widget share: status.json and its colors.
         .target(name: "BallastCore", path: "Sources/BallastCore"),
+        // The Rust engine's C interface (rust/crates/ballast-ffi). SwiftPM can't
+        // run cargo: scripts/build-rust.sh builds the library first.
+        .target(
+            name: "CBallast",
+            path: "Sources/CBallast",
+            linkerSettings: [
+                .unsafeFlags(["-L\(Context.packageDirectory)/rust/target/app"]),
+                .linkedLibrary("ballast_ffi"),
+                .linkedLibrary("sqlite3"),
+                .linkedFramework("CoreFoundation"), .linkedFramework("CoreServices"), .linkedFramework("Foundation"),
+                .linkedFramework("IOKit"), .linkedFramework("Security"),
+            ]
+        ),
         .executableTarget(
             name: "Ballast",
-            dependencies: ["BallastCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["BallastCore", "CBallast", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/Ballast",
             // Finds Sparkle.framework in Ballast.app/Contents/Frameworks; the
             // default @loader_path covers `swift run`, where it sits alongside.

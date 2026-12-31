@@ -5,7 +5,7 @@ Ballast's engine is moving to Rust so that one implementation serves macOS, Linu
 ```
 rust/crates/ballast-core   the engine: scanner, index, safety rules, cleaning
 rust/crates/ballast-cli    `ballast`, on all three systems
-rust/crates/ballast-ffi    Swift bindings (stage 3)
+rust/crates/ballast-ffi    the C interface the Mac app links
 rust/crates/ballast-desktop  the app for Linux and Windows
 ```
 
@@ -60,23 +60,39 @@ Rules for changing it:
 - An IDE's `LocalHistory` is never a cache. On macOS this is stricter than the app's own rules.
 - What's in the Trash under a name may not be what was put there: check with `trash::is_from` before moving it back.
 
+## In the Mac app
+
+`scripts/build-rust.sh` builds `ballast-ffi` into a static library, and `Package.swift` links it through `Sources/CBallast`. The contract is `rust/crates/ballast-ffi/include/ballast.h`; on the Swift side only the `RustEngine` files know about it. It calls the system's SQLite, as the app does: two copies in one process corrupt a database both have open, and the script and a test check there's one.
+
+The Swift engine does everything until `settings.json` says otherwise. There's no switch in the app:
+
+```json
+"rustEngine": ["scan", "reading", "cleaning"]
+```
+
+| Name | What the Rust engine does then |
+|---|---|
+| `scan` | Full scans, updates and rescans |
+| `reading` | Questions about an index, and the suggestion list. The command line's `list` and `status` still ask Swift. |
+| `cleaning` | Cleaning. Both engines judge every path, again right before it goes, and the stricter verdict stands. A difference is logged as a fault. |
+
+`BALLAST_RUST=scan,cleaning` (or `all`) does the same for one process, and `BALLAST_DISAGREEMENTS=<file>` collects verdicts that differ. CI runs every Swift test a second time that way. On people's machines nothing is ever scanned twice to compare.
+
+`Rust*Tests.swift` put the same folders, index, paths and cleanups to both. After changing a `Knowledge*.swift` table, write the Rust copy again:
+
+```sh
+BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
+```
+
+`scripts/benchmark-scan.py` measures a full scan with each; the "Full scan benchmark" job has the figures.
+
 ## Settings changed while the Mac app is open
 
-The app reads two files once, when it starts, and keeps them in memory. Another process changing them, such as `ballast settings`, goes unnoticed, with two effects until the app is reopened:
+`ballast settings` and `ballast auto-clean` change the same `settings.json` and `autoclean.json` the app has in memory. The app takes such a change in when it comes to the front, before it cleans, and whenever the engine asks for a setting (`SharedSettings.swift`):
 
-- **It acts on old settings.** A folder protected elsewhere isn't protected in the app's own cleanups.
-- **It writes old settings back.** Changing any one setting in the app saves all of them from memory.
-
-Both files are in `~/Library/Application Support/Ballast`:
-
-| File | Written by the app | Keys | Lock |
-|---|---|---|---|
-| `settings.json` | `Preferences.save()` | All of them. Changed from here: `protectedFolders`, `excludedFolders`, `staleMonths`, `deletePermanentlyByDefault`, `lowSpaceAlert`, `lowSpaceThresholdGB`, `highCPUAlert`, `highCPUThreshold`, `highMemoryAlert`, `highMemoryThreshold`, `highTempAlert`, `highTempThresholdC`, `vulnerabilityAlert`, `showRemovableDrives` | The app takes none; this core holds `settings.json.lock` while it reads, changes and writes |
-| `autoclean.json` | `AutoCleanSettings.save()` | `background`, and every rule in `rules`: `kind`, `enabled`, `days`, `permanent` | Both hold `autoclean.json.lock`, the app only while it writes |
-
-The app also drops keys and rules it doesn't know when it saves. `trash-log.json` isn't affected: it's read again under its lock before every change.
-
-**Noticing a change.** Every writer makes a new file and renames it over the old one, so a changed file has another identity. Keep the device, inode, modification time (with nanoseconds) and size from `stat` when reading or writing; if any differs later, someone else wrote it. One `stat` is enough at the moments that matter, with no watcher and no timer: when the app becomes active, right before it saves, and right before it cleans. Compare inside the lock when saving. A missing file means the defaults.
+- **Noticing:** every writer replaces the file, so a changed one has another inode, size or date. That's one `stat` when the settings are used, with no watcher and no timer.
+- **Saving:** only what was changed in the app is written, over what the file holds now, under the file's lock (`settings.json.lock`, `autoclean.json.lock`). Auto-clean's rules count one by one. Keys and rules it doesn't know stay.
+- **A file that can't be read** changes nothing: the folders protected so far stay protected. Saving then writes what's known and keeps the broken one as `….unreadable.json`. When it couldn't be read from the start, nothing is saved over it, and the Rust engine cleans nothing until it's repaired or removed.
 
 ## Stages
 
@@ -86,6 +102,8 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 4. **Windows app**, from the same code, with faster updates from the NTFS journal.
 
 ## Differences from the Swift engine
+
+- **Rust keeps more.** An IDE's Local History is blocked, the folder around it and a tool's `logs` need a look, the inside of an app is blocked wherever it is, emptying a folder leaves what needs one, and a drive's `.Trashes` that is a link isn't followed. The Swift engine stays as it is until the port replaces it.
 
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
 - **Protected folders and auto-clean's rules stay in one place** under the home folder on Linux and Windows. `XDG_DATA_HOME` and `LOCALAPPDATA` move everything else, not these, and the account's own protected folders always count too, even in a trial. `auto-clean run --scheduled` only follows the account's own rules.

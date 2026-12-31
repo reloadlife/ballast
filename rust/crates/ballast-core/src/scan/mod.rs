@@ -10,6 +10,7 @@ mod tests;
 mod update;
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 pub use after::{after_cleanup, after_put_back};
 pub use lock::IndexLock;
@@ -45,12 +46,15 @@ pub struct Job<'a> {
     /// Wait for another process that is writing the index, rather than
     /// failing with `Error::Busy`.
     pub wait: bool,
+    /// How long to wait at most; None is about as long as a full scan, or a
+    /// minute after a cleanup.
+    pub patience: Option<Duration>,
     pub threads: Threads,
 }
 
 impl Default for Job<'_> {
     fn default() -> Self {
-        Self { report: &|_| {}, cancel: CancelFlag::new(), wait: true, threads: Threads::Auto }
+        Self { report: &|_| {}, cancel: CancelFlag::new(), wait: true, patience: None, threads: Threads::Auto }
     }
 }
 

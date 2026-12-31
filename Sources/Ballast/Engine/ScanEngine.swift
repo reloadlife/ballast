@@ -207,8 +207,12 @@ enum ScanEngine {
     /// index is never missing, half-written or mixed with another build.
     @discardableResult
     static func fullScan(
-        _ target: IndexTarget = .startup, report: StatusHandler, cancel: CancelFlag, waitForLock: Bool = true
+        _ target: IndexTarget = .startup, report: StatusHandler, cancel: CancelFlag, waitForLock: Bool = true,
+        engine: EngineChoice = .current(.scan)
     ) throws -> Int {
+        if engine == .rust {
+            return try RustEngine.fullScan(target, report: report, cancel: cancel, wait: waitForLock ? IndexLock.longWait : 0)
+        }
         let lock = try IndexLock.acquire(index: target.index, wait: waitForLock, cancel: cancel, report: report)
         defer { lock.release() }
         // Under the lock no other build is running: whatever is left was
@@ -330,9 +334,13 @@ enum ScanEngine {
     /// a new log every time they're plugged in, so they're rescanned.
     @discardableResult
     static func update(
-        _ target: IndexTarget = .startup, report: StatusHandler, cancel: CancelFlag, waitForLock: Bool = true
+        _ target: IndexTarget = .startup, report: StatusHandler, cancel: CancelFlag, waitForLock: Bool = true,
+        engine: EngineChoice = .current(.scan)
     ) throws -> Int {
-        try update(target, report: report, cancel: cancel, waitForLock: waitForLock, changes: replayLog)
+        if engine == .rust {
+            return try RustEngine.update(target, report: report, cancel: cancel, wait: waitForLock ? IndexLock.longWait : 0)
+        }
+        return try update(target, report: report, cancel: cancel, waitForLock: waitForLock, changes: replayLog)
     }
 
     /// `update` with the change log supplied by the caller.
@@ -545,16 +553,19 @@ enum ScanEngine {
     /// longer exist are dropped from their parent.
     static func rescan(
         _ paths: [String], target: IndexTarget = .startup, title: String, report: StatusHandler, cancel: CancelFlag,
-        waitForLock: Bool = true
+        waitForLock: Bool = true, engine: EngineChoice = .current(.scan)
     ) throws {
         try rescan(paths, target: target, title: title, report: report, cancel: cancel,
-                   lockTimeout: waitForLock ? IndexLock.longWait : 0)
+                   lockTimeout: waitForLock ? IndexLock.longWait : 0, engine: engine)
     }
 
     private static func rescan(
         _ paths: [String], target: IndexTarget, title: String, report: StatusHandler, cancel: CancelFlag,
-        lockTimeout: TimeInterval
+        lockTimeout: TimeInterval, engine: EngineChoice = .current(.scan)
     ) throws {
+        if engine == .rust {
+            return try RustEngine.rescan(paths, target: target, title: title, report: report, cancel: cancel, wait: lockTimeout)
+        }
         let lock = try IndexLock.acquire(index: target.index, wait: lockTimeout > 0, timeout: lockTimeout,
                                          cancel: cancel, report: report)
         defer { lock.release() }
@@ -632,7 +643,13 @@ enum ScanEngine {
     static let remeasureLockWait: TimeInterval = 60
 
     /// Merges subtrees measured by the privileged helper into the index.
-    static func graft(_ results: [AdminResult], waitForLock: Bool = true, cancel: CancelFlag = CancelFlag()) throws {
+    static func graft(
+        _ results: [AdminResult], waitForLock: Bool = true, cancel: CancelFlag = CancelFlag(),
+        engine: EngineChoice = .current(.scan)
+    ) throws {
+        if engine == .rust {
+            return try RustEngine.graft(results, target: .startup, cancel: cancel, wait: waitForLock ? IndexLock.longWait : 0)
+        }
         let lock = try IndexLock.acquire(index: Paths.index, wait: waitForLock, cancel: cancel, report: { _ in })
         defer { lock.release() }
         let db = try IndexDB(path: Paths.index, mode: .write)

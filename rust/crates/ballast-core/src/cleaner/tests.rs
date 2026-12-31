@@ -372,3 +372,23 @@ fn the_log_knows_what_moved_before_the_folder_is_done() {
     records[0].items[0].moves = outcome.moves;
     assert_eq!(records[0].put_back().0.len(), 2);
 }
+
+/// Both have to agree: a run's own check doesn't replace the other engine.
+#[test]
+fn a_second_opinion_holds_beside_a_check() {
+    let sandbox = Sandbox::new();
+    for file in ["ok/a", "no/a", "checked/a"] {
+        sandbox.write(&format!("work/{file}"), "x");
+    }
+    let mut cleaner = sandbox.cleaner(&[]);
+    cleaner.rules.second_opinion = Some(Box::new(|path, _, _| match paths::name(path) {
+        "no" => Safety::blocked("the other engine says no"),
+        _ => Safety::safe(""),
+    }));
+    cleaner.check = Some(Box::new(|item| if item.path.ends_with("checked") { Err("changed".into()) } else { Ok(()) }));
+    let items =
+        ["ok", "no", "checked"].map(|n| sandbox.item(&format!("work/{n}"), CleanAction::Remove, Safety::safe("")));
+    let errors: Vec<_> = cleaner.clean(&items, |_, _| {}).into_iter().map(|o| o.error).collect();
+    assert_eq!(errors, [None, Some("the other engine says no".to_owned()), Some("changed".to_owned())]);
+    assert!(!sandbox.has("work/ok") && sandbox.has("work/no/a") && sandbox.has("work/checked/a"));
+}

@@ -303,7 +303,7 @@ const LISTING_AGE: i64 = 7 * 86_400;
 fn refresh(target: &IndexTarget, job: &Job) -> Result<()> {
     // Never queue behind another process writing the index: a full scan can
     // take minutes, and there's another day tomorrow.
-    let job = Job { report: job.report, cancel: job.cancel.clone(), wait: false, threads: job.threads };
+    let job = Job { report: job.report, cancel: job.cancel.clone(), wait: false, patience: None, threads: job.threads };
     // Without access, protected folders would be indexed as empty.
     if !platform::has_full_disk_access() {
         return Reader::of(target).map(drop);

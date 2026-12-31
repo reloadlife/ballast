@@ -320,6 +320,11 @@ impl Recorder {
         Self { log, record: CleanupRecord::new(permanent, origin), done: 0, saved: None }
     }
 
+    /// The record's, once it's in the log.
+    pub fn id(&self) -> Option<String> {
+        self.saved.map(|_| self.record.id.clone())
+    }
+
     /// Something of `item` went to the Trash.
     pub fn moved(&mut self, item: &PlanItem, moves: &[TrashMove]) -> Result<()> {
         if self.saved.is_some_and(|s| s.elapsed() < Self::PAUSE) {

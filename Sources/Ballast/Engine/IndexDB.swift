@@ -3,7 +3,7 @@ import SQLite3
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct DirRow: Identifiable, Hashable, Sendable {
+struct DirRow: Identifiable, Hashable, Sendable, Decodable {
     let id: Int64
     let parent: Int64?
     let name: String
