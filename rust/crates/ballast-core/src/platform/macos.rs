@@ -3,7 +3,9 @@ use std::mem::MaybeUninit;
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
+use core_foundation::url::{CFURL, CFURLRef};
 
 pub(super) use super::unix::capacity;
 
@@ -131,6 +133,36 @@ pub(super) fn is_rotational(path: &str) -> Option<bool> {
         unsafe { CFDictionary::wrap_under_get_rule(property.as_CFTypeRef() as CFDictionaryRef) };
     let medium = characteristics.find(CFString::from_static_string("Medium Type"))?.downcast::<CFString>()?;
     Some(medium == "Rotational")
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFURLCopyResourcePropertyForKey(
+        url: CFURLRef,
+        key: CFStringRef,
+        value: *mut CFTypeRef,
+        error: *mut CFTypeRef,
+    ) -> u8;
+}
+
+pub(super) fn purgeable() -> i64 {
+    let Some(url) = CFURL::from_path("/", true) else { return 0 };
+    let number = |key: &'static str| {
+        let key = CFString::from_static_string(key);
+        let mut value: CFTypeRef = std::ptr::null();
+        // SAFETY: the value is ours to release, which `CFType` does.
+        let value = unsafe {
+            let (url, key) = (url.as_concrete_TypeRef(), key.as_concrete_TypeRef());
+            if CFURLCopyResourcePropertyForKey(url, key, &mut value, std::ptr::null_mut()) == 0 || value.is_null() {
+                return None;
+            }
+            CFType::wrap_under_create_rule(value)
+        };
+        value.downcast::<CFNumber>()?.to_i64()
+    };
+    let important = number("NSURLVolumeAvailableCapacityForImportantUsageKey").unwrap_or(0);
+    let available = number("NSURLVolumeAvailableCapacityKey");
+    available.map_or(0, |available| (important - available).max(0))
 }
 
 /// The volume's UUID, from the file system itself.

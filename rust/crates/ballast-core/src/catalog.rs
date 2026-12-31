@@ -122,6 +122,15 @@ pub fn shell_quote(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
+/// `text` as one argument of a command line on `system`. None when cmd has
+/// no way to write it: `%NAME%` means something even between quotes.
+pub fn quoted(text: &str, system: System) -> Option<String> {
+    if system != System::Windows {
+        return Some(shell_quote(text));
+    }
+    (!text.contains(['"', '%', '!']) && !text.contains(char::is_control)).then(|| format!("\"{text}\""))
+}
+
 /// A known location, or one a suggestion found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

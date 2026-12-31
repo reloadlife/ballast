@@ -23,6 +23,7 @@ pub(super) fn entries() -> Vec<Entry> {
         ("obsidian", "Obsidian", "AppData/Roaming/obsidian", &["Obsidian"]),
         ("teams.classic", "Teams (classic)", "AppData/Roaming/Microsoft/Teams", &["Teams"]),
         ("claude.desktop", "Claude", "AppData/Roaming/Claude", &["claude"]),
+        ("t3code.v2", "T3 Code", "AppData/Roaming/t3code-v2", &["t3code", "T3 Code"]),
     ] {
         all.extend(electron(id, app, root, owners));
     }

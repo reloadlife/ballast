@@ -102,6 +102,12 @@ pub fn volume_name() -> String {
     }
 }
 
+/// Space macOS frees by itself when something important needs it.
+#[cfg(target_os = "macos")]
+pub(crate) fn purgeable() -> i64 {
+    macos::purgeable()
+}
+
 pub fn capacity(path: &str) -> Option<Capacity> {
     system::capacity(path)
 }

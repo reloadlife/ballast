@@ -130,15 +130,20 @@ pub fn rebuild(reader: &Reader, list: &[Suggestion]) -> Result<Status> {
     Ok(status)
 }
 
-/// Applications, the home folder split into caches, build files and the
-/// rest, and everything else that's used.
-pub fn segments(overview: &Overview, list: &[Suggestion], used: i64, system: System, home: &str) -> Vec<Segment> {
-    let applications: &[&str] = match system {
+/// What the folders programs are installed in hold.
+pub(crate) fn applications_size(overview: &Overview, system: System) -> i64 {
+    let folders: &[&str] = match system {
         System::Mac => &["Applications"],
         System::Linux => &["opt", "snap"],
         System::Windows => &["Program Files", "Program Files (x86)"],
     };
-    let apps: i64 = overview.top.iter().filter(|r| applications.contains(&r.name.as_str())).map(|r| r.total).sum();
+    overview.top.iter().filter(|r| folders.contains(&r.name.as_str())).map(|r| r.total).sum()
+}
+
+/// Applications, the home folder split into caches, build files and the
+/// rest, and everything else that's used.
+pub fn segments(overview: &Overview, list: &[Suggestion], used: i64, system: System, home: &str) -> Vec<Segment> {
+    let apps = applications_size(overview, system);
     let catalog = Catalog::new(system, home);
     let in_home = |category: Category| {
         let mut rows: Vec<&Suggestion> = list
