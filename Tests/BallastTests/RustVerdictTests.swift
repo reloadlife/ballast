@@ -164,6 +164,25 @@ import Testing
         }
     }
 
+    /// Where the Rust rules are stricter on purpose: an IDE's Local History,
+    /// and a tool's logs.
+    @Test func onlyTheRustRulesKnow() throws {
+        let root = URL(fileURLWithPath: Self.home).appending(path: "ballast-rust-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appending(path: "JetBrains/PyCharm2026.1/LocalHistory"), withIntermediateDirectories: true)
+        let rules = RustEngine.Rules.of(apps: AppInventory(running: [], installed: []), protected: [],
+                                        temporaryDirectory: TemporarySuggestions.userTemporaryDirectory)
+        for (path, level) in [
+            (root.path + "/JetBrains/PyCharm2026.1/LocalHistory", Safety.Level.blocked), (root.path + "/JetBrains/PyCharm2026.1", .caution),
+            (root.path + "/JetBrains", .caution), (Self.home + "/.sometool/logs", .caution),
+        ] {
+            #expect(rules.assess(path, isDirectory: true).level == level, "\(path)")
+            // Both asked, which is what cleaning does.
+            #expect(SafetyCheck.assess(path, isDirectory: true, apps: AppInventory(running: [], installed: []), protected: [],
+                                       engine: .rust).level == level, "\(path)")
+        }
+    }
+
     @Test func theStricterVerdictStands() {
         let (safe, caution, blocked) = (Safety.safe("a"), Safety.caution("b"), Safety.blocked("c"))
         let quit = Safety.quit(Self.app("App", "x.y"), "this")

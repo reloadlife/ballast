@@ -1399,24 +1399,11 @@ final class AppModel {
 
         let outcome = await execute(ticket, reloading: .all) { report, cancel -> Cleaned in
             let log = TrashLog.standard
-            var outcomes: [CleanOutcome] = []
-            var record: CleanupRecord?
-            for (index, item) in items.enumerated() {
-                if cancel.isSet { break }
-                report(ScanStatus(title: "Cleaning \(index + 1) of \(items.count)", walk: WalkProgress(path: item.path)))
-                outcomes += Cleaner.clean([item], permanently: permanently, apps: apps, cancel: cancel) { _, _ in }
-                // Logged after every item, before anything else can fail, so
-                // whatever reached the Trash can always be put back, even if
-                // Ballast quits halfway through.
-                if var next = CleanupRecord(outcomes: outcomes, permanent: permanently) {
-                    if let record {
-                        next.id = record.id
-                        next.date = record.date
-                    }
-                    log.update(next)
-                    record = next
-                }
+            let done = Cleaner.cleanLogged(items, permanently: permanently, origin: .person, log: log, cancel: cancel, apps: { apps }) {
+                report(ScanStatus(title: "Cleaning \($0 + 1) of \(items.count)", walk: WalkProgress(path: $1.path)))
             }
+            let outcomes = done.outcomes
+            if let problem = done.problem { ScanEngine.log.error("Cleanup: \(problem, privacy: .public)") }
             // Display paths, each remeasured in its own volume's index.
             var touched = outcomes.map(\.item.path)
             for outcome in outcomes {
@@ -1428,7 +1415,7 @@ final class AppModel {
             }
             if emptiesTrash { touched += Drives.trashes() }
             let measured = Remeasure.run(touched, volumes: volumes, report: report, cancel: cancel)
-            return Cleaned(outcomes: outcomes, record: record, log: log.load(), measured: measured)
+            return Cleaned(outcomes: outcomes, record: done.record, log: log.load(), measured: measured)
         }
         guard let cleaned = outcome.value else { return }
         let outcomes = cleaned.outcomes
@@ -1605,9 +1592,7 @@ final class AppModel {
         let volumes = disks.compactMap(\.mounted)
         let outcome = await run("Putting back", purpose: .putBack, reloading: .all) { report, _ -> (PutBackReport?, [CleanupRecord]) in
             let log = TrashLog.standard
-            guard var record = log.load().first(where: { $0.id == id }) else { return (nil, log.load()) }
-            let result = PutBack.run(&record)
-            log.update(record)
+            guard let result = PutBack.run(id, in: log) else { return (nil, log.load()) }
             var touched = Set(result.restored.map { ($0.from as NSString).deletingLastPathComponent })
             if !result.restored.isEmpty { touched.insert(NSHomeDirectory() + "/.Trash") }
             _ = Remeasure.run(Array(touched), volumes: volumes, report: report)

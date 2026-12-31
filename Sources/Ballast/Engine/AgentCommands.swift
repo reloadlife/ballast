@@ -390,23 +390,15 @@ enum AgentCommands {
 
     @MainActor
     private static func run(_ items: [PlanItem]) throws -> [CleanOutcome] {
-        var outcomes: [CleanOutcome] = []
-        var record: CleanupRecord?
-        for item in items {
-            // Apps can open while a long list is cleaned: look again for each.
-            // The list of open apps only changes when the run loop turns.
+        // Apps can open while a long list is cleaned: look again for each.
+        // The list of open apps only changes when the run loop turns.
+        let apps = {
             RunLoop.main.run(until: .now)
-            outcomes += Cleaner.clean([item], permanently: false, apps: AppInventory.current(), cancel: CancelFlag()) { _, _ in }
-            // Logged after every item, so a run stopped halfway can be put back.
-            guard var next = CleanupRecord(outcomes: outcomes, permanent: false) else { continue }
-            next.agent = true
-            if let record { (next.id, next.date) = (record.id, record.date) }
-            TrashLog.standard.update(next)
-            guard TrashLog.standard.load().contains(where: { $0.id == next.id && $0.items.count == next.items.count }) else {
-                throw Failure(message: "\(item.path) was moved to the Trash, but that couldn't be logged, so undo won't know about it. Stopped there; put it back in Finder if you need it.")
-            }
-            record = next
+            return AppInventory.current()
         }
+        let done = Cleaner.cleanLogged(items, permanently: false, origin: .agent, cancel: CancelFlag(), apps: apps) { _, _ in }
+        if let problem = done.problem { throw Failure(message: problem) }
+        let outcomes = done.outcomes
         // Without Full Disk Access, what macOS hid in a folder that was only
         // partly emptied (it has a note then) would be indexed as gone, and
         // so would the Trash; the app catches up on both from the change log.
@@ -420,11 +412,9 @@ enum AgentCommands {
     @MainActor
     private static func undo() throws -> Undo {
         // Only what was cleaned here: a person's own cleanups are theirs to undo.
-        guard var record = TrashLog.standard.load().last(where: { $0.agent && $0.canPutBack }) else {
+        guard let record = TrashLog.standard.load().last(where: { $0.agent && $0.canPutBack }), let result = PutBack.run(record.id, in: .standard) else {
             throw Failure(message: "No cleanup made from the command line or by an agent is left in the Trash.")
         }
-        let result = PutBack.run(&record)
-        TrashLog.standard.update(record)
         if !result.restored.isEmpty {
             // The items themselves, not the folders around them: those may
             // hold things this process can't read.

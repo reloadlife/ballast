@@ -5,14 +5,18 @@ use crate::index;
 use crate::scan::{IndexTarget, Job, full_scan};
 
 /// A disk of its own: a home folder that's scanned for real.
-struct Disk {
+pub(crate) struct Disk {
     _dir: tempfile::TempDir,
-    root: String,
+    pub root: String,
 }
 
 impl Disk {
-    fn new(files: &[(&str, usize)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+    pub fn new(files: &[(&str, usize)]) -> Self {
+        // Not Linux's /tmp: macOS's rules read that as "/private/tmp".
+        let place = paths::from_native(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap() + "/../../target";
+        let place = if cfg!(target_os = "linux") { place.into() } else { std::env::temp_dir() };
+        std::fs::create_dir_all(&place).unwrap();
+        let dir = tempfile::Builder::new().prefix("ballast-test-").tempdir_in(place).unwrap();
         let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
         for (file, size) in files {
             let path = paths::join(&root, file);
@@ -22,7 +26,8 @@ impl Disk {
         Self { _dir: dir, root }
     }
 
-    fn reader(&self) -> Reader {
+    /// Scans it. Returns the index's path.
+    pub fn index(&self) -> String {
         let target = IndexTarget {
             index: paths::join(&self.root, "x.sqlite"),
             root: self.root.clone(),
@@ -31,8 +36,12 @@ impl Disk {
             excluded: Exclusions::default(),
         };
         full_scan(&target, &Job::default()).unwrap();
+        target.index
+    }
+
+    pub fn reader(&self) -> Reader {
         // Paths in it are real ones, whatever the system.
-        Reader::new(index::open_existing(&target.index).unwrap(), false)
+        Reader::new(index::open_existing(&self.index()).unwrap(), false)
     }
 
     fn list(&self, system: System) -> Vec<Suggestion> {

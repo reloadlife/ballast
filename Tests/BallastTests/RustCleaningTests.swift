@@ -77,7 +77,7 @@ import Testing
                 self.item(place, "repo"),  // needs a look, and was added as safe
                 self.item(place, "repo/file", safety: .caution("look"), included: false),
                 self.item(place, "keep"), self.item(place, "keep/a"), self.item(place, "outer"),
-                self.item(place, "cache", .contents), self.item(place, "loose.txt"), self.item(place, "big", bytes: 5_000),
+                self.item(place, "loose.txt"), self.item(place, "big", bytes: 5_000),
                 self.item(place, "checkout"),
                 self.item(place, "app", .command("true")), self.item(place, "keep", .command("true")),
             ] }
@@ -89,6 +89,56 @@ import Testing
             #expect(rust.left.contains("keep/a") && rust.left.contains("outer/keep/a") && rust.left.contains("repo/.git/HEAD"))
             #expect(!rust.left.contains("app/node_modules") && !rust.left.contains("big"))
         }
+    }
+
+    /// The Rust engine leaves what needs a look, here a repository, where
+    /// the Swift one takes it along. Nothing else differs.
+    @Test(arguments: [true, false]) func emptyingAFolder(permanently: Bool) throws {
+        let chrome = RunningApp(name: "Google Chrome", bundleID: "com.google.Chrome", pid: 1, bundlePath: "/Applications/Google Chrome.app")
+        for apps in [nobody, AppInventory(running: [chrome], installed: [])] {
+            let items = { (place: Place) in [self.item(place, "cache", .contents)] }
+            let swift = try run(.swift, permanently: permanently, apps: apps, items)
+            let rust = try run(.rust, permanently: permanently, apps: apps, items)
+            #expect(rust.left.filter { !$0.hasPrefix("cache/repo") } == swift.left)
+            #expect(rust.left.contains("cache/repo/.git/HEAD"))
+            #expect(rust.outcomes.first?.contains("to look at first") == true)
+            #expect(rust.left.contains("cache/keep/a") && rust.left.contains("cache/pip/http/a") && !rust.left.contains("cache/junk"))
+            #expect(rust.left.contains("cache/Google/Chrome/a") == !apps.running.isEmpty)
+        }
+    }
+
+    /// Logged by the engine itself, read by the app, and put back.
+    @Test func aLoggedCleanupComesBack() throws {
+        for engine in [EngineChoice.swift, .rust] {
+            let place = try Place()
+            defer { place.remove() }
+            let log = TrashLog(url: place.root.appending(path: "trash-log.json"))
+            let done = Cleaner.cleanLogged([item(place, "big"), item(place, "keep")], permanently: false, origin: .agent, log: log,
+                                           protected: [place.path("keep")], cancel: CancelFlag(), engine: engine, apps: { nobody }) { _, _ in }
+            #expect(done.outcomes.map(\.succeeded) == [true, false])
+            #expect(done.problem == nil)
+            let record = try #require(done.record)
+            #expect(record.agent && record.items.map(\.path) == [place.path("big")])
+            #expect(!place.contents.contains("big"))
+            let back = try #require(PutBack.run(record.id, in: log, engine: engine))
+            #expect(back.restored.map(\.from) == [place.path("big")])
+            #expect(back.problems.isEmpty)
+            #expect(place.contents.contains("big/a"))
+            #expect(log.load().first?.wasPutBack == true)
+            #expect(PutBack.run(UUID(), in: log, engine: engine) == nil)
+        }
+    }
+
+    /// What the Rust engine notes about a file in the Trash survives a log
+    /// this one writes.
+    @Test func theMarkSurvives() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let log = TrashLog(url: place.root.appending(path: "trash-log.json"))
+        let text = #"[{"id":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","date":1,"items":[{"path":"/a","moves":[{"from":"/a","to":"/t/a","mark":18446744073709551615}]}]}]"#
+        try Data(text.utf8).write(to: log.url)
+        log.update(try #require(log.load().first))
+        #expect(log.load().first?.items.first?.moves.first?.mark == .max)
     }
 
     /// Reviewed and ticked, a repository may go.

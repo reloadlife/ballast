@@ -157,6 +157,7 @@ fn the_stricter_engine_decides_what_goes() {
     let options = c(&json!({
         "permanently": true, "kept": [home.at("work/cache/keep")], "roots": [], "library": home.at("Library"),
         "staging": home.at("staging"), "stagingThreshold": 1 << 30, "waitSeconds": 10,
+        "lookAgain": false, "log": null,
     }));
     let (facts, items) = (home.facts(), c(&Value::Array(items)));
     let app = App::default();
@@ -171,7 +172,7 @@ fn the_stricter_engine_decides_what_goes() {
     let done =
         ask(|out, e| unsafe { ballast_clean(facts.as_ptr(), items.as_ptr(), options.as_ptr(), &cleaning, out, e) })
             .unwrap();
-    let done: Vec<(i64, &str)> = done
+    let done: Vec<(i64, &str)> = done["outcomes"]
         .as_array()
         .unwrap()
         .iter()
@@ -256,5 +257,38 @@ fn an_index_answers_questions() {
         assert_eq!(ask(json!({"ask": "largeFiles"})), Value::Null);
         assert_eq!(ask(json!({"ask": "locked", "permissionsOnly": false})), json!([]));
         ballast_reader_close(reader);
+    }
+}
+
+#[test]
+fn a_logged_cleanup_can_be_put_back() {
+    let home = Home::new();
+    // In no system's way: the real Trash gets it, and gives it back.
+    home.write("projects/ballast ffi test/file");
+    let items = c(&json!([{"name": "x", "path": home.at("projects/ballast ffi test"), "bytes": 1,
+        "action": {"type": "remove"}, "isDirectory": true, "level": "safe", "reason": "", "included": true}]));
+    let log = home.at("trash-log.json");
+    let options = c(&json!({
+        "permanently": false, "kept": [], "roots": [], "library": home.at("Library"), "staging": home.at("staging"),
+        "stagingThreshold": 1 << 30, "waitSeconds": 1, "lookAgain": false, "log": {"path": log, "origin": "agent"},
+    }));
+    let app = App::default();
+    let context = (&raw const app).cast_mut().cast();
+    let cleaning = BallastCleaning { context, next: None, finished: None, judge: Some(judge), cancel: null() };
+    let facts = home.facts();
+    // SAFETY: every pointer outlives the calls.
+    unsafe {
+        let done =
+            ask(|out, e| ballast_clean(facts.as_ptr(), items.as_ptr(), options.as_ptr(), &cleaning, out, e)).unwrap();
+        assert_eq!((&done["outcomes"][0]["error"], &done["problem"]), (&Value::Null, &Value::Null));
+        assert!(!home.has("projects/ballast ffi test"));
+        let (log, record) = (CString::new(log).unwrap(), CString::new(done["record"].as_str().unwrap()).unwrap());
+        let back = ask(|out, e| ballast_put_back(log.as_ptr(), record.as_ptr(), out, e)).unwrap();
+        assert_eq!((back["restored"].as_array().unwrap().len(), &back["problems"]), (1, &json!([])));
+        assert!(home.has("projects/ballast ffi test/file"));
+        // Noted in the log: there's nothing left to put back.
+        let again = ask(|out, e| ballast_put_back(log.as_ptr(), record.as_ptr(), out, e)).unwrap();
+        assert_eq!(again["restored"], json!([]));
+        assert!(ask(|out, e| ballast_put_back(log.as_ptr(), c"none".as_ptr(), out, e)).is_err());
     }
 }

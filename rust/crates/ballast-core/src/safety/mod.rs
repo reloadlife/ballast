@@ -30,7 +30,7 @@ use crate::volumes::DriveFacts;
 
 pub use bundles::{LibraryBundle, held_library_bundle, library_bundle};
 pub use macos::is_system_owned;
-pub use versions::newer_sibling;
+pub use versions::{newer as newer_version, newer_sibling};
 
 /// How risky removing something is. The stricter one wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

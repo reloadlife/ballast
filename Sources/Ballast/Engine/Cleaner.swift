@@ -169,7 +169,7 @@ enum Cleaner {
             return RustEngine.clean(
                 items, permanently: permanently, apps: apps, protected: protected, kept: kept, locations: locations,
                 stagingThreshold: stagingThreshold, stagingRoot: stagingRoot, temporaryDirectory: temporaryDirectory,
-                cancel: cancel, progress: progress)
+                log: nil, cancel: cancel, progress: progress).outcomes
         }
         let run = Run(cancel: cancel, purge: Purge(root: stagingRoot), stagingThreshold: permanently ? stagingThreshold : .max)
         // What a crash or quit left behind last time.
@@ -200,6 +200,53 @@ enum Cleaner {
             if let extra { outcome.note = [outcome.note, extra].compactMap { $0 }.joined(separator: ". ") }
             return outcome
         }
+    }
+
+    struct Logged: Sendable {
+        var outcomes: [CleanOutcome] = []
+        /// What the log has about it; nil when nothing was cleaned.
+        var record: CleanupRecord?
+        /// Why it stopped early: something was cleaned that couldn't be logged.
+        var problem: String?
+    }
+
+    /// Who asked for a cleanup.
+    enum Origin: String, Sendable { case person, agent }
+
+    /// Cleans, and logs it before anything else can fail, so whatever
+    /// reached the Trash can always be put back, even if Ballast quits
+    /// halfway through. `apps` is asked again for each item where one can
+    /// open meanwhile.
+    static func cleanLogged(
+        _ items: [PlanItem], permanently: Bool, origin: Origin, log: TrashLog = .standard,
+        protected: [String] = Preferences.current.protectedFolders, cancel: CancelFlag,
+        engine: EngineChoice = .current(.cleaning), apps: () -> AppInventory, progress: (Int, PlanItem) -> Void
+    ) -> Logged {
+        if engine == .rust {
+            return RustEngine.clean(
+                items, permanently: permanently, apps: apps(), protected: protected, kept: Catalog.keptWhenEmptying,
+                locations: .standard, stagingThreshold: stagingThreshold, stagingRoot: stagingRoot,
+                temporaryDirectory: TemporarySuggestions.userTemporaryDirectory, log: (log, origin), cancel: cancel,
+                progress: progress)
+        }
+        var done = Logged()
+        for (index, item) in items.enumerated() {
+            if cancel.isSet { break }
+            progress(index, item)
+            done.outcomes += clean([item], permanently: permanently, apps: apps(), protected: protected, cancel: cancel,
+                                   engine: .swift) { _, _ in }
+            guard var next = CleanupRecord(outcomes: done.outcomes, permanent: permanently) else { continue }
+            next.agent = origin == .agent
+            if let record = done.record { (next.id, next.date) = (record.id, record.date) }
+            log.update(next)
+            done.record = next
+            // Nobody is watching an agent: it can't go on past a failure.
+            if origin == .agent, !log.load().contains(where: { $0.id == next.id && $0.items.count == next.items.count }) {
+                done.problem = "\(item.path) was moved to the Trash, but that couldn't be logged, so undo won't know about it. Stopped there; put it back in Finder if you need it."
+                break
+            }
+        }
+        return done
     }
 
     struct Failure: LocalizedError {

@@ -153,8 +153,17 @@ extension RustEngine {
 
     private static let disagreements = OSAllocatedUnfairLock(initialState: ())
 
-    /// How two verdicts differ, or nil.
+    /// Reasons only the Rust rules have. The Swift engine stays as it is
+    /// until it's gone; these make things stricter, never looser.
+    static let onlyInRust = [
+        "Your IDE's Local History", "Holds an IDE's Local History",
+        "Logs. Most can go, but some programs, chats above all",
+    ]
+
+    /// How two verdicts differ, or nil. Stricter in Rust for one of
+    /// `onlyInRust` is meant to be.
     static func difference(_ swift: Safety, _ rust: Safety) -> String? {
+        if onlyInRust.contains(where: rust.reason.hasPrefix), swift.stricter(rust) == rust { return nil }
         if swift.level == rust.level, swift.reason == rust.reason, swift.app?.bundleID == rust.app?.bundleID { return nil }
         return "Swift says \(swift.level) (\(swift.reason)), Rust says \(rust.level) (\(rust.reason))"
     }
@@ -176,6 +185,16 @@ extension RustEngine {
         let library, staging: String
         let stagingThreshold: Int64
         let waitSeconds: Double
+        let lookAgain: Bool
+        let log: Log?
+
+        struct Log: Encodable { let path, origin: String }
+    }
+
+    private struct AnswerJSON: Decodable {
+        let outcomes: [OutcomeJSON]
+        let record: String?
+        let problem: String?
     }
 
     private struct OutcomeJSON: Decodable {
@@ -203,11 +222,13 @@ extension RustEngine {
 
     /// `Cleaner.clean`, done by the Rust engine. The Swift rules are asked
     /// before each item and before each thing inside a folder being emptied.
+    /// With `log` it's logged while it happens, and open apps are looked for
+    /// again before each item.
     static func clean(
         _ items: [PlanItem], permanently: Bool, apps: AppInventory, protected: [String], kept: [String],
         locations: AppLocations, stagingThreshold: Int64, stagingRoot: String, temporaryDirectory: String,
-        cancel: CancelFlag, progress: (Int, PlanItem) -> Void
-    ) -> [CleanOutcome] {
+        log: (TrashLog, Cleaner.Origin)?, cancel: CancelFlag, progress: (Int, PlanItem) -> Void
+    ) -> Cleaner.Logged {
         func judge(_ index: Int?, _ path: String, _ isDirectory: Bool, _ mindsProtection: Bool) -> Safety {
             guard let index else {
                 return SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: mindsProtection ? protected : [],
@@ -230,16 +251,22 @@ extension RustEngine {
             }
         }
 
+        func record(_ id: String?) -> CleanupRecord? {
+            guard let log, let id = id.flatMap(UUID.init(uuidString:)) else { return nil }
+            return log.0.load().last { $0.id == id }
+        }
+
         var finished: [OutcomeJSON] = []
         do {
             let options = OptionsJSON(permanently: permanently, kept: kept, roots: locations.roots, library: locations.library,
-                                      staging: stagingRoot, stagingThreshold: stagingThreshold, waitSeconds: 10)
+                                      staging: stagingRoot, stagingThreshold: stagingThreshold, waitSeconds: 10,
+                                      lookAgain: log != nil, log: log.map { .init(path: $0.0.url.path, origin: $0.1.rawValue) })
             let list = items.map {
                 ItemJSON(name: $0.name, path: $0.path, bytes: $0.bytes, action: ActionJSON($0.action), isDirectory: $0.isDirectory,
                          level: $0.safety.level.engineName, reason: $0.safety.reason, included: $0.included)
             }
             // The library is done with both once the call returns.
-            return outcomes(try withoutActuallyEscaping(progress) { progress in
+            let answer = try withoutActuallyEscaping(progress) { progress in
                 let overseer = Overseer(next: { progress($0, items[$0]) }, judge: judge)
                 defer { finished = overseer.finished }
                 var cleaning = BallastCleaning(
@@ -262,16 +289,35 @@ extension RustEngine {
                     },
                     cancel: cancel.rust.handle)
                 return try withExtendedLifetime((overseer, cancel)) {
-                    try ask([OutcomeJSON].self) {
+                    try ask(AnswerJSON.self) {
                         ballast_clean(try json(Rules.Facts(apps: apps, protected: protected, temporaryDirectory: temporaryDirectory)),
                                       try json(list), try json(options), &cleaning, $0, $1)
                     }
                 }
-            })
+            }
+            return Cleaner.Logged(outcomes: outcomes(answer.outcomes), record: record(answer.record), problem: answer.problem)
         } catch {
             ScanEngine.log.error("Cleaning with the Rust engine failed: \(error.localizedDescription, privacy: .public)")
             let left = items.indices.filter { index in items[index].isReady && !finished.contains { $0.item == index } }
-            return outcomes(finished) + left.map { CleanOutcome(item: items[$0], error: error.localizedDescription) }
+            let all = outcomes(finished) + left.map { CleanOutcome(item: items[$0], error: error.localizedDescription) }
+            return Cleaner.Logged(outcomes: all, problem: error.localizedDescription)
+        }
+    }
+}
+
+extension RustEngine {
+    /// `PutBack.run`, by the engine that knows what it put there.
+    static func putBack(_ id: UUID, in log: TrashLog) -> PutBack.Result {
+        struct Answer: Decodable {
+            let restored: [OutcomeJSON.Move]
+            let problems: [String]
+        }
+        do {
+            let answer = try ask(Answer.self) { ballast_put_back(log.url.path, id.uuidString, $0, $1) }
+            return PutBack.Result(restored: answer.restored.map { TrashMove(from: $0.from, to: $0.to, restored: true) },
+                                  problems: answer.problems)
+        } catch {
+            return PutBack.Result(problems: [error.localizedDescription])
         }
     }
 }

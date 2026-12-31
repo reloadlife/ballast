@@ -379,3 +379,13 @@ fn plans_drop_what_a_recursive_recheck_covers() {
     assert_eq!(plan(&changes, &target), (vec![drive.path("a")], vec![drive.path("ab")]));
     assert_eq!(filter(&target, "/elsewhere"), None);
 }
+
+#[test]
+fn updates_wait_for_age_or_a_big_change() {
+    let (minute, gb) = (60, 1 << 30);
+    for (age, change, expected) in
+        [(1, 10 * gb, false), (10, gb / 10, false), (10, -2 * gb, true), (10, 2 * gb, true), (45, 0, true)]
+    {
+        assert_eq!(is_update_due(age * minute, change), expected, "{age} {change}");
+    }
+}

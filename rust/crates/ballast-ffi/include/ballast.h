@@ -143,11 +143,19 @@ typedef struct {
 // `items` is a JSON array of {"name", "path", "bytes", "action",
 // "isDirectory", "level", "reason", "included"}. `options` is {"permanently",
 // "kept": [paths], "roots": [app folders], "library", "staging",
-// "stagingThreshold", "waitSeconds"}. `outcomes` is an array of {"item",
-// "error", "note", "moves": [{"from", "to"}]}, in order, without the items
-// that weren't ready.
+// "stagingThreshold", "waitSeconds", "lookAgain", "log": {"path", "origin":
+// "person" | "auto" | "agent"} or null}. With a log it's written while things
+// happen, so they can be put back even if the process ends halfway.
+// `outcomes` is {"outcomes": [{"item", "error", "note", "moves": [{"from",
+// "to"}]}], "record": its id in the log, "problem": why the log stopped it},
+// in order, without the items that weren't ready.
 int32_t ballast_clean(const char *facts, const char *items, const char *options, const BallastCleaning *cleaning,
                       char **outcomes, char **error);
+
+// Moves what a logged cleanup put in the Trash back where it was, and notes
+// it in the log. Nothing is overwritten. `result` is {"restored": [{"from",
+// "to"}], "problems": [a sentence for each that didn't come back]}.
+int32_t ballast_put_back(const char *log, const char *record, char **result, char **error);
 
 #ifdef __cplusplus
 }

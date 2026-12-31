@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
-use ballast_core::catalog::Catalog;
+use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
 use ballast_core::history::{Origin, TrashLog};
-use ballast_core::locks::FileLock;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
 use ballast_core::scan::{self, Job};
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::{Error, Result, format, paths, platform, readings, status, trash};
+use ballast_core::{Error, Result, autoclean, format, paths, platform, readings, status, trash};
 use serde::Serialize;
 
 use super::{Session, absolute, person, scan::refresh_status};
@@ -106,7 +105,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     }
     let (lines, next) = if options.yes {
         // Never beside an auto-clean, or another of these.
-        let lock = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))?;
+        let lock = autoclean::run_lock()?;
         let Some(_lock) = lock else {
             return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
         };
@@ -147,21 +146,32 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     })
 }
 
-/// A person at a terminal decides about each item: what needs a look, a
-/// tool's own command, the Trash itself. What's blocked or in use still can't
-/// go, and everything is checked again right before it does.
+/// What was asked for, from the list: what needs a look, a tool's own
+/// command, the Trash itself.
 fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Session) -> Result<()> {
     person::required()?;
     let mut items: Vec<PlanItem> = Vec::new();
     for path in asked {
-        let Some(suggestion) = list.iter().find(|s| s.item.path == *path) else {
-            println!("Not on Ballast's list: {path}");
-            continue;
-        };
-        let mut item = suggestion.item.clone();
+        match list.iter().find(|s| s.item.path == *path) {
+            Some(suggestion) => items.push(suggestion.item.clone()),
+            None => println!("Not on Ballast's list: {path}"),
+        }
+    }
+    decide(items, permanently, session)
+}
+
+/// A person at a terminal decides about each item. What's blocked or in use
+/// still can't go, and everything is checked again right before it does.
+pub(super) fn decide(candidates: Vec<PlanItem>, permanently: bool, session: &Session) -> Result<()> {
+    person::required()?;
+    let mut items: Vec<PlanItem> = Vec::new();
+    for mut item in candidates {
         println!("\n{}  {}\n{}\n{}", format::bytes(item.bytes), item.path, item.safety.reason, item.action.summary());
         if item.safety.stops() || items.iter().any(|i| i.path == item.path) {
             continue;
+        }
+        if let CleanAction::Uninstall { data, .. } = &item.action {
+            data.iter().for_each(|path| println!("  with {path}"));
         }
         let forever = item.action.is_always_permanent() || (permanently && !item.action.is_always_trashed());
         let agreed =
@@ -175,7 +185,7 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
         println!("Nothing was changed.");
         return Ok(());
     }
-    let Some(_lock) = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))? else {
+    let Some(_lock) = autoclean::run_lock()? else {
         return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
     };
     let before = status::capacity().map(|c| c.free);
@@ -183,7 +193,10 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
         let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
         println!("{}: {result}", outcome.item.path);
     }
-    refresh_status(session)?;
+    // An app or an installer can go before the first scan.
+    if paths::exists(&paths::index()) {
+        refresh_status(session)?;
+    }
     if let (Some(before), Some(after)) = (before, status::capacity().map(|c| c.free)) {
         let freed = (after - before).max(0);
         readings::record(after, Some(freed))?;
@@ -197,6 +210,12 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
     let mut cleaner = Cleaner::current(&session.preferences);
     cleaner.permanently = permanently;
     let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
+    index_catches_up(&outcomes, session);
+    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
+}
+
+/// Measures again what a cleanup touched.
+pub(super) fn index_catches_up(outcomes: &[Outcome], session: &Session) {
     // What macOS hid in a partly emptied folder would be indexed as gone.
     let full = platform::has_full_disk_access();
     let mut touched: Vec<String> = outcomes
@@ -204,17 +223,19 @@ fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Sessio
         .filter(|o| (o.succeeded() || !o.moves.is_empty()) && (full || o.note.is_none()))
         .map(|o| o.item.path.clone())
         .collect();
+    // An app's data was in other folders.
+    let with_apps = outcomes.iter().filter(|o| o.item.action.is_always_trashed());
+    touched.extend(with_apps.flat_map(|o| &o.moves).map(|m| m.from.clone()));
     if full && !touched.is_empty() {
         touched.push(trash::home());
     }
     // The index catches up later when this fails; the cleanup still stands.
     scan::remeasure(&touched, &[], &session.preferences, &Job::default());
-    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
 }
 
 #[cfg(test)]
 mod tests {
-    use ballast_core::catalog::{Category, CleanAction, Found, Target};
+    use ballast_core::catalog::{Category, Found, Target};
     use ballast_core::reclaim::Reclaim;
     use ballast_core::safety::Safety;
     use ballast_core::system::System;

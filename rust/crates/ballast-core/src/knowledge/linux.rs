@@ -61,6 +61,7 @@ pub(super) fn entries() -> Vec<Entry> {
         ("spotify.config", "Spotify", ".config/spotify", &["spotify"]),
         ("teams", "Teams", ".config/teams-for-linux", &["teams-for-linux"]),
         ("claude.desktop", "Claude", ".config/Claude", &["claude-desktop", "Claude"]),
+        ("t3code.v2", "T3 Code", ".config/t3code-v2", &["t3code", "T3 Code"]),
     ] {
         all.extend(electron(id, app, root, owners));
     }
@@ -277,6 +278,20 @@ pub(super) fn entries() -> Vec<Entry> {
             "Android/Sdk/system-images",
             Download,
             "Android versions for the emulator. The SDK Manager downloads one again.",
+        ),
+        review(
+            "android.ndk",
+            "Android NDK version",
+            "Android/Sdk/ndk/*",
+            Download,
+            "Projects can ask for one exact version. The SDK Manager downloads it again.",
+        ),
+        review(
+            "android.build-tools",
+            "Android build-tools version",
+            "Android/Sdk/build-tools/*",
+            Download,
+            "Projects can ask for one exact version. The SDK Manager downloads it again.",
         ),
         protected(
             "podman.storage",

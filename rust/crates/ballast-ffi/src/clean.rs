@@ -4,13 +4,15 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use ballast_core::Error;
 use ballast_core::apps::Locations;
 use ballast_core::cleaner::{self, Cleaner, PlanItem};
+use ballast_core::history::{Origin, TrashLog};
 use ballast_core::reclaim::Reclaim;
 use ballast_core::safety::{Level, Safety};
 use serde::{Deserialize, Serialize};
 
-use crate::boundary::{bad_argument, ballast_string_free, call, give, json, put};
+use crate::boundary::{bad_argument, ballast_string_free, call, give, json, put, text};
 use crate::job::BallastCancel;
 use crate::rules::{Action, Facts};
 
@@ -109,12 +111,49 @@ struct Options {
     staging_threshold: i64,
     /// For deletes going on in the background.
     wait_seconds: f64,
+    /// Look for open apps again before each item.
+    look_again: bool,
+    /// Where to write it down as it happens; None when the app does.
+    log: Option<Log>,
+}
+
+#[derive(Deserialize)]
+struct Log {
+    path: String,
+    origin: By,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum By {
+    Person,
+    Auto,
+    Agent,
+}
+
+impl From<By> for Origin {
+    fn from(by: By) -> Self {
+        match by {
+            By::Person => Self::Person,
+            By::Auto => Self::Auto,
+            By::Agent => Self::Agent,
+        }
+    }
 }
 
 #[derive(Serialize)]
 struct Moved<'a> {
     from: &'a str,
     to: &'a str,
+}
+
+#[derive(Serialize)]
+struct Answer<'a> {
+    outcomes: Vec<Outcome<'a>>,
+    /// The log's record of it.
+    record: Option<String>,
+    /// Why it stopped: the log couldn't be written.
+    problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -172,12 +211,13 @@ pub unsafe extern "C" fn ballast_clean(
             cleaner.staging_threshold = options.staging_threshold;
             cleaner.wait = Some(Duration::try_from_secs_f64(options.wait_seconds).unwrap_or_default());
             cleaner.cancel = cleaning.cancel.as_ref().map(|c| c.0.clone()).unwrap_or_default();
-            cleaner.refuse = Some(Box::new(|item| {
+            cleaner.look_again = options.look_again;
+            cleaner.check = Some(Box::new(|item| {
                 let now = app.judge(current() as i64, &item.path, item.is_directory, true);
                 let needs_review = now.level == Level::Caution && item.safety.level != Level::Caution;
-                (now.stops() || needs_review).then_some(now.reason)
+                if now.stops() || needs_review { Err(now.reason) } else { Ok(()) }
             }));
-            let done = cleaner.clean(&items, |_, outcome| {
+            let each = |_: &PlanItem, outcome: Option<&cleaner::Outcome>| {
                 let Some(outcome) = outcome else {
                     started.fetch_add(1, Ordering::Relaxed);
                     if let Some(next) = cleaning.next {
@@ -190,10 +230,51 @@ pub unsafe extern "C" fn ballast_clean(
                     finished(cleaning.context, outcome);
                     ballast_string_free(outcome);
                 }
-            });
-            let done: Vec<Outcome> =
+            };
+            let (done, problem) = match &options.log {
+                Some(log) => cleaner.clean_logged(&items, log.origin.into(), &TrashLog::at(&log.path), each),
+                None => (cleaner.clean(&items, each), None),
+            };
+            let outcomes_done: Vec<Outcome> =
                 done.iter().zip(&ready).map(|(outcome, item)| Outcome::new(*item, outcome)).collect();
-            put(outcomes, give(serde_json::to_string(&done).expect("plain values")));
+            let answer = Answer { outcomes: outcomes_done, record: cleaner.recorded.clone(), problem };
+            put(outcomes, give(serde_json::to_string(&answer).expect("plain values")));
+            Ok(())
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct PutBack<'a> {
+    restored: Vec<Moved<'a>>,
+    problems: Vec<String>,
+}
+
+/// # Safety
+/// See the header.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ballast_put_back(
+    log: *const c_char,
+    record: *const c_char,
+    result: *mut *mut c_char,
+    error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: as the caller promises.
+    unsafe {
+        call(error, || {
+            let (log, id) = (TrashLog::at(text(log, "log")?), text(record, "record")?);
+            if result.is_null() {
+                return Err(bad_argument("result is missing"));
+            }
+            let record = log.load().into_iter().find(|r| r.id == id);
+            let mut record = record.ok_or_else(|| Error::other("That cleanup is no longer in the log."))?;
+            let (restored, mut problems) = record.put_back();
+            // What came back is back, whether or not the log can say so.
+            if let Err(error) = log.mark_restored(id, &restored) {
+                problems.push(format!("The cleanup log couldn't be updated: {error}"));
+            }
+            let restored = restored.iter().map(|m| Moved { from: &m.from, to: &m.to }).collect();
+            put(result, give(serde_json::to_string(&PutBack { restored, problems }).expect("plain values")));
             Ok(())
         })
     }
