@@ -209,3 +209,12 @@ fn mount_point(path: &str) -> Option<String> {
         CStr::from_ptr(fs.assume_init_ref().f_mntonname.as_ptr()).to_str().ok().map(str::to_owned)
     }
 }
+
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
+}
+
+pub fn release_freed_memory() {
+    // SAFETY: no zone means all of them, and no goal as much as there is.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}

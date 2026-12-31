@@ -240,12 +240,14 @@ fn build(target: &IndexTarget, building: &str, job: &Job) -> Result<usize> {
     )?;
     db.exec("COMMIT")?;
     target.check_still_mounted()?;
+    crate::platform::release_freed_memory();
     (job.report)(ScanStatus::titled("Saving index"));
     db.create_indexes()?;
     save_checkpoint(&db, target, start_event)?;
     db.set_meta(LARGE_FILES_KEY, &LARGE_FILE_THRESHOLD.to_string())?;
     target.check_still_mounted()?;
     db.close()?;
+    crate::platform::release_freed_memory();
     publish(building, &target.index)?;
     Ok(folders)
 }
