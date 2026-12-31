@@ -170,7 +170,7 @@ impl Run {
         if let (Some(mut pipe), Some(input)) = (child.stdin.take(), self.input.clone()) {
             // Fails when the tool stops reading, which its status then says.
             std::thread::spawn(move || {
-                system::survive_closed_pipes();
+                system::survive_closing(&pipe);
                 pipe.write_all(&input)
             });
         }
@@ -260,7 +260,7 @@ fn collect(pipe: &Receiver<Vec<u8>>, deadline: Instant) -> Vec<u8> {
 #[cfg(unix)]
 mod system {
     use std::os::unix::process::CommandExt;
-    use std::process::{Child, Command};
+    use std::process::{Child, ChildStdin, Command};
 
     pub fn pass(command: &mut Command, arguments: &[String], _is_shell: bool) {
         command.args(arguments);
@@ -280,13 +280,22 @@ mod system {
         }
     }
 
-    /// For the calling thread: writing to a tool that stopped reading is an
-    /// error then, instead of the end of this process. The command line
-    /// lets SIGPIPE end it, for `ballast list | head`.
-    pub fn survive_closed_pipes() {
+    /// Writing to a tool that stopped reading is an error then, instead of
+    /// the end of this process. The command line lets SIGPIPE end it, for
+    /// `ballast list | head`. Call it on the thread that writes.
+    pub fn survive_closing(pipe: &ChildStdin) {
+        // macOS sends the signal to the whole process, so a thread can't
+        // keep it off, but a pipe can.
+        #[cfg(target_os = "macos")]
+        // SAFETY: the pipe is open for as long as it's borrowed.
+        unsafe {
+            libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(pipe), libc::F_SETNOSIGPIPE, 1);
+        }
+        #[cfg(not(target_os = "macos"))]
         // SAFETY: the set is initialized before use, and only this thread's
         // mask changes.
         unsafe {
+            let _ = pipe;
             let mut set = std::mem::zeroed();
             libc::sigemptyset(&mut set);
             libc::sigaddset(&mut set, libc::SIGPIPE);
@@ -304,12 +313,12 @@ mod system {
 #[cfg(windows)]
 mod system {
     use std::os::windows::process::CommandExt;
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, ChildStdin, Command, Stdio};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
-    pub fn survive_closed_pipes() {}
+    pub fn survive_closing(_pipe: &ChildStdin) {}
 
     /// cmd takes the line between the outer quotes as it is; the usual
     /// escaping would turn the quotes inside it into `\"`.
