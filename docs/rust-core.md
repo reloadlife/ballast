@@ -36,6 +36,7 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
+| `snapshots`, `disk_images` | Time Machine's local snapshots and mounted images, on macOS |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `autoclean`, `low_space`, `schedule`, `notify` | What runs with nobody watching: rules for unused build folders, the free-space warning, and the system's scheduler starting them |
 | `admin_scan` | Measuring folders locked by permissions, as administrator |
@@ -70,7 +71,7 @@ Rules for changing it:
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.
 - **Commands for a repository or a model server that names a program or another computer aren't offered**: Git LFS where the repository's own settings start one, `ollama rm` with a remote `OLLAMA_HOST`.
 - **When an app was installed** is taken from when its folder last changed on this disk, not from Finder's "Date Added". It's never earlier, so an app isn't called unused too soon.
-- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
+- **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs).
 - **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
 - **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
 - **Growth writes only sizes that changed**, not the whole day's list again.

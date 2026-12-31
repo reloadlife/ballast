@@ -6,6 +6,7 @@ mod clean;
 mod disks;
 mod drive;
 mod duplicates;
+mod eject;
 mod explain;
 mod export;
 mod folder;
@@ -27,6 +28,7 @@ mod search;
 mod settings;
 mod status;
 mod system_data;
+mod thin_snapshots;
 mod undo;
 mod uninstall;
 
@@ -86,6 +88,10 @@ pub enum Command {
     Media(media::Options),
     /// What "System Data" is made of
     SystemData,
+    /// Remove Time Machine's local snapshots, at a terminal (macOS)
+    ThinSnapshots,
+    /// Eject a mounted disk image, at a terminal (macOS)
+    Eject(eject::Options),
     /// Deleted files programs still have open, which keeps their space taken
     OpenDeleted,
     /// The last cleanups, and which can be put back
@@ -127,6 +133,8 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Installers(options) => installers::run(&options, output),
         Command::Media(options) => media::run(&options, output),
         Command::SystemData => system_data::run(output),
+        Command::ThinSnapshots => thin_snapshots::run(),
+        Command::Eject(options) => eject::run(&options),
         Command::OpenDeleted => open_deleted::run(output),
         Command::History => history::run(output),
         Command::PutBack(options) => put_back::run(&options),

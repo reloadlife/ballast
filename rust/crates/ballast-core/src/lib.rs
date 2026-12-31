@@ -42,6 +42,7 @@ pub mod safety;
 pub mod scan;
 pub mod schedule;
 pub mod sharing;
+pub mod snapshots;
 pub mod status;
 pub mod storage;
 pub mod suggestions;
