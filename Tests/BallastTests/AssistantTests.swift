@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import Ballast
 
@@ -89,5 +90,30 @@ import Testing
         #expect(wrong.count <= 3, "\(wrong)")
         print("GUESS", await Assistant.guess(path: "~/Library/Application Support/Figma", contents: ["Cache", "DesktopProfile", "Fonts"]) ?? "nil")
         print("GUESS", await Assistant.guess(path: "~/xq12", contents: ["a", "b"]) ?? "nil")
+    }
+
+    /// Types into the real field, presses Return and waits for the answer.
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["BALLAST_LIVE_MODEL"] != nil && Assistant.isAvailable))
+    func liveField() async throws {
+        let host = NSHostingView(rootView: AskSection(model: AppModel(), go: { _ in }, explore: { _ in }).frame(width: 860).padding(24).background(Theme.water))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 908, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        try await Task.sleep(for: .milliseconds(300))
+        func find(_ view: NSView) -> NSTextField? { (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(find).first }
+        let field = try #require(find(host))
+        #expect(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("why is my mac so slow", replacementRange: NSRange(location: 0, length: 0))
+        editor.insertNewline(nil)
+        let empty = host.fittingSize.height
+        for _ in 0..<40 where host.fittingSize.height <= empty { try await Task.sleep(for: .milliseconds(250)) }
+        #expect(host.fittingSize.height > empty, "an answer opened under the field")
+        if let folder = ComponentSnapshots.folder {
+            window.setContentSize(host.fittingSize)
+            try await Task.sleep(for: .milliseconds(500))
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("ask-live.png"))
+        }
     }
 }
