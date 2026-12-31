@@ -1,6 +1,7 @@
 use std::os::windows::ffi::OsStrExt;
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::TOKEN_QUERY;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
 };
@@ -10,10 +11,29 @@ use windows_sys::Win32::System::Ioctl::{
     StorageDeviceSeekPenaltyProperty,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass, SetThreadPriority,
-    THREAD_MODE_BACKGROUND_BEGIN,
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass,
+    SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
 };
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
+
+pub(super) fn home_from_user_database() -> Option<String> {
+    let mut token = std::ptr::null_mut();
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    // SAFETY: the token is closed right after its only use, and `length` is
+    // the buffer's. It counts the ending zero.
+    let found = unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let found = GetUserProfileDirectoryW(token, path.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(token);
+        found
+    };
+    let path = path.get(..(length as usize).checked_sub(1)?)?;
+    found.then(|| String::from_utf16(path).ok()).flatten().filter(|p| !p.is_empty())
+}
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()

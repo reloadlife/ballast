@@ -76,7 +76,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn path() -> String {
-        join(paths::support_dir(), "autoclean.json")
+        join(&paths::settings_dir(), "autoclean.json")
     }
 
     /// The saved rules; all off when there are none yet. A file that can't

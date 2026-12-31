@@ -82,6 +82,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 ## Differences from the Swift engine
 
 - **Hard links.** Swift counts a file with several names in whichever folder it reaches first. Here it's always the first in path order, so a scan gives the same answer every time. Totals are equal; single folders can differ.
+- **Protected folders and auto-clean's rules stay in one place** under the home folder on Linux and Windows. `XDG_DATA_HOME` and `LOCALAPPDATA` move everything else, not these, and the account's own protected folders always count too, even in a trial. `auto-clean run --scheduled` only follows the account's own rules.
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
