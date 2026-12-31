@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import Ballast
 
-/// A real iPhone on the cable, read only: nothing is ever deleted here.
-/// `BALLAST_LIVE_PHONE=1 swift test --filter PhoneLiveTests`, unlocked.
+/// A real phone on the cable, read only: nothing is ever deleted here.
+/// `BALLAST_LIVE_PHONE=1 swift test --filter PhoneLiveTests`, unlocked;
+/// `BALLAST_LIVE_PHONE=android` waits for a phone that isn't Apple's (in PTP).
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["BALLAST_LIVE_PHONE"] != nil)) struct PhoneLiveTests {
     @Test func readsAndCopiesOne() async throws {
         setvbuf(stdout, nil, _IOLBF, 0)
@@ -19,13 +20,20 @@ import Testing
         }
         browser.start()
         // Long enough for someone to pick the phone up and unlock it.
+        let wantsAndroid = ProcessInfo.processInfo.environment["BALLAST_LIVE_PHONE"] == "android"
         for _ in 0..<2000 {
+            if wantsAndroid, browser.phone?.isApple != false {
+                if let android = browser.phones.first(where: { !$0.isApple }) { browser.choose(android.id) }
+                try await Task.sleep(for: .milliseconds(250))
+                continue
+            }
             if case .ready = last { break }
             if case .failed = last { break }
             try await Task.sleep(for: .milliseconds(250))
         }
         print("PHONE states", seen, last == .none ? "nothing found" : "")
-        let phone = try #require(browser.phone, "no iPhone or iPad found")
+        let phone = try #require(browser.phone, "no phone found")
+        if wantsAndroid { try #require(!phone.isApple, "only an Apple device found") }
         guard case .ready = last else {
             Issue.record("not ready: \(seen)")
             return

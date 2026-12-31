@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// An iPhone or iPad on the cable: its largest videos, screenshots and
-/// burst leftovers, to copy to the Mac, move there or delete. And what
-/// iPhones leave behind on this Mac.
+/// A phone on the cable: its largest videos, screenshots, burst leftovers
+/// and the rest, to copy to the Mac, move there or delete. And what iPhones
+/// leave behind on this Mac.
 struct PhoneView: View {
     let phone: PhoneModel
     /// Backups and downloads on this Mac, largest first.
@@ -23,22 +23,32 @@ struct PhoneView: View {
         }
         .onAppear { phone.beginViewing() }
         .onDisappear { phone.endViewing() }
-        .confirmationDialog("Delete \(count(phone.ticked.count)) from \(phone.status.name ?? "iPhone")?", isPresented: $confirmingDelete) {
-            Button("Delete from \(phone.status.name ?? "iPhone")", role: .destructive) { phone.delete() }
+        .confirmationDialog("Delete \(count(phone.ticked.count)) from \(phone.status.name ?? "the phone")?", isPresented: $confirmingDelete) {
+            Button("Delete from \(phone.status.name ?? "the phone")", role: .destructive) { phone.delete() }
         } message: {
-            Text("This frees \(tickedBytes.bytes) on the phone. They don't go to this Mac's Trash and may not be in Recently Deleted, so Ballast can't bring them back. To keep them, use Move to Mac.")
+            Text("This frees \(tickedBytes.bytes) on the phone. They don't go to this Mac's Trash and may not be in \(phone.isApple ? "Recently Deleted" : "the phone's own trash"), so Ballast can't bring them back. To keep them, use Move to Mac.")
         }
     }
 
     /// Without its scroll view, which snapshots can't render.
     var content: some View {
         VStack(alignment: .leading, spacing: Theme.Space.section) {
+            if phone.phones.count > 1 {
+                Picker("Phone", selection: Binding { phone.chosen } set: { if let id = $0 { phone.choose(id) } }) {
+                    ForEach(phone.phones, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .tint(Theme.control)
+                .disabled(phone.activity != nil)
+            }
             switch phone.status {
             case .none:
-                EmptyChart(symbol: "cable.connector", title: "Connect an iPhone with a cable",
-                           message: "Ballast shows its largest videos, screenshots and burst leftovers. Unlock it, and tap Trust if it asks. An iPad works too.")
+                EmptyChart(symbol: "cable.connector", title: "Connect a phone with a cable",
+                           message: "Unlock it to see its photos and videos here. iPhone and iPad: tap Trust if it asks. Android: tap the USB notification and choose PTP.")
             case .connected(let name):
-                EmptyChart(symbol: "iphone", title: name, message: "Ready to read its photos and videos.") {
+                EmptyChart(symbol: phone.isApple ? "iphone" : "smartphone", title: name, message: "Ready to read its photos and videos.") {
                     Button("Read \(name)") { phone.tryAgain() }.buttonStyle(.ink)
                 }
             case .locked(let name):
@@ -70,7 +80,7 @@ struct PhoneView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text("of photos and videos on \(name)").font(.title3.weight(.medium))
-            Text("\(count(phone.items.count)). iOS doesn't show apps or messages to a Mac; Settings › General › iPhone Storage does.")
+            Text("\(count(phone.items.count)). \(phone.isApple ? "iOS doesn't show apps or messages to a Mac; Settings › General › iPhone Storage does." : "Apps and other files are in Settings › Storage on the phone.")")
                 .foregroundStyle(.secondary)
         }
         if !phone.canDelete {
@@ -80,13 +90,13 @@ struct PhoneView: View {
                      : "\(name) lets this Mac copy but not delete right now. Unlock it and try again.")
                 .fixedSize(horizontal: false, vertical: true)
             } icon: {
-                Image(systemName: "icloud").foregroundStyle(.secondary)
+                Image(systemName: phone.usesICloudPhotos ? "icloud" : "lock").foregroundStyle(.secondary)
             }
             .padding(Theme.Space.inset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .chartSurface()
         }
-        if phone.items.isEmpty { SectionAllClear(text: "No photos or videos.") }
+        if phone.items.isEmpty { SectionAllClear(text: phone.isApple ? "No photos or videos." : "No photos or videos. If the phone is locked, unlock it.") }
         PhoneGrid(phone: phone, title: "Large videos", note: "100 MB or more, largest first.", items: phone.groups.videos)
         PhoneGrid(phone: phone, title: "Screenshots", note: "Oldest first. Images saved as PNG from apps are here too.", items: phone.groups.screenshots)
         PhoneGrid(phone: phone, title: "Burst leftovers", note: "The other frames of each burst. The one Photos shows isn't here.", items: phone.groups.burstExtras)

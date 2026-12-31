@@ -53,7 +53,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     case growth = "Growth"
     case performance = "Performance"
     case health = "Health"
-    case phone = "iPhone"
+    case phone = "Phone"
     case projects = "Projects"
     case tools = "Tools"
 
@@ -63,7 +63,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     static let groups: [(name: String?, screens: [Screen])] = [
         (nil, [.home]),
         ("Storage", [.cleanup, .disk, .files, .growth]),
-        ("Mac and iPhone", [.performance, .health, .phone]),
+        ("Mac and phone", [.performance, .health, .phone]),
         ("Developer", [.projects, .tools]),
     ]
 
@@ -76,7 +76,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .growth: "chart.line.uptrend.xyaxis"
         case .performance: "gauge.with.dots.needle.50percent"
         case .health: "heart.text.square"
-        case .phone: "iphone"
+        case .phone: "smartphone"
         case .projects: "folder"
         case .tools: "shippingbox"
         }

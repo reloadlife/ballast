@@ -11,6 +11,10 @@ import Observation
     private(set) var groups = PhoneGroups()
     private(set) var canDelete = false
     private(set) var usesICloudPhotos = false
+    /// Every phone on a cable, to switch between.
+    private(set) var phones: [(id: UUID, name: String)] = []
+    private(set) var chosen: UUID?
+    private(set) var isApple = true
     var ticked: Set<String> = []
     /// "Copying 3 of 12", while something runs.
     private(set) var activity: String?
@@ -28,6 +32,10 @@ import Observation
         guard !hasStarted else { return }
         hasStarted = true
         browser.changed = { [weak self] in self?.update($0) }
+        browser.listed = { [weak self] in
+            guard let self else { return }
+            phones = browser.phones.map { ($0.id, $0.name) }
+        }
         browser.start()
     }
 
@@ -41,14 +49,27 @@ import Observation
 
     func tryAgain() { browser.read() }
 
+    /// Shows another phone. Not while something runs on this one.
+    func choose(_ id: UUID) {
+        guard activity == nil, id != chosen else { return }
+        clear()
+        browser.choose(id)
+    }
+
+    private func clear() {
+        device = nil
+        items = []
+        ticked = []
+        groups = PhoneGroups()
+        outcome = nil
+    }
+
     private func update(_ new: PhoneStatus) {
         if status != new { Motion.with(Motion.state) { status = new } }
+        chosen = browser.phone?.id
+        isApple = browser.phone?.isApple ?? true
         switch new {
-        case .none:
-            device = nil
-            items = []
-            ticked = []
-            groups = PhoneGroups()
+        case .none: clear()
         case .connected:
             outcome = nil
             if isViewing { browser.read() }
@@ -131,7 +152,7 @@ import Observation
 
     #if DEBUG
     /// For snapshots and tests: a page with no device behind it.
-    static func preview(_ status: PhoneStatus, items: [PhoneItem] = [], canDelete: Bool = true, iCloud: Bool = false,
+    static func preview(_ status: PhoneStatus, items: [PhoneItem] = [], canDelete: Bool = true, iCloud: Bool = false, isApple: Bool = true,
                         ticked: Set<String> = []) -> PhoneModel {
         let model = PhoneModel()
         model.hasStarted = true
@@ -141,6 +162,7 @@ import Observation
         model.canDelete = canDelete
         model.usesICloudPhotos = iCloud
         model.ticked = ticked
+        model.isApple = isApple
         return model
     }
     #endif

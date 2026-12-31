@@ -21,13 +21,19 @@ enum PhoneStatus: Equatable {
     }
 }
 
-/// Watches for an iPhone or iPad on a cable and reads its photo library
-/// through macOS's own camera support (what Image Capture uses). It can
-/// reach photos and videos only: iOS lets no Mac app see app data.
+/// Watches for phones on a cable and reads their photo libraries through
+/// macOS's own camera support (what Image Capture uses). It can reach
+/// photos and videos only: iOS lets no Mac app see app data, and an Android
+/// phone is only seen while its USB mode is PTP.
 @MainActor final class PhoneBrowser: NSObject {
     private let browser = ICDeviceBrowser()
+    /// Every phone on a cable, in the order they came.
+    private(set) var phones: [CablePhone] = []
+    /// The one the page is about.
     private(set) var phone: CablePhone?
+    /// The chosen phone's status.
     var changed: (PhoneStatus) -> Void = { _ in }
+    var listed: () -> Void = {}
 
     /// Only notices devices; nothing is asked of them until `read()`.
     func start() {
@@ -40,25 +46,35 @@ enum PhoneStatus: Equatable {
     /// first time.
     func read() { phone?.open() }
 
+    func choose(_ id: CablePhone.ID) {
+        guard let next = phones.first(where: { $0.id == id }), next !== phone else { return }
+        phone = next
+        changed(next.status)
+    }
+
     fileprivate func added(_ device: ICDevice) {
-        // ponytail: one phone at a time; a second one waits until the first is unplugged.
-        guard phone == nil, let camera = device as? ICCameraDevice, Self.isApple(camera) else { return }
-        let phone = CablePhone(camera) { [weak self] in self?.changed($0) }
-        self.phone = phone
-        changed(.connected(phone.name))
+        // Memory cards are cameras too, but not on USB's camera protocol.
+        // ponytail: a digital camera on USB counts as a phone; nothing tells it from an Android.
+        guard let camera = device as? ICCameraDevice, !phones.contains(where: { $0.isSame(device) }),
+              camera.transportType == "ICTransportTypeUSB" || CablePhone.isApple(camera) else { return }
+        let new = CablePhone(camera) { [weak self] phone in if self?.phone === phone { self?.changed(phone.status) } }
+        phones.append(new)
+        listed()
+        if phone == nil {
+            phone = new
+            changed(new.status)
+        }
     }
 
     fileprivate func removed(_ device: ICDevice) {
-        guard let phone, phone.isSame(device) else { return }
-        phone.unplugged()
-        self.phone = nil
+        guard let index = phones.firstIndex(where: { $0.isSame(device) }) else { return }
+        let gone = phones.remove(at: index)
+        gone.unplugged()
+        listed()
+        guard gone === phone else { return }
+        phone = phones.first
         changed(.none)
-        browser.devices?.first { $0 !== device }.map(added)
-    }
-
-    private static func isApple(_ camera: ICCameraDevice) -> Bool {
-        let kind = "\(camera.productKind ?? "") \(camera.name ?? "")".lowercased()
-        return ["iphone", "ipad", "ipod"].contains(where: kind.contains)
+        if let phone { changed(phone.status) }
     }
 }
 
@@ -84,25 +100,41 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     }
 }
 
-@MainActor final class CablePhone: NSObject, PhoneDevice {
+@MainActor final class CablePhone: NSObject, PhoneDevice, Identifiable {
+    nonisolated let id = UUID()
     private let camera: ICCameraDevice
-    private let report: (PhoneStatus) -> Void
+    private let changed: (CablePhone) -> Void
+    private(set) var status = PhoneStatus.none
+    let isApple: Bool
     private var files: [String: ICCameraFile] = [:]
     private(set) var items: [PhoneItem] = []
     private var ticker: Task<Void, Never>?
     private var unlockWatch: Task<Void, Never>?
+    private var reread: Task<Void, Never>?
     /// Requests waiting for the phone. Unplugging fails them all, so none
     /// can wait forever.
     private var waiting: [UUID: (Error) -> Void] = [:]
 
-    init(_ camera: ICCameraDevice, report: @escaping (PhoneStatus) -> Void) {
+    init(_ camera: ICCameraDevice, changed: @escaping (CablePhone) -> Void) {
         self.camera = camera
-        self.report = report
+        self.changed = changed
+        isApple = Self.isApple(camera)
         super.init()
+        status = .connected(name)
         camera.delegate = self
     }
 
-    var name: String { camera.name.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } ?? "iPhone" }
+    static func isApple(_ camera: ICCameraDevice) -> Bool {
+        let kind = "\(camera.productKind ?? "") \(camera.name ?? "")".lowercased()
+        return ["iphone", "ipad", "ipod"].contains(where: kind.contains)
+    }
+
+    private func report(_ new: PhoneStatus) {
+        status = new
+        changed(self)
+    }
+
+    var name: String { camera.name.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } ?? (isApple ? "iPhone" : "Phone") }
     /// Off while iCloud Photos is on: the phone then refuses deletions.
     var canDelete: Bool { camera.capabilities.contains(ICDeviceCapability.cameraDeviceCanDeleteOneFile.rawValue) && !camera.isLocked }
     var usesICloudPhotos: Bool { camera.iCloudPhotosEnabled }
@@ -117,6 +149,7 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
 
     func unplugged() {
         ticker?.cancel()
+        reread?.cancel()
         stopWatching()
         let all = waiting.values
         waiting = [:]
@@ -181,6 +214,18 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
                              isBurstPick: file.burstPicked || file.burstFavorite || file.firstPicked)
         }
         report(.ready(name))
+    }
+
+    /// Photos came or went after the list was read: new ones, or an Android
+    /// that shows none until it's unlocked. They come in bursts, so one
+    /// look follows the last of them.
+    private func listChanged() {
+        guard case .ready = status else { return }
+        reread?.cancel()
+        reread = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.finishedReading() }
+        }
     }
 
     private static func isMovie(_ type: String) -> Bool { UTType(type)?.conforms(to: .movie) ?? false }
@@ -265,8 +310,8 @@ extension CablePhone: ICCameraDeviceDelegate {
 
     nonisolated func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {}
     nonisolated func didRemove(_ device: ICDevice) {}
-    nonisolated func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
-    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}
+    nonisolated func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) { onMain(()) { self.listChanged() } }
+    nonisolated func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) { onMain(()) { self.listChanged() } }
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) {}
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: Error?) {}
     nonisolated func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: Error?) {}

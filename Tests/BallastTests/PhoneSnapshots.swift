@@ -17,6 +17,7 @@ import Testing
     @Test func render() throws {
         try OverviewSnapshots.both(page(.preview(.ready("Test iPhone"), items: Self.items, ticked: ["v0", "v2"])), name: "phone")
         try OverviewSnapshots.both(page(.preview(.none)), name: "phone-none")
+        try OverviewSnapshots.both(page(.preview(.ready("Test Pixel"), items: Self.items, isApple: false)), name: "phone-android")
         try OverviewSnapshots.both(page(.preview(.ready("Test iPhone"), items: Self.items, canDelete: false, iCloud: true)), name: "phone-icloud")
     }
 }
