@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::open_deleted::Holder;
 use crate::reader::{Overview, Reader};
-use crate::snapshots::{self, Space, Unread};
+use crate::snapshots::{Space, Unread};
 use crate::system::System;
 use crate::{paths, status};
 
@@ -158,7 +158,7 @@ pub fn volumes() -> Volumes {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let survey = snapshots::survey();
+        let survey = crate::snapshots::survey();
         Volumes {
             snapshots: survey.snapshots.into_iter().map(|s| s.id).collect(),
             snapshot_space: survey.space,
