@@ -110,7 +110,7 @@ pub fn title(preview: &Preview) -> String {
 pub fn text(preview: &Preview) -> Vec<String> {
     let mut lines: Vec<String> = preview.notes.iter().map(|note| plain(note)).collect();
     lines.extend(preview.command.as_ref().map(|command| format!("Runs: {}", plain(&command.join(" ")))));
-    lines.push("Once it has begun it can't be stopped: half an app removed is worse than either.".into());
+    lines.push("Once it has begun it can't be stopped.".into());
     lines.push("It's removed for good, not to the Trash, and isn't in Ballast's History.".into());
     lines
 }
