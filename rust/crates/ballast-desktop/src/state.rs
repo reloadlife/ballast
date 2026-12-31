@@ -179,8 +179,8 @@ enum Step<T> {
 const PROGRESS: Duration = Duration::from_millis(200);
 
 impl Ballast {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut model = Self {
+    fn empty() -> Self {
+        Self {
             preferences: Preferences::default(),
             settings_error: None,
             refusal: platform::check_account().err().map(|e| e.to_string()),
@@ -211,7 +211,11 @@ impl Ballast {
             current: pages()[0].id,
             is_active: true,
             on_question: None,
-        };
+        }
+    }
+
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut model = Self::empty();
         if model.refusal.is_some() {
             return model;
         }
@@ -274,7 +278,8 @@ impl Ballast {
     }
 
     /// Starts something that takes a while, unless something else is going
-    /// on. `done` hears how it went, also when it was stopped.
+    /// on. `done` hears how it went, also when it was stopped. Nothing is
+    /// going on any more by then, so it can ask or start something else.
     pub fn begin<T: Send + 'static>(
         &mut self,
         work: Work,
@@ -305,11 +310,11 @@ impl Ballast {
                 (job.title, job.detail, job.fraction) = (progress.title, progress.detail, progress.fraction);
             },
             |this, result, cx| {
+                this.finish(cx);
                 match result {
                     Some(result) => done(this, result, cx),
                     None => this.fail(None),
                 }
-                this.finish(cx);
             },
         );
         cx.notify();
@@ -896,5 +901,43 @@ pub fn restored(put_back: &PutBack) -> String {
         0 => "Nothing was put back".into(),
         _ if put_back.problems.is_empty() => "Everything is back where it was".into(),
         n => format!("{} back where they were, but not everything", plural(n, "item")),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::AppContext;
+
+    use super::*;
+
+    /// As after an uninstall, about the data that's left. Asking does nothing
+    /// while something is going on.
+    #[test]
+    fn a_question_can_follow_what_just_ended() {
+        let asked = Rc::new(Cell::new(false));
+        let note = asked.clone();
+        gpui_platform::headless().run(move |cx| {
+            let model = cx.new(|_| Ballast::empty());
+            model.update(cx, |model, cx| {
+                model.on_question = Some(Box::new(move |_, _| note.set(true)));
+                let done = |model: &mut Ballast, _, cx: &mut Context<Ballast>| {
+                    model.ask_to_clean_one(&engine::trash_item(1), cx);
+                };
+                model.begin(Work::Change, "Uninstalling", None, cx, |_| Ok(()), done);
+            });
+            // Keeps the model too, until then.
+            let kept = model.clone();
+            cx.subscribe(&model, move |_, event, cx| {
+                let _ = &kept;
+                if matches!(event, Event::Idle) {
+                    cx.quit();
+                }
+            })
+            .detach();
+        });
+        assert!(asked.get());
     }
 }
