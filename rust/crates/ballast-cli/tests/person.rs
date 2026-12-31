@@ -229,3 +229,164 @@ fn undo_puts_back_the_last_cleanup_whoever_made_it() {
     assert!(run(&["undo"]) && is_there(&build) && !is_there(&download));
     assert!(!run(&["undo"]), "nothing of an agent's is left");
 }
+
+#[test]
+fn snapshots_go_only_when_a_person_says_so() {
+    let home = Home::new();
+    let line = ["snapshots", "remove", "--oldest", "1"];
+    let alone = home.command(&line).stdin(Stdio::null()).output().unwrap();
+    let shown = String::from_utf8_lossy(&alone.stderr).into_owned();
+    let expected = if cfg!(target_os = "macos") { "thin-snapshots" } else { "person's decision" };
+    assert!(!alone.status.success() && shown.contains(expected), "{shown}");
+    let mut agent = home.command(&line);
+    let agent = agent.env("AI_AGENT", "1").stdin(Stdio::null()).output().unwrap();
+    assert!(!agent.status.success());
+    for both in [
+        &["snapshots", "remove"][..],
+        &["snapshots", "remove", "--oldest", "0"],
+        &["snapshots", "remove", "a", "--oldest", "1"],
+    ] {
+        assert!(!home.command(both).stdin(Stdio::null()).output().unwrap().status.success(), "{both:?}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let list = home.command(&["--json", "snapshots"]).output().unwrap();
+        let list: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+        assert!(list["snapshots"].is_array() && list["unread"].is_array(), "{list}");
+        let shown = home.answer(&["snapshots", "remove", "snapper:nobody:1"], "y");
+        assert!(shown.contains("There's no snapshot snapper:nobody:1"), "{shown}");
+    }
+}
+
+/// With the real tools, on disk images made for it. They add a configuration
+/// to Snapper and a pool to ZFS, so this is for machines that are thrown
+/// away, as administrator: `person --ignored _real_`.
+#[cfg(target_os = "linux")]
+mod real_snapshots {
+    use super::*;
+
+    fn run(program: &str, line: &[&str]) -> String {
+        let output = Command::new(program).args(line).env("LC_ALL", "C").output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{program} {line:?}: {errors}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Undone in the end, whatever happens in between.
+    struct Undo(Vec<(&'static str, Vec<String>)>);
+
+    impl Drop for Undo {
+        fn drop(&mut self) {
+            for (program, line) in self.0.drain(..).rev() {
+                let _ = Command::new(program).args(line).output();
+            }
+        }
+    }
+
+    fn image(home: &Home, name: &str) -> String {
+        let path = format!("{}/{name}", home.path);
+        File::create(&path).unwrap().set_len(512 << 20).unwrap();
+        path
+    }
+
+    fn list(home: &Home) -> serde_json::Value {
+        let output = home.command(&["--json", "snapshots"]).output().unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn ids(list: &serde_json::Value, start: &str) -> Vec<String> {
+        let ids = list["snapshots"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap());
+        ids.filter(|id| id.starts_with(start)).map(str::to_owned).collect()
+    }
+
+    #[test]
+    #[ignore = "changes the computer: see above"]
+    fn _real_snapper_on_btrfs() {
+        let home = Home::new();
+        let image = image(&home, "btrfs.img");
+        run("mkfs.btrfs", &["-q", &image]);
+        let folder = format!("{}/disk", home.path);
+        std::fs::create_dir(&folder).unwrap();
+        let mut undo = Undo(Vec::new());
+        run("mount", &["-o", "loop", &image, &folder]);
+        undo.0.push(("umount", vec![folder.clone()]));
+        // A rescue system, or this container, has no message bus.
+        let bus: &[&str] = if Path::new("/run/dbus/system_bus_socket").exists() { &[] } else { &["--no-dbus"] };
+        let snapper = |line: &[&str]| run("snapper", &[bus, &["-c", "ballast-test"], line].concat()).trim().to_owned();
+        snapper(&["create-config", &folder]);
+        let forget = [bus, &["-c", "ballast-test", "delete-config"]].concat();
+        undo.0.push(("snapper", forget.into_iter().map(str::to_owned).collect()));
+        // Its own disk, so its own quota groups.
+        run("btrfs", &["quota", "enable", &folder]);
+        let change = || home.write("disk/file", &vec![7; 8 << 20]);
+        change();
+        snapper(&["create", "-d", "one"]);
+        change();
+        let pre = snapper(&["create", "-t", "pre", "-p"]);
+        change();
+        snapper(&["create", "-t", "post", "--pre-number", &pre]);
+        snapper(&["create", "-d", "marked", "-u", "important=yes"]);
+        snapper(&["create", "-d", "two"]);
+        snapper(&["create", "-d", "last"]);
+        run("btrfs", &["subvolume", "snapshot", "-r", &folder, &format!("{folder}/own")]);
+        run("btrfs", &["quota", "rescan", "-w", &folder]);
+
+        let before = list(&home);
+        let start = "snapper:ballast-test:";
+        assert_eq!(ids(&before, start).len(), 6, "{before}");
+        assert_eq!(ids(&before, &format!("btrfs:{folder}:")).len(), 1, "{before}");
+        let first = before["snapshots"].as_array().unwrap().iter().find(|s| s["id"] == format!("{start}1")).unwrap();
+        assert!(first["bytes"].as_i64().unwrap() > 7 << 20, "{first}");
+
+        let chosen = ["1", "2", "5"].map(|n| format!("{start}{n}"));
+        let line = [&["snapshots", "remove"][..], &chosen.each_ref().map(String::as_str)].concat();
+        for wrong in ["y", "remove 3", "snapshots"] {
+            assert!(home.answer(&line, wrong).contains("Nothing was changed."));
+        }
+        assert_eq!(ids(&list(&home), start).len(), 6);
+        let shown = home.answer(&line, "remove 4");
+        assert!(shown.contains("3 of 3") && shown.contains("Removed 4 snapshots."), "{shown}");
+        assert_eq!(ids(&list(&home), start), ["4", "6"].map(|n| format!("{start}{n}")));
+        let shown = home.answer(&["snapshots", "remove", &format!("{start}6")], "y");
+        assert!(shown.contains("newest"), "{shown}");
+        println!("{shown}");
+    }
+
+    #[test]
+    #[ignore = "changes the computer: see above"]
+    fn _real_zfs() {
+        if !std::fs::read_to_string("/proc/filesystems").unwrap().contains("zfs") {
+            println!("The kernel here has no ZFS: nothing was tried.");
+            return;
+        }
+        let home = Home::new();
+        let image = image(&home, "zfs.img");
+        let mut undo = Undo(Vec::new());
+        run("zpool", &["create", "-m", &format!("{}/pool", home.path), "ballasttest", &image]);
+        undo.0.push(("zpool", vec!["destroy".into(), "ballasttest".into()]));
+        for name in ["daily-2026-12-01-0525", "daily-2026-12-02-0525", "daily-2026-12-03-0525"] {
+            home.write("pool/file", name.repeat(1 << 16).as_bytes());
+            run("zfs", &["snapshot", &format!("ballasttest@zfs-auto-snap_{name}")]);
+        }
+        run("zfs", &["hold", "backup", "ballasttest@zfs-auto-snap_daily-2026-12-02-0525"]);
+        undo.0.push((
+            "zfs",
+            ["release", "backup", "ballasttest@zfs-auto-snap_daily-2026-12-02-0525"].map(str::to_owned).into(),
+        ));
+        // By the real one, and so the newest.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        run("zfs-auto-snapshot", &["--label=hourly", "--keep=9", "ballasttest"]);
+        run("zfs", &["snapshot", "ballasttest@own"]);
+        let before = list(&home);
+        assert_eq!(ids(&before, "zfs:ballasttest@").len(), 5, "{before}");
+        let one = "zfs:ballasttest@zfs-auto-snap_daily-2026-12-01-0525";
+        let shown = home.answer(&["snapshots", "remove", one], one);
+        assert!(shown.contains("Removed 1 snapshot."), "{shown}");
+        for stays in ["daily-2026-12-02-0525", "own"] {
+            let id = ids(&before, "zfs:ballasttest@").into_iter().find(|id| id.ends_with(stays)).unwrap();
+            assert!(home.answer(&["snapshots", "remove", &id], &id).contains("stays."), "{stays}");
+        }
+        assert_eq!(ids(&list(&home), "zfs:ballasttest@").len(), 4);
+        println!("{shown}");
+    }
+}
