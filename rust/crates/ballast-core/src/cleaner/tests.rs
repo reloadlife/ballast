@@ -30,6 +30,8 @@ impl Sandbox {
         let protected: Vec<String> = protected.iter().map(|p| self.at(p)).collect();
         let mut cleaner = Cleaner::new(Rules::new(System::CURRENT, &self.root, Inventory::default(), &protected));
         cleaner.permanently = true;
+        // Not the temporary folder these are in, whose newest files stay.
+        cleaner.rules.temporary = self.at("temporary");
         cleaner.staging = self.at("staging");
         cleaner
     }
@@ -92,6 +94,16 @@ fn an_open_apps_cache_stays() {
             && sandbox.has("work/cache/com.example.editor/a")
             && !sandbox.has("work/cache/other")
     );
+}
+
+#[test]
+fn windows_keeps_todays_temporary_files() {
+    let sandbox = Sandbox::new();
+    sandbox.write("work/cache/new.tmp", "x");
+    let mut cleaner = sandbox.cleaner(&[]);
+    cleaner.rules.temporary = sandbox.at("work/cache");
+    let outcome = first(&mut cleaner, &sandbox.contents());
+    assert_eq!(sandbox.has("work/cache/new.tmp"), cfg!(windows), "{outcome:?}");
 }
 
 #[test]

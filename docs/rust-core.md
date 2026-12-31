@@ -13,7 +13,7 @@ The Swift engine in `Sources/Ballast/Engine` is the reference. On macOS both use
 
 ## It must not wear out the machine
 
-This is a requirement, checked like any other.
+This is a requirement, checked like any other: `tests/limits.rs` fails when a scan uses more memory or writes more than it should. Scanning 40,000 folders takes 6 MB of memory and writes the 3.6 MB index once; asking questions writes nothing.
 
 | Resource | Rule |
 |---|---|
