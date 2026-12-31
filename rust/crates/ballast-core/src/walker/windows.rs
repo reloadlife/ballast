@@ -116,6 +116,7 @@ pub(super) fn file_bytes(path: &Path) -> Option<i64> {
 pub(super) fn list(
     path: &Path,
     meta: Option<(i64, i64)>,
+    entries: Option<u32>,
     walk: &Walk,
     buffer: &mut Buffer,
     each: &mut dyn FnMut(Entry),
@@ -175,7 +176,10 @@ fn entry(record: &FILE_ID_BOTH_DIR_INFO, name: &[u16], walk: &Walk, each: &mut d
         if attributes & FILE_ATTRIBUTE_RECALL_ON_OPEN != 0 {
             return;
         }
-        each(Entry { name: &text, kind: EntryKind::Folder { native: &native, meta: Some((0, modified)) } });
+        each(Entry {
+            name: &text,
+            kind: EntryKind::Folder { native: &native, meta: Some((0, modified)), entries: None },
+        });
         return;
     }
     // Junctions and mounted volumes land here: they take no space themselves.

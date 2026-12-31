@@ -7,6 +7,11 @@ use std::os::unix::ffi::OsStrExt;
 use super::unix::{Buffer, Folder, errno};
 use super::{Entry, EntryKind, Walk};
 
+fn x(name: &str) -> bool {
+    static X: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    X.get_or_init(|| std::env::var("X").unwrap_or_default()).contains(name)
+}
+
 pub(super) enum Bulk {
     Done,
     /// The errno the first call failed with.
@@ -43,7 +48,9 @@ const CMN_MODTIME: u32 = 0x0000_0400;
 const CMN_FILEID: u32 = 0x0200_0000;
 const CMN_ERROR: u32 = 0x2000_0000;
 const CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
+const DIR_ENTRYCOUNT: u32 = 0x0000_0002;
 const DIR_MOUNTSTATUS: u32 = 0x0000_0004;
+const DIR_ALLOCSIZE: u32 = 0x0000_0008;
 const FILE_LINKCOUNT: u32 = 0x0000_0001;
 const FILE_ALLOCSIZE: u32 = 0x0000_0004;
 const FILE_DATALENGTH: u32 = 0x0000_0200;
@@ -74,20 +81,27 @@ impl Reader<'_> {
     }
 }
 
-pub(super) fn list(folder: &Folder, walk: &Walk, buffer: &mut Buffer, each: &mut dyn FnMut(Entry)) -> Bulk {
+pub(super) fn list(
+    folder: &Folder,
+    entries: Option<u32>,
+    walk: &Walk,
+    buffer: &mut Buffer,
+    each: &mut dyn FnMut(Entry),
+) -> Bulk {
     if buffer.bulk.is_empty() {
-        buffer.bulk = vec![0; WORDS];
+        buffer.bulk = vec![0; if x("big") { WORDS * 4 } else { WORDS }];
     }
     let mut request = AttrList {
         bitmap_count: 5,
         reserved: 0,
         common: CMN_RETURNED_ATTRS | CMN_ERROR | CMN_NAME | CMN_DEVID | CMN_OBJTYPE | CMN_MODTIME | CMN_FILEID,
         volume: 0,
-        directory: DIR_MOUNTSTATUS,
+        directory: DIR_ENTRYCOUNT | DIR_MOUNTSTATUS | DIR_ALLOCSIZE,
         file: FILE_LINKCOUNT | FILE_ALLOCSIZE | FILE_DATALENGTH,
         fork: 0,
     };
     let mut first = true;
+    let mut seen = 0;
     loop {
         let size = buffer.bulk.len() * 8;
         // SAFETY: the buffer is `size` bytes and outlives the call.
@@ -113,6 +127,11 @@ pub(super) fn list(folder: &Folder, walk: &Walk, buffer: &mut Buffer, each: &mut
             let Some(entry) = bytes.get(start..start + length) else { break };
             parse(entry, walk, each);
             start += length;
+        }
+        seen += count as u32;
+        // A last call that finds nothing is one in three for most folders.
+        if entries == Some(seen) && x("last") {
+            return Bulk::Done;
         }
     }
 }
@@ -153,11 +172,16 @@ fn parse(bytes: &[u8], walk: &Walk, each: &mut dyn FnMut(Entry)) -> Option<()> {
 
     if kind == VDIR {
         // A mount point, or something an automounter would mount if opened.
+        let entries = if directory & DIR_ENTRYCOUNT != 0 { Some(reader.u32()?) } else { None };
         let mounted = directory & DIR_MOUNTSTATUS != 0 && reader.u32()? & 3 != 0;
+        let allocated = if directory & DIR_ALLOCSIZE != 0 { Some(reader.i64()?) } else { None };
         if (mounted || device != walk.device) && !walk.options.also.contains(&device) {
             return None;
         }
-        each(Entry { name: &text, kind: EntryKind::Folder { native, meta: None } });
+        each(Entry {
+            name: &text,
+            kind: EntryKind::Folder { native, meta: allocated.filter(|_| x("meta")).map(|a| (a, modified)), entries },
+        });
         return Some(());
     }
     let links = if file & FILE_LINKCOUNT != 0 { reader.u32()? } else { 1 };

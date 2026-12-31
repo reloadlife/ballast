@@ -113,6 +113,7 @@ fn in_the_cloud(err: i32) -> bool {
 pub(super) fn list(
     path: &Path,
     meta: Option<(i64, i64)>,
+    entries: Option<u32>,
     walk: &Walk,
     buffer: &mut Buffer,
     each: &mut dyn FnMut(Entry),
@@ -134,7 +135,7 @@ pub(super) fn list(
         }
     });
     #[cfg(target_os = "macos")]
-    match super::macos::list(&folder, walk, buffer, each) {
+    match super::macos::list(&folder, entries, walk, buffer, each) {
         super::macos::Bulk::Done => return Outcome { meta, err: 0 },
         super::macos::Bulk::Failed(err) => return Outcome { meta, err: if in_the_cloud(err) { 0 } else { err } },
         super::macos::Bulk::Unsupported => {}
@@ -179,7 +180,10 @@ fn read(folder: Folder, walk: &Walk, each: &mut dyn FnMut(Entry)) -> i32 {
             if dev(&st) != walk.device && !enters(fd, name, dev(&st), walk) {
                 continue; // another volume mounted inside
             }
-            each(Entry { name: &text, kind: EntryKind::Folder { native, meta: Some((allocated(&st), st.st_mtime)) } });
+            each(Entry {
+                name: &text,
+                kind: EntryKind::Folder { native, meta: Some((allocated(&st), st.st_mtime)), entries: None },
+            });
         } else {
             let regular = st.st_mode & libc::S_IFMT == libc::S_IFREG;
             each(Entry {

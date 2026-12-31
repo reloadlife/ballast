@@ -1,0 +1,35 @@
+name: Scan speed experiment
+on:
+  push:
+    branches: ["clawde/brave-pascal-7hfred"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        working-directory: rust
+        run: cargo build --release -p ballast-core --example scan_speed
+      - name: Small files
+        run: |
+          python3 - <<'P'
+          import os
+          for a in range(300):
+              for b in range(255):
+                  p = f"/tmp/tree/project-{a}/package-{b}"; os.makedirs(p)
+                  for f in range(4): open(f"{p}/file-{f}.js", "w").write("x" * 900)
+          P
+          R=rust/target/release/examples/scan_speed
+          $R /tmp/tree 2 > /dev/null
+          for round in 1 2 3; do for x in none meta last big meta,last; do echo "== $x"; X=$x $R /tmp/tree 1 2 3; done; done
+      - name: The disk
+        if: always()
+        run: |
+          R=rust/target/release/examples/scan_speed
+          D=/System/Volumes/Data
+          $R $D 2 > /dev/null || true
+          for x in none meta,last none meta,last; do for t in 2 3; do echo "== $x"; X=$x /usr/bin/time -l $R $D $t 2>&1 | grep -E "threads|full|maximum res|real|peak mem"; done; done
+          echo "files with several names:"; find -x $D -type f -links +1 2>/dev/null | wc -l
