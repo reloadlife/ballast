@@ -263,7 +263,8 @@ impl Inputs {
         let names: Vec<String> = apps.installed.iter().map(|a| a.name.clone()).collect();
         let found = installers::scan(&installers::folders(home), &names, self.system, Some(reader));
         self.installers = Pile { count: found.len(), bytes: found.iter().map(|i| i.bytes).sum() };
-        // Only macOS records when an app was last opened.
+        // Elsewhere `programs` asks package managers, which takes longer, and
+        // few apps have a record of being opened.
         if self.system == System::Mac {
             let mut unused = unused::removable(&Locations::of(home), platform::has_full_disk_access());
             unused.retain(|app| app.is_unused(stale_months, unix_now()));

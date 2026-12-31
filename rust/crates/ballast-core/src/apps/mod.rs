@@ -83,6 +83,19 @@ impl Inventory {
         Self { running: system::running(), installed: self.installed.clone() }
     }
 
+    /// What's open now, by the program that runs: on Linux without looking
+    /// up what its desktop file calls it.
+    pub fn open_programs() -> Vec<RunningApp> {
+        #[cfg(target_os = "linux")]
+        {
+            system::open_programs()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            system::running()
+        }
+    }
+
     /// The open app a folder name refers to: an identifier
     /// ("com.google.Chrome", "6N38VWS5BX.ru.keepcoder.Telegram") or an app or
     /// vendor name ("Google", "Code"). Deliberately generous: a false match

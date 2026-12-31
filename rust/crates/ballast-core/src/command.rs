@@ -75,6 +75,7 @@ pub struct Run {
     limit: usize,
     cancel: CancelFlag,
     background: bool,
+    attended: bool,
     is_shell: bool,
 }
 
@@ -90,6 +91,7 @@ impl Run {
             limit: 64 << 20,
             cancel: CancelFlag::new(),
             background: false,
+            attended: false,
             is_shell: false,
         }
     }
@@ -138,6 +140,15 @@ impl Run {
         self
     }
 
+    /// For a tool that asks a person something, and mustn't be stopped halfway:
+    /// it stays in this terminal's foreground, where its question can be
+    /// answered, and has as long as it needs. Neither the deadline nor
+    /// `cancel` stops it.
+    pub fn attended(mut self) -> Self {
+        self.attended = true;
+        self
+    }
+
     fn tool(&self) -> String {
         let program = paths::normalize_separators(&self.program);
         paths::name(&program).to_owned()
@@ -163,7 +174,7 @@ impl Run {
         if let Some(directory) = &self.directory {
             command.current_dir(paths::native(directory));
         }
-        system::prepare(&mut command, self.background);
+        system::prepare(&mut command, self.background, self.attended);
         let mut child =
             command.spawn().map_err(|e| CommandError::Launch { tool: self.tool(), detail: e.to_string() })?;
 
@@ -187,6 +198,9 @@ impl Run {
     }
 
     fn wait(&self, child: &mut Child) -> Result<ExitStatus, CommandError> {
+        if self.attended {
+            return child.wait().map_err(|e| CommandError::Launch { tool: self.tool(), detail: e.to_string() });
+        }
         let start = Instant::now();
         let mut pause = Duration::from_millis(2);
         loop {
@@ -266,9 +280,12 @@ mod system {
         command.args(arguments);
     }
 
-    pub fn prepare(command: &mut Command, background: bool) {
+    pub fn prepare(command: &mut Command, background: bool, attended: bool) {
         // A group of its own, so a stop reaches what the tool started too.
-        command.process_group(0);
+        // One that isn't the foreground can't ask at the terminal.
+        if !attended {
+            command.process_group(0);
+        }
         if background {
             // SAFETY: setpriority is async-signal-safe and only lowers.
             unsafe {
@@ -333,7 +350,7 @@ mod system {
         }
     }
 
-    pub fn prepare(command: &mut Command, background: bool) {
+    pub fn prepare(command: &mut Command, background: bool, _attended: bool) {
         command.creation_flags(CREATE_NO_WINDOW | if background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 });
     }
 
