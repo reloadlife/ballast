@@ -6,12 +6,12 @@ use ballast_core::history::TrashLog;
 use ballast_core::locks::FileLock;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
-use ballast_core::scan::ScanStatus;
+use ballast_core::scan::{self, ScanStatus};
 use ballast_core::sync::{CancelFlag, Throttle};
 use ballast_core::{Error, Result, format, paths, platform};
 use serde::Serialize;
 
-use super::{Session, clean, large, person, scan::refresh_status};
+use super::{Session, large, person, scan::refresh_status};
 use crate::output::{Output, date};
 
 #[derive(clap::Args)]
@@ -219,7 +219,7 @@ fn review(report: &Report, limit: usize, session: &Session) -> Result<()> {
     };
     let cleaner = Cleaner::current(&session.preferences);
     let (outcomes, problem) = duplicates::remove(&chosen, cleaner, &TrashLog::default(), |_, _| {});
-    clean::index_catches_up(&outcomes, session);
+    scan::after_cleanup(&outcomes, &session.preferences);
     for outcome in &outcomes {
         println!("{}: {}", outcome.item.path, outcome.error.as_deref().unwrap_or("in the Trash"));
     }
