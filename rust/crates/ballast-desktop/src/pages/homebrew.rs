@@ -1,7 +1,7 @@
 //! What Homebrew installed: sizes, updates, and taking one off again.
 
 use ballast_core::homebrew::{self, Kind, Package, Sort};
-use ballast_core::{dates, format};
+use ballast_core::{Result, dates, format};
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, FontWeight, IntoElement, ListAlignment, ListState, ParentElement,
     Render, Styled, Task, Window, div, list, prelude::*, px,
@@ -10,7 +10,7 @@ use gpui::{
 use super::Page;
 use crate::logic::text::plural;
 use crate::logic::tools::{self, BrewChange};
-use crate::state::{Ballast, Question, Work, read};
+use crate::state::{Ballast, Progress, Question, Work, read};
 use crate::ui::input::{Field, FieldEvent};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::{self, Button, hairline, quiet, surface, tabular, theme};
@@ -112,6 +112,51 @@ impl Brew {
                     Err(error) => model.fail(Some(error)),
                 },
             );
+        });
+    }
+
+    /// Homebrew says which; nothing is uninstalled before a yes.
+    fn ask_about_orphans(&mut self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let look = move |model: &mut Ballast, result: Result<Vec<String>>, cx: &mut Context<Ballast>| {
+            let names = match result {
+                Ok(names) if names.is_empty() => {
+                    model.notice = Some("Homebrew says every package is still needed.".into());
+                    return;
+                }
+                Ok(names) => names,
+                Err(error) => return model.fail(Some(error)),
+            };
+            let remove = move |model: &mut Ballast, cx: &mut Context<Ballast>| {
+                let task = |_: &(dyn Fn(Progress) + Sync)| tools::remove_orphans();
+                model.begin(
+                    Work::Change,
+                    "Uninstalling what nothing needs",
+                    None,
+                    cx,
+                    task,
+                    move |model, result, cx| {
+                        if let Err(error) = result {
+                            model.fail(Some(error));
+                        }
+                        let _ = this.update(cx, |this, cx| this.read(cx));
+                    },
+                );
+            };
+            let question = Question {
+                title: format!("Uninstall {}?", plural(names.len(), "package")),
+                text: vec![
+                    names.join(", "),
+                    "They came with other packages, and nothing installed needs them now.".into(),
+                ],
+                confirm: "Uninstall".into(),
+                is_irreversible: true,
+                action: Box::new(remove),
+            };
+            model.show(question, cx);
+        };
+        self.model.update(cx, |model, cx| {
+            model.begin(Work::Read, "Asking Homebrew", None, cx, |_| tools::orphans(), look);
         });
     }
 
@@ -236,6 +281,7 @@ impl Render for Brew {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_busy = self.model.read(cx).job.is_some();
         let all = self.all.as_deref().unwrap_or_default();
+        let has_orphans = all.iter().any(|p| p.orphaned);
         let updates = all.iter().filter(|p| p.outdated).count();
         let title = format!("{} installed", plural(all.len(), "package"));
         let sorts = SORTS.map(|(sort, title)| {
@@ -266,6 +312,13 @@ impl Render for Brew {
                             .child(ui::heading(title))
                             .child(quiet("Looking for updates goes online, so it only happens when you ask.", cx)),
                     )
+                    .when(has_orphans, |this| {
+                        this.child(
+                            Button::new("orphans", "Uninstall Unneeded…")
+                                .disabled(is_busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.ask_about_orphans(cx))),
+                        )
+                    })
                     .child(
                         Button::new("check-updates", "Check for Updates")
                             .icon("refresh-cw")

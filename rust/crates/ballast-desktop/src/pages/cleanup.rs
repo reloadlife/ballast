@@ -212,6 +212,12 @@ impl CleanUp {
                     .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::untick_all))),
             )
             .child(
+                Button::new("measure", "Measure")
+                    .disabled(is_busy || counts[0] == 0)
+                    .hint("Turns “up to” into a figure: finds out what nothing else shares. Can take a while")
+                    .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::measure))),
+            )
+            .child(
                 Button::new("check-again", if is_loading { "Checking…" } else { "Check Again" })
                     .icon("refresh-cw")
                     .disabled(is_busy)

@@ -6,6 +6,7 @@ use ballast_core::artifacts::ArtifactKind;
 use ballast_core::autoclean::{self, DAY_CHOICES, Rule, Run};
 use ballast_core::preferences::{FolderList, Preferences};
 use ballast_core::schedule::{self, Task};
+use ballast_core::sync::CancelFlag;
 use ballast_core::{Result, dates, format, paths};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement, PathPromptOptions,
@@ -14,8 +15,8 @@ use gpui::{
 
 use super::Page;
 use crate::logic::saved::Appearance;
-use crate::logic::text;
-use crate::state::{Ballast, read};
+use crate::logic::{due, engine, text, tools};
+use crate::state::{Ballast, Event, Progress, Question, Work, read};
 use crate::ui::input::{Field, FieldEvent};
 use crate::ui::{self, Button, Theme, hairline, icon, quiet, section, surface, switch, tabular, theme};
 
@@ -286,8 +287,7 @@ impl Settings {
 
     fn auto_clean(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let title = "Clean on its own";
-        let note =
-            "Build folders of projects nobody has touched for a while. Only kinds you turn on, and only to the Trash.";
+        let note = "Build folders of projects nobody has touched for a while. Only kinds you turn on.";
         let rules = match self.background.as_ref().map(|b| &b.rules) {
             None => return section(title, note, surface(cx).p_4().child(quiet("Reading the rules…", cx)), cx),
             Some(Err(error)) => return section(title, note, surface(cx).p_4().child(quiet(error.clone(), cx)), cx),
@@ -321,7 +321,15 @@ impl Settings {
         } else {
             quiet("Turn on a kind first", cx).into_any_element()
         };
-        let mut list = surface(cx).px_4().child(setting("Run every day", &daily, run_daily, cx));
+        let is_busy = model.job.is_some();
+        let run_now = Button::new("run-now", "See What's Due…")
+            .disabled(is_busy)
+            .on_click(cx.listener(|this, _, _, cx| this.run_now(cx)))
+            .into_any_element();
+        let mut list = surface(cx).px_4().child(setting("Run every day", &daily, run_daily, cx)).when(any, |this| {
+            let note = "Lists the folders first, and cleans them only after you say yes.";
+            this.child(hairline(cx)).child(setting("Run now", note, run_now, cx))
+        });
         for rule in &shown {
             list = list.child(hairline(cx)).child(self.rule(rule, cx));
         }
@@ -335,6 +343,51 @@ impl Settings {
             list = list.child(hairline(cx)).child(div().flex().py_2().child(toggle));
         }
         section(title, note, list, cx)
+    }
+
+    /// Shows what the rules would clean now, and cleans that after a yes.
+    fn run_now(&mut self, cx: &mut Context<Self>) {
+        const TITLE: &str = "Looking for what's due";
+        let (cancel, this) = (CancelFlag::new(), cx.weak_entity());
+        let look = move |model: &mut Ballast, result: Result<Run>, cx: &mut Context<Ballast>| {
+            let run = match result {
+                Ok(found) => found,
+                Err(error) => return model.fail(Some(error)),
+            };
+            let Some(asked) = due::question(&run) else {
+                model.notice = Some("Nothing is due: no project was left alone for long enough.".into());
+                return;
+            };
+            let clean = move |model: &mut Ballast, cx: &mut Context<Ballast>| {
+                let task = move |_: &(dyn Fn(Progress) + Sync)| Ok((tools::clean_due(&run)?, engine::reload()?));
+                model.begin(Work::Change, "Cleaning by your rules", None, cx, task, move |model, result, cx| {
+                    match result {
+                        Ok((run, loaded)) => {
+                            model.notice = Some(due::result(&run));
+                            model.take(loaded);
+                        }
+                        Err(error) => model.fail(Some(error)),
+                    }
+                    cx.emit(Event::IndexChanged);
+                    let _ = this.update(cx, |this, cx| this.read(cx));
+                });
+            };
+            let question = Question {
+                title: asked.title,
+                text: asked.lines,
+                confirm: asked.confirm,
+                is_irreversible: asked.is_irreversible,
+                action: Box::new(clean),
+            };
+            model.show(question, cx);
+        };
+        self.model.update(cx, |model, cx| {
+            let stop = Some(cancel.clone());
+            let task = move |report: &(dyn Fn(Progress) + Sync)| {
+                tools::due(&|status| report(Progress::of(status, None)), cancel)
+            };
+            model.begin(Work::Read, TITLE, stop, cx, task, look);
+        });
     }
 
     fn rule(&self, rule: &Rule, cx: &mut Context<Self>) -> impl IntoElement + use<> {

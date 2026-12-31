@@ -6,18 +6,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ballast_core::monitor::groups::{Group, Severity};
+use ballast_core::monitor::history::{Event as NotedEvent, History, Range};
 use ballast_core::monitor::snapshot::{Pressure, Snapshot};
 use ballast_core::monitor::stop::{self, Action};
-use ballast_core::monitor::{Monitor, text as words};
+use ballast_core::monitor::thermal::Thermals;
+use ballast_core::monitor::{Monitor, missing_sensors, text as words};
+use ballast_core::sync::unix_now;
+use ballast_core::{dates, format};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, FontWeight, IntoElement, ParentElement, PathBuilder, Render,
-    ScrollHandle, Styled, Task, Window, canvas, div, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement, PathBuilder,
+    Render, ScrollHandle, Styled, Task, Window, canvas, div, point, prelude::*, px, relative,
 };
 
 use super::Page;
-use crate::logic::performance::{Sort, Trail, busiest, points};
+use crate::logic::performance::{self, Sort, Trail, busiest, points};
 use crate::logic::text::{self, plural};
-use crate::state::{Ballast, Question};
+use crate::state::{Ballast, Question, read};
 use crate::ui::{self, Button, HERO, hairline, icon, quiet, section, surface, tabular, theme};
 
 pub const PAGE: Page = Page {
@@ -37,9 +41,29 @@ const LISTED: usize = 30;
 /// Wide enough for the buttons at the end of a row.
 const ACTIONS: gpui::Pixels = px(88.);
 
+/// Measures, and notes it in the history the command line reads too: that's
+/// how load that lasts is told from a spike. It writes once in a while.
+struct Watch {
+    monitor: Monitor,
+    history: History,
+}
+
+impl Watch {
+    fn sample(&mut self, notes: bool) -> Snapshot {
+        let now = self.monitor.sample();
+        if notes {
+            // Without a history the figures are as good.
+            let _ = self.history.record(&now);
+        }
+        now
+    }
+}
+
 struct Performance {
     model: Entity<Ballast>,
-    monitor: Arc<Mutex<Monitor>>,
+    watch: Arc<Mutex<Watch>>,
+    /// What stood out lately, the newest first.
+    events: Vec<NotedEvent>,
     now: Option<Snapshot>,
     trail: Trail,
     sort: Sort,
@@ -52,7 +76,8 @@ impl Performance {
         cx.observe(&model, |this, _, cx| this.watch(cx)).detach();
         let mut this = Self {
             model,
-            monitor: Arc::new(Mutex::new(Monitor::new())),
+            watch: Arc::new(Mutex::new(Watch { monitor: Monitor::new(), history: History::default() })),
+            events: Vec::new(),
             now: None,
             trail: Trail::default(),
             sort: Sort::Processor,
@@ -73,14 +98,27 @@ impl Performance {
         cx.notify();
         if !is_seen {
             self.watching = None;
+            let watch = self.watch.clone();
+            let save = move || watch.lock().map(|mut w| w.history.flush().is_ok()).is_ok();
+            cx.background_executor().spawn(async move { save() }).detach();
             return;
         }
-        let monitor = self.monitor.clone();
+        read(
+            cx,
+            || History::default().events(Range::Day, 10, unix_now()).unwrap_or_default(),
+            |this, events, cx| {
+                this.events = events;
+                cx.notify();
+            },
+        )
+        .detach();
+        let watch = self.watch.clone();
         self.watching = Some(cx.spawn(async move |this, cx| {
             let mut is_first = true;
             loop {
-                let monitor = monitor.clone();
-                let sample = cx.background_executor().spawn(async move { monitor.lock().ok().map(|mut m| m.sample()) });
+                let watch = watch.clone();
+                let sample =
+                    cx.background_executor().spawn(async move { watch.lock().ok().map(|mut w| w.sample(!is_first)) });
                 let Some(sample) = sample.await else { return };
                 if !is_first {
                     let seen = this.update(cx, |this, cx| {
@@ -217,6 +255,26 @@ impl Performance {
         Some(section("Slowing it down", "", list, cx))
     }
 
+    fn lately(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        if self.events.is_empty() {
+            return None;
+        }
+        let mut list = surface(cx).px_4();
+        for (i, event) in self.events.iter().enumerate() {
+            list = list.when(i > 0, |this| this.child(hairline(cx))).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(event.app.clone()))
+                    .child(tabular(quiet(event.summary.clone(), cx)).flex_none())
+                    .child(quiet(dates::ago(event.at), cx).flex_none().w(px(120.)).text_right()),
+            );
+        }
+        Some(section("Stood out in the last 24 hours", "While this page or another monitor was watching.", list, cx))
+    }
+
     fn apps(&self, now: &Snapshot, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut list = surface(cx).px_4().py_1();
         for (i, at) in busiest(&now.groups, self.sort, LISTED).into_iter().enumerate() {
@@ -346,6 +404,55 @@ fn tile(name: &'static str, figure: String, note: String, trail: &VecDeque<f32>,
         )
 }
 
+/// Every sensor and fan. Holding a fan stays with the command line, which
+/// needs an administrator and gives it back however it ends.
+fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
+    let t = theme(cx);
+    let mut list = surface(cx).px_4();
+    let mut is_first = true;
+    let mut add = |list: gpui::Div, mark: &'static str, name: String, note: String, figure: String| {
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .py_2()
+            .child(icon(mark, 17., t.depth[3]))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(quiet(note, cx).flex_none())
+            .child(tabular(div().flex_none().w(px(86.)).text_right().font_weight(FontWeight::MEDIUM).child(figure)));
+        let list = list.when(!is_first, |this| this.child(hairline(cx)));
+        is_first = false;
+        list.child(row)
+    };
+    for sensor in &now.sensors {
+        let limit = sensor.limit.map_or(String::new(), |l| format!(", critical at {l:.0} °C"));
+        let note = format!("{}{limit}", sensor.group.title());
+        list = add(list, "thermometer", sensor.label.clone(), note, format!("{:.0} °C", sensor.celsius));
+    }
+    for fan in &now.fans {
+        list = add(list, "fan", fan.name.clone(), performance::mode(fan), format!("{} RPM", format::count(fan.rpm)));
+    }
+    if is_first {
+        list = list.py_3().child(quiet("This computer reports no temperatures or fans.", cx));
+    }
+    let note = missing_sensors().unwrap_or_default();
+    let hold = performance::hold_command(&now.fans).map(|command| {
+        let copied = command.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_1()
+            .child(quiet("Fans follow the temperature. The ballast command can hold one for as long as it runs:", cx))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(command))
+            .child(Button::new("copy-hold", "Copy the Command").icon_only("copy").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            }))
+    });
+    div().flex().flex_col().gap_2().child(section("Temperatures and fans", note, list, cx)).children(hold)
+}
+
 /// How busy each core is, side by side.
 fn cores_strip(cores: &[f64], cx: &App) -> impl IntoElement + use<> {
     let t = theme(cx);
@@ -385,7 +492,9 @@ impl Render for Performance {
             .child(head)
             .child(self.tiles(&now, cx))
             .children(self.culprits(&now, cx))
-            .child(self.apps(&now, cx));
+            .child(self.apps(&now, cx))
+            .children(self.lately(cx))
+            .child(heat(&now.thermals, cx));
         self.now = Some(now);
         ui::page("performance", &self.scroll, content)
     }

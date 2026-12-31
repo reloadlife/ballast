@@ -175,6 +175,13 @@ pub fn band(bytes: i64, largest: i64) -> usize {
     (share.sqrt() * 4.0).round() as usize
 }
 
+/// What a list of this folder, or of the hotspots, is saved as at first.
+pub fn export_name(folder: Option<&str>) -> String {
+    let name = folder.map_or("hotspots", ballast_core::paths::name);
+    let name: String = name.trim_start_matches('.').chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
+    format!("{}.csv", if name.is_empty() { "disk" } else { &name })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +197,12 @@ mod tests {
             (1..=children as i64).map(|n| Entry::folder(row(n + 1, &format!("d{n}"), 0, n), "/")).collect();
         entries.push(Entry { id: None, bytes: 50, files: 1, ..Entry::folder(row(0, "big.iso", 0, 0), "/") });
         FolderPage::new(root.clone(), "/".into(), vec![root], entries)
+    }
+
+    #[test]
+    fn an_exported_list_is_called_after_its_folder() {
+        let names = [Some("/home/me/.cache"), Some("/"), Some("C:/"), None].map(export_name);
+        assert_eq!(names, ["cache.csv", "disk.csv", "C.csv", "hotspots.csv"]);
     }
 
     #[test]

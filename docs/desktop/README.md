@@ -14,19 +14,23 @@ Every page, in light and dark, is in this folder.
 | Page | |
 |---|---|
 | Home | Free space, what fills the disk, and what's worth doing about it |
-| Clean Up | Everything that could go, with a verdict and a reason; tick, confirm once, see what came back, Put Back |
-| Explorer | Folders with their sizes, as a map and a list; search; the largest files |
+| Clean Up | Everything that could go, with a verdict and a reason; tick, confirm once, see what came back, Put Back. Measure turns "up to" into a figure |
+| Explorer | Folders with their sizes, as a map and a list; search; the largest files; hotspots, where space concentrates; saving a list as CSV or JSON |
 | What Grew | Folders that grew since yesterday, last week or last month |
 | Duplicates | Large files with the same contents; pick the copy that stays |
+| Media | What media apps keep. On Linux and Windows the engine only knows Spotify so far |
+| System Data | What's outside your home folder and the apps, what couldn't be measured, and deleted files a program still has open |
 | Drives | Other drives, each with an index of its own, and the build folders on them |
 | History | The last 20 cleanups, with Put Back |
 | Projects | Repositories, what their builds take, and extra Git worktrees |
-| Homebrew | Installed packages, updates and uninstalling, where Homebrew is installed |
-| Performance | Processor, memory, disk, network and the busiest apps, measured only while you look |
+| Homebrew | Installed packages, updates, uninstalling one or everything nothing needs, where Homebrew is installed |
+| Performance | Processor, memory, disk, network and the busiest apps, what stood out in the last day, every temperature and fan; measured only while you look |
 | Health | What the system says about its drives and its security; known vulnerabilities, asked online only after a yes each time |
-| Settings | Protected and excluded folders, the low-space warning, cleaning on its own, light or dark |
+| Settings | Protected and excluded folders, the low-space warning, cleaning on its own every day or now, light or dark |
 
-The app removes nothing itself. Everything goes through the engine's `Cleaner`, to the Trash unless you choose otherwise, and is written to the history item by item. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
+Holding a fan at a speed stays with the command line: it needs an administrator, and has to give the fan back however it ends. The Performance page shows the command where a fan can be held.
+
+The app removes nothing itself. Files are cleaned through the engine's `Cleaner`, to the Trash unless you choose otherwise, and written to the history item by item. Git removes worktrees and Homebrew its packages; neither is in the history. Deleting for good, removing a worktree and forcing an app to quit take a tick at "I understand this can't be undone" first.
 
 ## Keys
 

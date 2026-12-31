@@ -9,9 +9,11 @@ pub mod health;
 pub mod history;
 pub mod home;
 pub mod homebrew;
+pub mod media;
 pub mod performance;
 pub mod projects;
 pub mod settings;
+pub mod system_data;
 
 use std::sync::LazyLock;
 
@@ -42,6 +44,8 @@ const ALL: &[Page] = &[
     explorer::PAGE,
     growth::PAGE,
     duplicates::PAGE,
+    media::PAGE,
+    system_data::PAGE,
     drives::PAGE,
     history::PAGE,
     projects::PAGE,

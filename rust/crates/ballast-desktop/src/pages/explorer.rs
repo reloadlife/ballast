@@ -14,8 +14,9 @@ use super::Page;
 use crate::app::{Back, Down, Open, Up};
 use crate::logic::cleanup;
 use crate::logic::engine::{self, DiskId, Place};
-use crate::logic::explorer::{BigFile, FolderPage, Hit, Sort, Tile, band, step};
+use crate::logic::explorer::{BigFile, FolderPage, Hit, Sort, Tile, band, export_name, step};
 use crate::logic::text::{self, percent, plural};
+use crate::logic::tools;
 use crate::logic::treemap::{Rect, layout};
 use crate::state::{Ballast, Event};
 use crate::ui::input::{Field, FieldEvent};
@@ -40,6 +41,7 @@ enum Showing {
     Folder,
     Search,
     LargeFiles,
+    Hotspots,
 }
 
 /// One row, whatever it came from.
@@ -64,6 +66,7 @@ struct Explorer {
     tiles: Vec<Tile>,
     hits: Vec<Hit>,
     files: Option<Vec<BigFile>>,
+    hotspots: Option<Vec<Hit>>,
     sort: Sort,
     selected: Option<usize>,
     /// The verdict on what's selected, once it's known.
@@ -108,6 +111,7 @@ impl Explorer {
             tiles: Vec::new(),
             hits: Vec::new(),
             files: None,
+            hotspots: None,
             sort: Sort::Size,
             selected: None,
             judged: None,
@@ -211,7 +215,7 @@ impl Explorer {
 
     /// The same view of an index that changed.
     fn read_again(&mut self, cx: &mut Context<Self>) {
-        self.files = None;
+        (self.files, self.hotspots) = (None, None);
         // A full scan numbers folders anew, so the path is what stays.
         let place = self.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
         let (disk, showing) = (self.disk.clone(), self.showing);
@@ -223,6 +227,7 @@ impl Explorer {
                 Showing::Folder => {}
                 Showing::Search => this.find(cx),
                 Showing::LargeFiles => this.show_files(cx),
+                Showing::Hotspots => this.show_hotspots(cx),
             }
         });
     }
@@ -266,6 +271,58 @@ impl Explorer {
         cx.notify();
     }
 
+    fn show_hotspots(&mut self, cx: &mut Context<Self>) {
+        self.showing = Showing::Hotspots;
+        self.select(None, cx);
+        if self.hotspots.is_none() {
+            let disk = self.disk.clone();
+            self.read(
+                Duration::ZERO,
+                cx,
+                move || tools::hotspots(&disk),
+                |this, found, _| {
+                    this.hotspots = Some(found);
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                },
+            );
+        }
+        cx.notify();
+    }
+
+    /// Saves the folders on show as a table, where the person says.
+    fn export(&mut self, cx: &mut Context<Self>) {
+        let is_folder = self.showing == Showing::Folder;
+        let folder = self.page.as_ref().map(|p| p.path.clone()).filter(|_| is_folder);
+        let name = export_name(folder.as_deref());
+        let home = paths::native(paths::home());
+        let asked = cx.prompt_for_new_path(&home, Some(&name));
+        let (disk, model) = (self.disk.clone(), self.model.clone());
+        cx.spawn(async move |_, cx| {
+            let file = match asked.await {
+                Ok(Ok(Some(file))) => {
+                    paths::from_native(&file).ok_or_else(|| "This file name can't be used.".to_owned())
+                }
+                // Desktops without a save dialog get it in their home folder.
+                Ok(Err(_)) => Ok(paths::join(paths::home(), &name)),
+                _ => return,
+            };
+            let work = move || {
+                let file = file?;
+                let count = tools::export(&disk, folder.as_deref(), &file).map_err(|e| e.to_string())?;
+                Ok::<_, String>(format!("{} written to {}.", plural(count, "folder"), text::path(&file)))
+            };
+            let result = cx.background_executor().spawn(async move { work() }).await;
+            model.update(cx, |model, cx| {
+                (model.notice, model.error) = match result {
+                    Ok(done) => (Some(done), None),
+                    Err(error) => (None, Some(error)),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     // MARK: Rows
 
     fn count(&self) -> usize {
@@ -273,6 +330,7 @@ impl Explorer {
             Showing::Folder => self.page.as_ref().map_or(0, |p| p.entries.len()),
             Showing::Search => self.hits.len(),
             Showing::LargeFiles => self.files.as_ref().map_or(0, Vec::len),
+            Showing::Hotspots => self.hotspots.as_ref().map_or(0, Vec::len),
         }
     }
 
@@ -291,8 +349,9 @@ impl Explorer {
                     is_locked: entry.is_locked,
                 }
             }
-            Showing::Search => {
-                let hit = self.hits.get(index)?;
+            Showing::Search | Showing::Hotspots => {
+                let is_search = self.showing == Showing::Search;
+                let hit = if is_search { self.hits.get(index)? } else { self.hotspots.as_ref()?.get(index)? };
                 Row {
                     name: hit.name.clone(),
                     path: hit.path.clone(),
@@ -359,7 +418,7 @@ impl Explorer {
                 }
             }
             Showing::Search => self.search.update(cx, |search, cx| search.set_text("", cx)),
-            Showing::LargeFiles => {
+            Showing::LargeFiles | Showing::Hotspots => {
                 self.showing = Showing::Folder;
                 self.select(None, cx);
             }
@@ -388,22 +447,36 @@ impl Explorer {
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_wide = window.viewport_size().width > px(980.);
-        let is_files = self.showing == Showing::LargeFiles;
+        let (is_files, is_hotspots) = (self.showing == Showing::LargeFiles, self.showing == Showing::Hotspots);
+        let can_export = is_hotspots || self.showing == Showing::Folder && self.page.is_some();
         let tabs = div()
             .flex()
             .gap_1()
-            .child(Button::new("folders", "Folders").icon("layout-grid").chosen(!is_files).on_click(cx.listener(
-                |this, _, _, cx| {
-                    if this.showing == Showing::LargeFiles {
+            .child(Button::new("folders", "Folders").icon("layout-grid").chosen(!is_files && !is_hotspots).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if matches!(this.showing, Showing::LargeFiles | Showing::Hotspots) {
                         this.back(cx);
                     }
-                },
-            )))
+                }),
+            ))
             .child(
                 Button::new("large-files", "Large Files")
                     .icon("file")
                     .chosen(is_files)
                     .on_click(cx.listener(|this, _, _, cx| this.show_files(cx))),
+            )
+            .child(
+                Button::new("hotspots", "Hotspots")
+                    .icon("flame")
+                    .chosen(is_hotspots)
+                    .hint("Folders that hold much themselves, wherever they are")
+                    .on_click(cx.listener(|this, _, _, cx| this.show_hotspots(cx))),
+            )
+            .child(
+                Button::new("export", "Export This List…")
+                    .icon_only("download")
+                    .disabled(!can_export)
+                    .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
             );
         let search = div().when_else(is_wide, |this| this.w(px(260.)), |this| this.w_full()).child(self.search.clone());
         div()
@@ -425,6 +498,10 @@ impl Explorer {
             Showing::LargeFiles => {
                 let sum: i64 = self.files.iter().flatten().map(|f| f.bytes).sum();
                 return line.child(told("The biggest files on this disk".into())).child(quiet(format::bytes(sum), cx));
+            }
+            Showing::Hotspots => {
+                let note = "The space is in these folders themselves, not in one further down.";
+                return line.child(told("Where space concentrates".into())).child(quiet(note, cx).truncate());
             }
             Showing::Folder => {}
         }
@@ -684,9 +761,14 @@ impl Explorer {
                         .child(div().h_full().rounded_full().w(relative(share)).bg(t.depth[3])),
                 )
                 .child(tabular(
-                    div().w(px(120.)).flex_none().text_right().text_sm().text_color(t.quiet).truncate().child(
-                        if self.showing == Showing::Search { String::new() } else { text::changed(row.changed) },
-                    ),
+                    div()
+                        .w(px(120.))
+                        .flex_none()
+                        .text_right()
+                        .text_sm()
+                        .text_color(t.quiet)
+                        .truncate()
+                        .child(if row.changed == 0 { String::new() } else { text::changed(row.changed) }),
                 ))
             })
             .child(tabular(div().w(px(84.)).flex_none().text_right().font_weight(FontWeight::MEDIUM).child(bytes)))
@@ -701,6 +783,9 @@ impl Explorer {
                 _ if self.is_reading => ("Reading", "One moment.".into()),
                 Showing::Search => ("No folder has that in its name", "Files aren't searched, only folders.".into()),
                 Showing::LargeFiles => ("No big files", "Nothing on this disk is over 50 MB.".into()),
+                Showing::Hotspots => {
+                    ("Spread out", "No single folder holds much by itself: the space is in many small ones.".into())
+                }
                 Showing::Folder => match &self.page {
                     Some(page) if page.is_locked => (
                         "This folder can't be read",
@@ -719,6 +804,7 @@ impl Explorer {
             Showing::Folder => self.page.as_ref().map_or(1, FolderPage::largest),
             Showing::Search => self.hits.first().map_or(1, |h| h.bytes),
             Showing::LargeFiles => self.files.iter().flatten().next().map_or(1, |f| f.bytes),
+            Showing::Hotspots => self.hotspots.iter().flatten().next().map_or(1, |h| h.bytes),
         }
         .max(1);
         let rows = uniform_list(
