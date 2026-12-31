@@ -295,7 +295,6 @@ impl Render for Brew {
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .pb_4()
                         .child(
                             list(self.rows.clone(), move |at, _, cx| entity.update(cx, |this, cx| this.row(at, cx)))
                                 .size_full(),

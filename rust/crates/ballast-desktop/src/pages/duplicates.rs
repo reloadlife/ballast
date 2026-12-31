@@ -155,7 +155,11 @@ impl Duplicates {
     fn row(&mut self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(report) = self.report.clone() else { return div().into_any_element() };
         let Some(group) = report.groups.get(at) else { return div().into_any_element() };
-        let saving = self.choices.kept(at, group).map_or(0, |kept| group.reclaimable(kept));
+        let gain = match self.choices.kept(at, group) {
+            Some(kept) => format!("{} to gain", format::bytes(group.reclaimable(kept))),
+            // All of them are where a cleanup may take them.
+            None => "Pick the one that stays".into(),
+        };
         let title = format!("{} of {}", plural(group.copies.len(), "copy"), format::bytes(group.size));
         let name = paths::name(&group.copies[0].path).to_owned();
         let mut card = surface(cx).px_3().py_2().child(
@@ -172,7 +176,7 @@ impl Duplicates {
                         .child(div().font_weight(FontWeight::MEDIUM).truncate().child(name))
                         .child(quiet(title, cx)),
                 )
-                .child(tabular(quiet(format!("{} to gain", format::bytes(saving)), cx)).flex_none()),
+                .child(tabular(quiet(gain, cx)).flex_none()),
         );
         for copy in &group.copies {
             card = card.child(hairline(cx)).child(self.copy(at, group, copy, cx));
@@ -214,7 +218,9 @@ impl Duplicates {
             }
             cx.notify();
         });
-        let folder = paths::parent(&copy.path).unwrap_or("/");
+        // The set is named after its first copy.
+        let has_same_name = paths::name(&copy.path) == paths::name(&group.copies[0].path);
+        let place = if has_same_name { paths::parent(&copy.path).unwrap_or("/") } else { &copy.path };
         let changed = format!("changed {}", text::changed(copy.modified));
         let note = blocked.map_or(changed, str::to_owned);
         div()
@@ -223,14 +229,14 @@ impl Duplicates {
             .gap_2()
             .py_1()
             .child(mark)
-            .child(div().flex_1().min_w_0().child(div().truncate().child(text::path(folder))).child(quiet(note, cx)))
+            .child(div().flex_1().min_w_0().child(div().truncate().child(text::path(place))).child(quiet(note, cx)))
             .child(if is_kept {
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .px_3()
+                    .px_1()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .child(icon("check", 15., t.depth[4]))

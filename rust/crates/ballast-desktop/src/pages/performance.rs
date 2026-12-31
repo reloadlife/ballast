@@ -34,6 +34,8 @@ const PAUSE: Duration = Duration::from_secs(2);
 /// The first sample has nothing to compare with.
 const FIRST: Duration = Duration::from_millis(400);
 const LISTED: usize = 30;
+/// Wide enough for the buttons at the end of a row.
+const ACTIONS: gpui::Pixels = px(88.);
 
 struct Performance {
     model: Entity<Ballast>,
@@ -232,7 +234,6 @@ impl Performance {
                     .flex_wrap()
                     .items_end()
                     .gap_3()
-                    .px_1()
                     .child(
                         div()
                             .flex_1()
@@ -273,6 +274,8 @@ impl Performance {
                 div()
                     .flex()
                     .flex_none()
+                    .justify_end()
+                    .w(ACTIONS)
                     .child(
                         Button::new(id("quit"), "Quit…")
                             .link()
@@ -286,7 +289,7 @@ impl Performance {
                     .into_any_element()
             } else {
                 // Part of the system, or another account's.
-                div().w(px(75.)).flex_none().into_any_element()
+                div().w(ACTIONS).flex_none().into_any_element()
             })
             .into_any_element()
     }

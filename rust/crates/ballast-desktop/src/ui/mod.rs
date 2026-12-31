@@ -379,7 +379,7 @@ pub fn section(title: impl Into<SharedString>, note: &str, content: impl IntoEle
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().px_1().child(heading(title)).when(!note.is_empty(), |this| this.child(quiet(note.to_owned(), cx))))
+        .child(div().child(heading(title)).when(!note.is_empty(), |this| this.child(quiet(note.to_owned(), cx))))
         .child(content)
 }
 
