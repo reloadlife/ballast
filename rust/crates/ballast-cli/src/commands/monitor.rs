@@ -8,7 +8,7 @@ use ballast_core::monitor::snapshot::{Battery, Pressure, Snapshot};
 use ballast_core::monitor::thermal::ThermalLevel;
 use ballast_core::monitor::{self, Monitor, text};
 use ballast_core::preferences::Preferences;
-use ballast_core::{Result, dates, format, sync};
+use ballast_core::{Result, dates, format, platform, sync};
 use serde::Serialize;
 
 use crate::interrupt::Interrupt;
@@ -343,6 +343,8 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
 }
 
 fn watch(interval: Duration, options: &Options, output: &Output) -> Result<()> {
+    // The history is a file in the home folder.
+    platform::check_account()?;
     let preferences = Preferences::load()?;
     let interrupt = Interrupt::catch();
     let mut monitor = Monitor::new();
