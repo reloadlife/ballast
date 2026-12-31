@@ -44,6 +44,13 @@ pub struct CleanedItem {
     pub moves: Vec<TrashMove>,
 }
 
+impl CleanedItem {
+    /// Its name, or the path's for a record without one.
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() { paths::name(&self.path) } else { &self.name }
+    }
+}
+
 /// Who asked for a cleanup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -124,6 +131,13 @@ impl CleanupRecord {
         did
     }
 
+    pub fn origin(&self) -> Origin {
+        match (self.auto, self.agent) {
+            (true, _) => Origin::Auto,
+            (_, true) => Origin::Agent,
+            _ => Origin::Person,
+        }
+    }
     pub fn unix_date(&self) -> i64 {
         (self.date + SINCE_2001) as i64
     }
@@ -293,5 +307,40 @@ mod tests {
         assert_eq!(std::fs::read_to_string(format!("{root}/gone/deep/one")).unwrap(), "one");
         assert_eq!(std::fs::read_to_string(format!("{root}/two")).unwrap(), "new");
         assert!(record.can_put_back() && record.was_put_back());
+    }
+
+    /// The Swift app's `TolerantDecodingTests`.
+    #[test]
+    fn missing_keys_are_filled_in() {
+        let (_dir, log, root) = log();
+        let text = r#"[
+            {"permanent": false, "items": [{"path": "/x/node_modules", "moves": [{"from": "/x/node_modules", "to": "/t/n"}]}]},
+            {"items": "nope"},
+            {"items": [{"path": "/y/target", "moves": [{"from": "/y/target"}, {"from": "/y/target", "to": "/t/target", "restored": true}]}]}
+        ]"#;
+        std::fs::write(format!("{root}/trash-log.json"), text).unwrap();
+        let records = log.load();
+        let item = &records[0].items[0];
+        assert_eq!(
+            (item.title(), item.bytes, item.moves[0].restored, records[0].auto),
+            ("node_modules", 0, false, false)
+        );
+        let last = records.last().unwrap();
+        assert_eq!(last.items[0].moves.len(), 1);
+        assert!(last.was_put_back() && !last.can_put_back() && !last.permanent);
+    }
+
+    /// A cleanup in progress logs itself after every item.
+    #[test]
+    fn a_record_grows_in_place() {
+        let (_dir, log, _) = log();
+        let mut record = CleanupRecord::new(false, Origin::Auto);
+        for name in ["a", "b"] {
+            let item = CleanedItem { name: name.into(), path: format!("/x/{name}"), bytes: 1, moves: Vec::new() };
+            record.items.push(item);
+            log.save(&record).unwrap();
+        }
+        let records = log.load();
+        assert_eq!((records.len(), records[0].items.len(), records[0].origin()), (1, 2, Origin::Auto));
     }
 }

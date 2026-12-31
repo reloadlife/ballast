@@ -38,6 +38,36 @@ pub fn home_from_user_database() -> Option<String> {
     }
 }
 
+/// This account's number; 0 on Windows, which has none.
+pub fn user_id() -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: takes no arguments and can't fail.
+        unsafe { libc::getuid() }
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+/// Whether there's a process with this number, anyone's. True where that
+/// can't be asked.
+pub(crate) fn is_running(id: i32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 only asks.
+        id <= 0
+            || unsafe { libc::kill(id, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = id;
+        true
+    }
+}
+
 /// Whether the disk holding `path` spins. None when the system won't say.
 pub fn is_rotational(path: &str) -> Option<bool> {
     static KNOWN: Mutex<Option<HashMap<u64, Option<bool>>>> = Mutex::new(None);

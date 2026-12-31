@@ -89,4 +89,14 @@ mod tests {
         let readings = load_from(&path).unwrap();
         assert_eq!((readings.len(), super::freed(&readings, 7)), (4, 12));
     }
+
+    #[test]
+    fn freed_counts_only_the_last_week() {
+        let now = unix_now_f64() - SINCE_2001;
+        let reading = |ago: f64, freed| Reading { date: now - ago, free: 0, freed };
+        let days = 86_400.0;
+        let readings =
+            [reading(10.0 * days, Some(5)), reading(2.0 * days, Some(2)), reading(60.0, None), reading(60.0, Some(1))];
+        assert_eq!(super::freed(&readings, 7), 3);
+    }
 }
