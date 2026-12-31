@@ -1,10 +1,16 @@
+mod admin_scan;
+mod auto_clean;
+mod check_space;
 mod clean;
 mod explain;
 mod folder;
+mod history;
 mod list;
 mod mcp;
 mod person;
+mod put_back;
 mod scan;
+mod settings;
 mod status;
 mod undo;
 
@@ -34,6 +40,18 @@ pub enum Command {
     Clean(clean::Options),
     /// Put the last cleanup made here back from the Trash
     Undo,
+    /// The last cleanups, and which can be put back
+    History,
+    /// Put any cleanup back from the Trash; asks at a terminal
+    PutBack(put_back::Options),
+    /// Clean build folders of projects nobody touched for a while
+    AutoClean(auto_clean::Options),
+    /// Warn when free space runs low
+    CheckSpace(check_space::Options),
+    /// Show or change what Ballast protects, skips and warns about
+    Settings(settings::Options),
+    /// Measure folders locked by permissions; asks for an administrator's password
+    AdminScan,
     /// Serve these as tools for AI agents (MCP over stdio)
     Mcp,
 }
@@ -47,6 +65,12 @@ pub fn run(command: Command, output: &Output) -> Result<()> {
         Command::Scan(options) => scan::run(&options, output),
         Command::Clean(options) => clean::run(&options, output),
         Command::Undo => undo::run(output),
+        Command::History => history::run(output),
+        Command::PutBack(options) => put_back::run(&options),
+        Command::AutoClean(options) => auto_clean::run(&options, output),
+        Command::CheckSpace(options) => check_space::run(&options, output),
+        Command::Settings(options) => settings::run(&options, output),
+        Command::AdminScan => admin_scan::run(output),
         Command::Mcp => mcp::serve(),
     }
 }

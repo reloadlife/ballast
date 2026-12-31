@@ -3,12 +3,11 @@ use std::collections::HashMap;
 use ballast_core::catalog::Catalog;
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
 use ballast_core::history::{CleanupRecord, Origin, TrashLog};
-use ballast_core::locks::FileLock;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
 use ballast_core::scan::{self, Job};
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::{Error, Result, format, paths, platform, readings, status, trash};
+use ballast_core::{Error, Result, autoclean, format, platform, readings, status, trash};
 use serde::Serialize;
 
 use super::{Session, absolute, person, scan::refresh_status};
@@ -106,7 +105,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     }
     let (lines, next) = if options.yes {
         // Never beside an auto-clean, or another of these.
-        let lock = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))?;
+        let lock = autoclean::run_lock()?;
         let Some(_lock) = lock else {
             return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
         };
@@ -174,7 +173,7 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
         println!("Nothing was changed.");
         return Ok(());
     }
-    let Some(_lock) = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))? else {
+    let Some(_lock) = autoclean::run_lock()? else {
         return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
     };
     let before = status::capacity().map(|c| c.free);
