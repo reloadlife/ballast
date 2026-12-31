@@ -347,6 +347,8 @@ impl Programs {
             Some("Windows installs and updates other apps with it.".into())
         } else if name.starts_with("CanonicalGroupLimited.") {
             Some("It may hold a whole Linux system with your files. `wsl --unregister` removes that.".into())
+        } else if name == "Microsoft.SecHealthUI" {
+            Some("It's how Windows shows its virus and firewall protection.".into())
         } else if is_shared(first) || is_shared(&name.replace('.', " ")) {
             Some("Windows or other programs use it.".into())
         } else if paths::is_inside(&tidy(&program.path), &tidy(paths::parent(&windows).unwrap_or("C:/Windows"))) {
@@ -360,7 +362,7 @@ impl Programs {
 
     /// Whether Windows lets this package go: only PowerShell says, and it
     /// takes seconds, so it's asked about the one that's to be removed.
-    fn check_removable(&self, tool: &str, program: &Program) -> Result<()> {
+    pub(super) fn check_removable(&self, tool: &str, program: &Program) -> Result<()> {
         let script = format!(
             "$ProgressPreference = 'SilentlyContinue'; Get-AppxPackage -Name '{}' | Where-Object {{ $_.PackageFullName -eq '{}' }} | \
             ForEach-Object {{ \"$($_.NonRemovable) $($_.SignatureKind)\" }}",

@@ -695,12 +695,14 @@ fn a_real_uninstaller_runs() {
     let rules = Rules::new(System::Windows, paths::home(), Inventory::default(), &[]);
     let preview = programs.preview(program, &listing, &rules).unwrap();
     println!("{preview:?}");
-    // One of Windows' own questions too, whatever it says about the package.
-    if let Some(package) = listing.programs.iter().find(|p| p.source == Source::Packaged && p.refusal.is_none()) {
+    // What Windows says about its packages, which only PowerShell knows.
+    let powershell = programs.tool("powershell").unwrap();
+    for package in listing.programs.iter().filter(|p| p.source == Source::Packaged) {
         let start = std::time::Instant::now();
-        let answer = programs.preview(package, &listing, &rules);
+        let answer = programs.check_removable(&powershell, package);
         println!("{}: {answer:?} after {:?}", package.name, start.elapsed());
-        assert!(answer.as_ref().err().is_none_or(|e| e.to_string().contains("part of Windows")), "{answer:?}");
+        let is_answer = |e: &Error| e.to_string().contains("part of Windows");
+        assert!(answer.as_ref().err().is_none_or(is_answer), "{answer:?}");
     }
     let removed = programs.uninstall(&preview, &listing, &rules).unwrap();
     assert!(removed.is_gone, "{removed:?}");

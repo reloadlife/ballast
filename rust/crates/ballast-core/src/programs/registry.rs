@@ -93,7 +93,7 @@ mod system {
 
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_BINARY, REG_QWORD,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_BINARY,
         RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -295,12 +295,10 @@ mod system {
     }
 
     fn packages() -> Vec<Package> {
-        let came = |full: &str| {
-            let family = windows::family_of(full)?;
-            let key = Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Families\{family}\{full}"), 0)?;
-            let (_, _, bytes) =
-                key.values().into_iter().find(|(n, kind, _)| n == "InstallTime" && *kind == REG_QWORD)?;
-            windows::file_time(u64::from_le_bytes(bytes.try_into().ok()?))
+        // Each version has a folder of its own, made when it came.
+        let came = |folder: &str| {
+            let made = std::fs::metadata(folder).ok()?.created().ok()?;
+            Some(made.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
         };
         let one = |full: String| {
             let key = Key::open(HKEY_CURRENT_USER, &format!(r"{PACKAGES}\Packages\{full}"), 0)?;
@@ -310,7 +308,7 @@ mod system {
             let mut apps: Vec<String> =
                 windows::manifest_apps(&manifest).iter().map(|n| shown_name(n, &full, &name)).collect();
             apps.dedup();
-            Some(Package { installed: came(&full), folder, apps, full })
+            Some(Package { installed: came(&folder), folder, apps, full })
         };
         package_names().into_iter().filter_map(one).collect()
     }
