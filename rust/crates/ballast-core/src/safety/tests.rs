@@ -478,3 +478,29 @@ fn tool_commands() {
     assert_eq!(Rules::command("npm cache clean --force").level, Safe);
     assert_eq!(Rules::command("ollama rm llama3").level, Caution);
 }
+
+/// On a Mac an .iso or .msi was kept for something else.
+#[test]
+fn installers_are_each_systems_own() {
+    let nobody = Inventory::default();
+    let mac = |name: &str| format!("/Users/me/Documents/{name}");
+    for (name, level) in
+        [("a.dmg", Level::Safe), ("a.XIP", Level::Safe), ("a.iso", Level::Caution), ("a.msi", Level::Caution)]
+    {
+        assert_eq!(rules(System::Mac, nobody.clone(), &[]).assess(&mac(name), false).level, level, "{name}");
+    }
+    check(System::Linux, &nobody, &[("/home/me/Documents/a.iso", Level::Safe)]);
+}
+
+#[test]
+fn a_virtual_machines_files_wait_for_its_app() {
+    let docker = running("Docker", "com.docker.docker", "/Applications/Docker.app");
+    for path in
+        ["VMs/Docker.raw", "VMs/a.vmem", "VMs/a.hds", "VMs/Pixel.avd/data", "old/.lima/default/disk", "VMs/a.vmsn"]
+    {
+        let path = format!("/Users/me/{path}");
+        let open = rules(System::Mac, docker.clone(), &[]).assess(&path, false);
+        assert_eq!(open.level, Level::QuitFirst, "{path}: {}", open.reason);
+        assert!(!rules(System::Mac, Inventory::default(), &[]).assess(&path, false).stops(), "{path}");
+    }
+}
