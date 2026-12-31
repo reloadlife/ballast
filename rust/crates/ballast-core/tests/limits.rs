@@ -109,8 +109,10 @@ fn a_scan_stays_within_its_limits() {
     ));
     assert!(folders > FOLDERS * 9 / 10);
     // SQLite's cache and the threads' buffers, then a little for each folder
-    // and each name of a linked file.
-    assert!(memory < 5_000_000 + folders * 70 + LINKS * 30, "{memory} bytes of memory");
+    // and each name of a linked file. A Mac's allocator keeps more around,
+    // whatever the size: 12.4 MB in all here, against 6.2 on Linux.
+    let fixed = if cfg!(target_os = "macos") { 10_000_000 } else { 5_000_000 };
+    assert!(memory < fixed + folders * 70 + LINKS * 30, "{memory} bytes of memory");
     assert!(size < folders * 160, "{size} bytes of index");
     // The index once, and its log at most once more.
     assert!(wrote < size * 5 / 2, "{wrote} bytes written for an index of {size}");

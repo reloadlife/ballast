@@ -3,40 +3,36 @@ use std::sync::Mutex;
 use rustc_hash::FxHashMap;
 
 const SHARDS: usize = 32;
-/// Inodes covered by one block of the set.
-const BLOCK_BITS: u64 = 4096;
 
 /// Hard-linked files already counted. One walk keeps its own; the walks and
 /// re-listings of one update share one, so a file with several names is
 /// counted once there too.
 ///
-/// A bitmap in 512-byte blocks: file numbers come in runs, so millions of
-/// them take a few megabytes where a hash set would take a hundred.
+/// A bitmap in words of 64: file numbers mostly come in runs, so a word
+/// stands for many of them, and one far from the others still takes only
+/// its own word.
+#[derive(Default)]
 pub struct HardLinks {
     shards: [Mutex<Shard>; SHARDS],
 }
 
-/// Blocks by device and block number.
-type Shard = FxHashMap<(u64, u64), Box<Block>>;
-
-type Block = [u64; (BLOCK_BITS / 64) as usize];
-
-impl Default for HardLinks {
-    fn default() -> Self {
-        Self { shards: std::array::from_fn(|_| Mutex::default()) }
-    }
-}
+/// Words by device and number.
+type Shard = FxHashMap<(u64, u64), u64>;
 
 impl HardLinks {
     /// True the first time a file is seen.
     pub fn insert(&self, device: u64, inode: u64) -> bool {
-        let (block, bit) = (inode / BLOCK_BITS, inode % BLOCK_BITS);
-        let mut shard = self.shards[block as usize % SHARDS].lock().unwrap();
-        let block = shard.entry((device, block)).or_insert_with(|| Box::new([0; (BLOCK_BITS / 64) as usize]));
-        let (word, mask) = (&mut block[(bit / 64) as usize], 1u64 << (bit % 64));
-        let new = *word & mask == 0;
-        *word |= mask;
+        let (word, mask) = (inode / 64, 1u64 << (inode % 64));
+        let mut shard = self.shards[word as usize % SHARDS].lock().unwrap();
+        let seen = shard.entry((device, word)).or_default();
+        let new = *seen & mask == 0;
+        *seen |= mask;
         new
+    }
+
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        self.shards.iter().map(|s| s.lock().unwrap().capacity() * (size_of::<((u64, u64), u64)>() + 1) * 8 / 7).sum()
     }
 }
 
@@ -52,5 +48,17 @@ mod tests {
             assert!(!links.insert(1, inode));
             assert!(links.insert(2, inode));
         }
+    }
+
+    /// On a disk in use for years they can be anywhere.
+    #[test]
+    fn file_numbers_far_apart_take_little_room() {
+        let (apart, together) = (HardLinks::default(), HardLinks::default());
+        for n in 0..200_000 {
+            assert!(apart.insert(1, n * 9_973));
+            assert!(together.insert(1, 5_000_000 + n));
+        }
+        assert!(apart.bytes() < 200_000 * 64, "{} bytes", apart.bytes());
+        assert!(together.bytes() < 200_000, "{} bytes", together.bytes());
     }
 }
