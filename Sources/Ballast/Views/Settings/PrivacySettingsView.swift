@@ -24,7 +24,7 @@ struct PrivacySettingsView: View {
                         Text("Which features get used, how long scans take and the rough size of cleanups, to learn what to improve. Never file or folder names, paths, app names or exact sizes.")
                     }
                 } footer: {
-                    Text("Off until you turn it on. Turning it off deletes the identifier and anything waiting to be sent.")
+                    Text("On unless you turn it off. Turning it off stops it at once and deletes the identifier and anything waiting to be sent.")
                 }
 
                 Section {
@@ -45,7 +45,7 @@ struct PrivacySettingsView: View {
                     }
                     .disabled(!model.sharesUsageData)
                 } footer: {
-                    Text("A random identifier made when you turned sharing on, so events from one Mac can be counted together. It isn't tied to you, your Apple Account or this Mac's serial number.")
+                    Text("A random identifier made when sharing started, so events from one Mac can be counted together. It isn't tied to you, your Apple Account or this Mac's serial number.")
                 }
 
                 Section {
@@ -66,7 +66,7 @@ struct PrivacySettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Usage sharing isn't set up in this build")
-                        Text("It has no project key to send with, so Ballast never records or sends usage data, and doesn't ask.")
+                        Text("It has no project key to send with, so Ballast never records or sends usage data.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }

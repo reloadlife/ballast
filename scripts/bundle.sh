@@ -21,11 +21,11 @@ if [ -f Resources/sparkle-public-key.txt ] && { [ "$BUILD_NUMBER" != 1 ] || [ -n
 fi
 SPARKLE_PUBLIC_KEY=${SPARKLE_PUBLIC_KEY:-}
 
-# Opt-in usage data (Sources/Ballast/Telemetry.swift): PostHog's public
+# Usage data (Sources/Ballast/Telemetry.swift): PostHog's public
 # project key ("phc_…") and host, from the committed Resources/telemetry.json
 # ({"apiKey": "…", "host": "…"}, see telemetry.example.json), else
 # POSTHOG_API_KEY and POSTHOG_HOST. With neither, the app is built without
-# them: it never records or sends usage data, and never asks. Like the
+# them: it never records or sends usage data. Like the
 # Sparkle key, local builds skip the committed file, so development builds
 # don't report into the real project; TELEMETRY_DEV=1 opts back in.
 if [ -f Resources/telemetry.json ] && { [ "$BUILD_NUMBER" != 1 ] || [ -n "${TELEMETRY_DEV:-}" ]; }; then

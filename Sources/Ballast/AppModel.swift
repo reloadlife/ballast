@@ -11,7 +11,7 @@ struct Refusal: Identifiable {
     let reason: String
 }
 
-/// What a finished cleanup did, shown in the Cleanup List.
+/// What a finished cleanup did, shown in the Clean Up page.
 struct CleanReport: Sendable {
     let outcomes: [CleanOutcome]
     /// Measured change in free space.
@@ -22,6 +22,15 @@ struct CleanReport: Sendable {
     let record: CleanupRecord?
 
     var failures: [CleanOutcome] { outcomes.filter { !$0.succeeded } }
+
+    /// Why less came back than was certain, when a permanent clean fell
+    /// well short of it.
+    var shortfall: String? {
+        let deleted = outcomes.filter { $0.succeeded && $0.moves.isEmpty }
+        let certain = Reclaim.total(deleted.map(\.item.reclaim)).certain
+        guard certain > 100_000_000, freed < certain / 2 else { return nil }
+        return "The files are gone, but the disk hasn't shown all of the space yet. Local snapshots can hold on to it for up to a day; System Data shows them."
+    }
 }
 
 /// What Put Back did for one cleanup.
@@ -204,35 +213,42 @@ struct Verdicts: Sendable {
     /// The apps snapshot these verdicts were worked out with.
     var generation = 0
     var items: [String: PlanItem] = [:]
-    /// New verdicts for Cleanup List items, by path.
+    /// New verdicts for Cleanup page items, by path.
     var plan: [String: Safety] = [:]
     var canRemove: [String: Bool] = [:]
     var safe: [ScanResult] = []
+    /// Caches and build files waiting on an open app, and those apps.
+    var quitFirst: [ScanResult] = []
+    var appsToQuit: [String] = []
+    /// A container app that isn't running, so nobody can size its storage.
+    var stoppedTool: StoppedTool?
     var due: [(Artifact, AutoCleanRule)] = []
 
     static func compute(_ input: Input) -> Verdicts {
         var verdicts = Verdicts()
         verdicts.generation = input.generation
-        func item(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool) -> PlanItem {
-            if let known = verdicts.items[path] ?? input.cached[path], known.bytes == bytes, known.action == action {
+        func item(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
+                  measured: Reclaim? = nil) -> PlanItem {
+            if var known = verdicts.items[path] ?? input.cached[path], known.bytes == bytes, known.action == action {
+                if let measured { known.measured = measured }
                 verdicts.items[path] = known
                 return known
             }
             let fresh = PlanItem.assess(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
-                                        apps: input.apps, protected: input.protected)
+                                        apps: input.apps, protected: input.protected, measured: measured)
             verdicts.items[path] = fresh
             return fresh
         }
         func item(for result: ScanResult) -> PlanItem? {
             result.target.action.map {
                 item(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0,
-                     isDirectory: result.target.isDirectory)
+                     isDirectory: result.target.isDirectory, measured: result.measured)
             }
         }
         for stale in input.reassess {
             verdicts.items[stale.path] = PlanItem.assess(
                 name: stale.name, path: stale.path, bytes: stale.bytes, action: stale.action,
-                isDirectory: stale.isDirectory, apps: input.apps, protected: input.protected)
+                isDirectory: stale.isDirectory, apps: input.apps, protected: input.protected, measured: stale.measured)
         }
         for planned in input.plan {
             verdicts.plan[planned.path] = item(name: planned.name, path: planned.path, bytes: planned.bytes,
@@ -240,6 +256,15 @@ struct Verdicts: Sendable {
         }
         for result in input.startup { _ = item(for: result) }
         verdicts.safe = StatusSnapshot.safeSuggestions(input.startup) { item(for: $0) }
+        for result in input.startup where result.target.category.isReclaimable {
+            guard let safety = item(for: result)?.safety, safety.level == .quitFirst, let app = safety.app,
+                  !verdicts.quitFirst.contains(where: {
+                      Catalog.covers($0.target.path, action: $0.target.action ?? .remove, result.target.path)
+                  }) else { continue }
+            verdicts.quitFirst.append(result)
+            if !verdicts.appsToQuit.contains(app.name) { verdicts.appsToQuit.append(app.name) }
+        }
+        verdicts.stoppedTool = StoppedTool.find(in: input.startup, apps: input.apps)
         verdicts.due = AutoClean.due(input.artifacts, settings: input.settings).filter { artifact, _ in
             item(name: artifact.path, path: artifact.path, bytes: artifact.bytes, action: .remove, isDirectory: true)
                 .safety.level == .safe
@@ -259,6 +284,24 @@ struct Verdicts: Sendable {
     }
 }
 
+/// A container app whose storage only it can size, while it isn't running.
+struct StoppedTool: Equatable, Sendable {
+    let name: String
+    let bytes: Int64
+
+    /// The app to open for each catalog entry that has one.
+    private static let owners = ["Docker": "com.docker.docker", "OrbStack": "dev.kdrag0n.MacVirt"]
+
+    static func find(in cleanup: [ScanResult], apps: AppInventory) -> StoppedTool? {
+        cleanup.filter { result in
+            guard result.target.action == .command(Catalog.dockerPrune), let owner = owners[result.target.name] else { return false }
+            return apps.installed.contains { $0.bundleID == owner } && !apps.running.contains { $0.bundleID == owner }
+        }
+        .max { $0.bytes < $1.bytes }
+        .map { StoppedTool(name: $0.target.name, bytes: $0.bytes) }
+    }
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -270,8 +313,11 @@ final class AppModel {
     /// connected drives that have been scanned.
     private(set) var cleanup: [ScanResult] = [] {
         didSet {
-            groups = Dictionary(grouping: cleanup, by: \.target.category).mapValues { $0.sorted { $0.bytes > $1.bytes } }
-            groupTotals = groups.mapValues { $0.reduce(0) { $0 + $1.bytes } }
+            groups = Dictionary(grouping: cleanup, by: \.target.category).mapValues { rows in
+                rows.sorted { ($0.reclaim.most, $0.bytes) > ($1.reclaim.most, $1.bytes) }
+            }
+            // What isn't known (a tool that clears part of a folder) adds nothing.
+            groupTotals = groups.mapValues { Reclaim.total($0.map(\.reclaim)).most }
         }
     }
     private(set) var hotspots: [Hotspot] = []
@@ -297,19 +343,21 @@ final class AppModel {
     private(set) var folderFiles: [LargeFile]?
 
 
-    /// The Cleanup List, in the order items were added.
+    /// The Clean Up page, in the order items were added.
     private(set) var plan: [PlanItem] = [] {
         didSet { plannedPaths = Set(plan.map(\.path)) }
     }
     private(set) var plannedPaths: Set<String> = []
-    var isListShown = false
     /// A screen the main window should switch to, e.g. from the menu bar
     /// item; RootView clears it once shown.
     var requestedPane: Pane?
-    /// Optional Suggestions section to focus when navigating from Overview's
-    /// interactive storage bar; CleanupView clears it once applied.
-    var requestedSuggestionSection: SuggestionSection?
+    /// What the Clean Up page should narrow to; it clears this once applied.
+    var requestedCleanupSection: CleanupSection?
+    /// The part of Files to scroll to; it clears this once shown.
+    var requestedFiles: SuggestionSectionID?
     private(set) var lastClean: CleanReport?
+    /// What the running (or last) cleanup works through, in order.
+    private(set) var cleaningItems: [PlanItem] = []
     /// Items still being measured after a drop.
     private(set) var measuring = 0
     /// Last item that couldn't be added, with why.
@@ -366,7 +414,7 @@ final class AppModel {
         if let date = overview?.scannedAt {
             return "Updated \(date.formatted(.relative(presentation: .named)))"
         }
-        return hasIndex ? "" : "Not scanned yet"
+        return hasIndex || hadIndexAtLaunch ? "" : "Not scanned yet"
     }
 
     /// When the startup disk's index was last brought up to date, while
@@ -387,17 +435,25 @@ final class AppModel {
         return scanned.map { "Updated \($0)" } ?? "Not scanned yet"
     }
     var usedBytes: Int64 { max(totalBytes - freeBytes, 0) }
-    var planBytes: Int64 { plan.reduce(0) { $0 + $1.bytes } }
+    var planReclaim: Reclaim { .total(plan.map(\.reclaim)) }
 
     /// What "Add All Safe Items" would actually clean right now: caches and
     /// build files that pass the safety check, nested items counted once.
     /// Kept in sync with the Clean Up button, so every screen shows one number.
-    private(set) var reclaimable: Int64 = 0
+    private(set) var safeReclaim = Reclaim.unknown
+    /// The part of it that comes back for certain: what the menu bar, the
+    /// widget and the low-space alert promise.
+    var reclaimable: Int64 { safeReclaim.certain }
 
     /// The suggestions behind `reclaimable`, outermost first. Startup
     /// disk only: this is the figure the menu bar and widget show.
     /// Worked out off the main thread whenever suggestions load.
     private(set) var safeSuggestions: [ScanResult] = []
+
+    /// Caches and build files that wait on an open app.
+    private(set) var quitFirstReclaim = Reclaim.unknown
+    private(set) var appsToQuit: [String] = []
+    private(set) var stoppedTool: StoppedTool?
 
     /// The startup disk's suggestions.
     private(set) var startupCleanup: [ScanResult] = []
@@ -489,17 +545,22 @@ final class AppModel {
     // MARK: Usage data
 
     @ObservationIgnored let telemetry = Telemetry.shared
-    /// The user's answer about sharing usage data; nil until they give one.
-    private(set) var telemetryDecision = Telemetry.shared.decision
-    /// Whether the startup disk had an index when Ballast opened: the
-    /// question about usage data waits for a launch after the first scan.
+    /// Whether the startup disk had an index when Ballast opened.
     private(set) var hadIndexAtLaunch = false
 
-    /// The one-time question on the Overview: only in a build that can send,
-    /// only before the user has answered, never on the launch that ran the
-    /// first scan.
-    var asksAboutUsageData: Bool {
-        telemetry.isAvailable && telemetryDecision == nil && hadIndexAtLaunch && hasIndex
+    /// Whether usage data is shared; nil until the notice has been shown.
+    private(set) var telemetryDecision = Telemetry.shared.decision
+    /// The notice that usage data is shared, until the user answers it.
+    private(set) var showsUsageNotice = Telemetry.shared.needsNotice
+
+    func usageNoticeShown() {
+        telemetry.noticeShown()
+        telemetryDecision = telemetry.decision
+    }
+
+    func answerUsageNotice(keepSharing: Bool) {
+        if keepSharing { telemetry.acceptNotice() } else { setSharesUsageData(false) }
+        showsUsageNotice = false
     }
 
     var sharesUsageData: Bool { telemetryDecision == .shared && telemetry.isSharing }
@@ -507,6 +568,7 @@ final class AppModel {
     func setSharesUsageData(_ share: Bool) {
         if share { telemetry.optIn() } else { telemetry.optOut() }
         telemetryDecision = telemetry.decision
+        showsUsageNotice = telemetry.needsNotice
     }
 
     /// A Suggestions section came into view.
@@ -1004,9 +1066,8 @@ final class AppModel {
         next.removeAll { Catalog.covers(item.path, action: item.action, $0.path) }
         next.append(item)
         plan = next
+        measureSharing()
         if lastClean != nil { lastClean = nil }
-        // The list stays as it is: closed, the dock shows the new item, and
-        // opening it is the dock's or the toolbar's job.
     }
 
     func toggle(_ result: ScanResult) {
@@ -1016,10 +1077,10 @@ final class AppModel {
     func listItem(for result: ScanResult) -> PlanItem? {
         guard let action = result.target.action else { return nil }
         return makeItem(name: result.target.name, path: result.target.path, bytes: result.bytes,
-                        action: action, isDirectory: result.target.isDirectory)
+                        action: action, isDirectory: result.target.isDirectory, measured: result.measured)
     }
 
-    /// List item for a folder shown in the Explorer (possibly blocked).
+    /// List item for a folder shown in Map (possibly blocked).
     func listItem(for row: DirRow) -> PlanItem? {
         guard let path = displayPath(of: row) else { return nil }
         return makeItem(name: row.name, path: path, bytes: row.total, action: .remove, isDirectory: true)
@@ -1034,7 +1095,7 @@ final class AppModel {
         makeItem(name: name, path: path, bytes: bytes, action: .remove, isDirectory: true)
     }
 
-    /// List item for a folder found via disk-wide search in Explorer.
+    /// List item for a folder found via disk-wide search in Disk.
     func listItem(for hit: SearchHit) -> PlanItem {
         makeItem(name: hit.row.name, path: hit.path, bytes: hit.row.total, action: .remove, isDirectory: true)
     }
@@ -1055,10 +1116,14 @@ final class AppModel {
                  action: .remove, isDirectory: installer.isDirectory)
     }
 
-    private func makeItem(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool) -> PlanItem {
-        if !reassessPending, let cached = itemCache[path], cached.bytes == bytes, cached.action == action { return cached }
+    private func makeItem(name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
+                          measured: Reclaim? = nil) -> PlanItem {
+        if !reassessPending, var cached = itemCache[path], cached.bytes == bytes, cached.action == action {
+            if let measured { cached.measured = measured }
+            return cached
+        }
         let item = PlanItem.assess(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
-                                   apps: apps, protected: preferences.protectedFolders)
+                                   apps: apps, protected: preferences.protectedFolders, measured: measured)
         itemCache[path] = item
         return item
     }
@@ -1232,10 +1297,36 @@ final class AppModel {
         }
         if next != plan { plan = next }
         safeSuggestions = verdicts.safe
-        let total = verdicts.safe.reduce(0) { $0 + $1.bytes }
-        if reclaimable != total { reclaimable = total }
+        let total = Reclaim.total(verdicts.safe.map(\.reclaim))
+        if safeReclaim != total { safeReclaim = total }
+        let waiting = Reclaim.total(verdicts.quitFirst.map(\.reclaim))
+        if quitFirstReclaim != waiting { quitFirstReclaim = waiting }
+        if appsToQuit != verdicts.appsToQuit { appsToQuit = verdicts.appsToQuit }
+        if stoppedTool != verdicts.stoppedTool { stoppedTool = verdicts.stoppedTool }
         autoCleanDue = verdicts.due
+        cleanupStamp += 1
         pruneItemCache()
+    }
+
+    /// Changes whenever what's cleanable got a new verdict or figure: the
+    /// caches behind `listItem(for:)` can't be observed.
+    private(set) var cleanupStamp = 0
+
+    /// Works verdicts out off the main thread, so rows find them ready.
+    func assessAhead(_ results: [ScanResult]) async {
+        let fresh = results.filter { $0.target.action != nil && itemCache[$0.target.path] == nil }
+        guard !fresh.isEmpty else { return }
+        let (apps, protected, generation) = (apps, preferences.protectedFolders, appsGeneration)
+        let items = await Task.detached(priority: .userInitiated) {
+            fresh.compactMap { result in
+                result.target.action.map {
+                    PlanItem.assess(name: result.target.name, path: result.target.path, bytes: result.bytes, action: $0,
+                                    isDirectory: result.target.isDirectory, apps: apps, protected: protected, measured: result.measured)
+                }
+            }
+        }.value
+        guard generation == appsGeneration, !reassessPending else { return }
+        for item in items { itemCache[item.path] = item }
     }
 
     /// Keeps the verdict cache from growing without bound as folders are
@@ -1262,7 +1353,7 @@ final class AppModel {
     }
 
     var readyItems: [PlanItem] { plan.filter(\.isReady) }
-    var readyBytes: Int64 { readyItems.reduce(0) { $0 + $1.bytes } }
+    var readyReclaim: Reclaim { .total(readyItems.map(\.reclaim)) }
 
     /// Cleans every ready item (scoped to `reviewedIDs` when provided so
     /// newly eligible items never sneak past confirmation), then remeasures
@@ -1277,7 +1368,7 @@ final class AppModel {
     }
 
     /// Follow-up for a Trash cleanup: empties the Trash for real. The
-    /// Cleanup List isn't touched, so items added meanwhile stay.
+    /// Cleanup page isn't touched, so items added meanwhile stay.
     func emptyTrash() async {
         guard let ticket = await acquire(.user, "Emptying the Trash", purpose: .clean) else { return }
         let bytes = max(trashBytes, lastClean?.movedToTrash ?? 0)
@@ -1304,6 +1395,7 @@ final class AppModel {
         let volumes = disks.compactMap(\.mounted)
         let apps = self.apps
         lastClean = nil
+        cleaningItems = items
 
         let outcome = await execute(ticket, reloading: .all) { report, cancel -> Cleaned in
             let log = TrashLog.standard
@@ -1354,11 +1446,15 @@ final class AppModel {
         let freed = max(freeBytes - freeBefore, 0) + driveFreed
         cleanupLog = cleaned.log
         putBackReport = nil
+        sharingStale = .now
+        if outcomes.contains(where: { $0.succeeded && $0.item.action == .command("brew cleanup -s --prune=all") }) {
+            Homebrew.forgetPreviews()
+        }
         lastClean = CleanReport(outcomes: outcomes, freed: freed, movedToTrash: trashed, record: cleaned.record)
         let succeeded = outcomes.filter(\.succeeded)
         if !succeeded.isEmpty {
             telemetry.record(.cleanupCompleted(items: CountBucket(succeeded.count),
-                                               freed: SizeBucket(bytes: succeeded.reduce(0) { $0 + $1.item.bytes }),
+                                               freed: SizeBucket(bytes: Reclaim.total(succeeded.map(\.item.reclaim)).most),
                                                method: permanently ? .delete : .trash, source: .manual))
         }
         if !cleaned.measured {
@@ -1634,10 +1730,6 @@ final class AppModel {
     private(set) var appCaches: [AppCacheBreakdown]?
     /// A load is running.
     private(set) var isLoadingAppCaches = false
-    /// What the listed app caches add on top of Suggestions: folders that
-    /// "User caches" (~/Library/Caches) or another entry already counts
-    /// are left out, so the two figures can be added.
-    private(set) var appCachesUncoveredBytes: Int64 = 0
     @ObservationIgnored private var appCachesRequest = 0
     @ObservationIgnored private var appCachesCancel = CancelFlag()
 
@@ -1666,17 +1758,6 @@ final class AppModel {
         isLoadingAppCaches = false
         guard let found else { return }
         appCaches = found
-        appCachesUncoveredBytes = found.reduce(0) { $0 + $1.uncoveredBytes }
-    }
-
-    /// Puts every folder of an app's cache on the Cleanup List, emptied in
-    /// place where the knowledge base says so and removed otherwise, each
-    /// with a safety verdict worked out now, off the main thread ("quit
-    /// first" while the app is open). Folders already on the list, or
-    /// cleaned by something on it (User caches), stay as they are. Returns
-    /// at once; the list changes when the verdicts are ready.
-    func addToPlan(_ breakdown: AppCacheBreakdown) {
-        addToPlan(breakdown.planCandidates, title: breakdown.title)
     }
 
     // MARK: Music & media
@@ -1688,9 +1769,6 @@ final class AppModel {
     /// every index reload.
     private(set) var media: [MediaLocation]?
     private(set) var isLoadingMedia = false
-    /// The locations' own bytes added up, leaving out what Suggestions
-    /// already counts (Spotify's cache is in User caches).
-    private(set) var mediaUncoveredBytes: Int64 = 0
     @ObservationIgnored private var mediaRequest = 0
     @ObservationIgnored private var mediaCancel = CancelFlag()
 
@@ -1717,50 +1795,6 @@ final class AppModel {
         isLoadingMedia = false
         guard let found else { return }
         media = found
-        mediaUncoveredBytes = found.filter { $0.coveredBy == nil && $0.canAddToPlan }.reduce(0) { $0 + $1.ownBytes }
-    }
-
-    /// Puts a location on the Cleanup List with a fresh verdict, like
-    /// `addToPlan(_: AppCacheBreakdown)`. Guidance-only locations
-    /// (`canAddToPlan` false) are refused with their guidance instead.
-    func addToPlan(_ location: MediaLocation) {
-        guard let candidate = location.planCandidate else {
-            refusal = Refusal(name: location.name, reason: location.guidance ?? location.reason)
-            return
-        }
-        addToPlan([candidate], title: location.name)
-    }
-
-    @ObservationIgnored private var planAdditions: Task<Void, Never>?
-
-    /// Assesses candidates off the main thread, then adds them in order.
-    /// Blocked ones are skipped; if every one is, the reason is shown.
-    private func addToPlan(_ candidates: [PlanCandidate], title: String) {
-        let fresh = candidates.filter { !isPlanned($0.path) }
-        guard !fresh.isEmpty else { return }
-        let apps = self.apps
-        let protected = preferences.protectedFolders
-        let generation = appsGeneration
-        let previous = planAdditions
-        planAdditions = Task {
-            await previous?.value
-            let items = await Task.detached(priority: .userInitiated) {
-                fresh.map {
-                    PlanItem.assess(name: $0.name, path: $0.path, bytes: $0.bytes, action: $0.action,
-                                    isDirectory: $0.isDirectory, apps: apps, protected: protected)
-                }
-            }.value
-            if generation == appsGeneration, !reassessPending {
-                for item in items { itemCache[item.path] = item }
-            }
-            var blocked: [PlanItem] = []
-            for item in items where !isPlanned(item.path) {
-                if item.safety.level == .blocked { blocked.append(item) } else { toggle(item) }
-            }
-            if let first = blocked.first, blocked.count == items.count {
-                refusal = Refusal(name: title, reason: first.safety.reason)
-            }
-        }
     }
 
     // MARK: Duplicates
@@ -1824,7 +1858,7 @@ final class AppModel {
         duplicateKeep[group.id] ?? group.suggestedKeep
     }
 
-    /// Picks the copy to keep. It comes off the Cleanup List if it was on
+    /// Picks the copy to keep. It comes off the Clean Up page if it was on
     /// it, so the list never holds every copy.
     func keep(_ path: String, in group: DuplicateGroup) {
         duplicateKeep[group.id] = path
@@ -1935,7 +1969,7 @@ final class AppModel {
 
     /// Folder sizes compared with an earlier day, for the Overview.
     private(set) var growth: GrowthSummary = .empty
-    /// The period picked on the Overview; nil picks the first with data.
+    /// The period picked in Grew; nil picks the first with data.
     var growthPeriod: GrowthPeriod? {
         didSet {
             guard growthPeriod != oldValue else { return }
@@ -1997,7 +2031,7 @@ final class AppModel {
 
     // MARK: Explorer
 
-    /// Opens a folder in the Explorer. The latest request wins, so a slow
+    /// Opens a folder in Disk. The latest request wins, so a slow
     /// load can't overwrite a newer one.
     func open(_ id: Int64) {
         exploreRequest += 1
@@ -2023,7 +2057,7 @@ final class AppModel {
         if let id = await explorerReader?.deepest(volumePath) { open(id) }
     }
 
-    /// Opens a folder in the Explorer from another screen, e.g. the Cleanup List.
+    /// Opens a folder in Map from another screen, e.g. the Clean Up page.
     func showInExplorer(_ path: String) {
         Task { await open(path: path) }
         requestedPane = .explorer
@@ -2035,13 +2069,18 @@ final class AppModel {
         return await explorerReader?.search(text) ?? []
     }
 
+    /// The same on the startup disk, whichever disk is on screen.
+    func startupFolders(named text: String, limit: Int) async -> [SearchHit] {
+        await reader.search(text, limit: limit)
+    }
+
     /// The open folder's children, for File › Export….
     var explorerExport: [ExportRow] {
         let whole = trail.last?.total ?? 0
         return children.compactMap { row in displayPath(of: row).map { ExportRow(path: $0, row: row, of: whole) } }
     }
 
-    /// Largest folders on the disk on screen, for File › Export… on the Overview.
+    /// Largest folders on the disk on screen, for File › Export….
     var hotspotExport: [ExportRow] {
         let whole = activeOverview?.root.total ?? 0
         return activeHotspots.map { ExportRow(path: $0.path, row: $0.row, of: whole) }
@@ -2099,7 +2138,7 @@ final class AppModel {
     private(set) var disks: [Disk] = []
     /// Connected volumes Ballast can't index (network drives), with why.
     private(set) var unsupportedDisks: [UnsupportedVolume] = []
-    /// The disk Overview and Explorer show.
+    /// The disk Space shows.
     private(set) var selectedDisk: DiskID = .startup
     /// The selected other disk's index, when it has one.
     private(set) var diskOverview: Overview?
@@ -2127,12 +2166,12 @@ final class AppModel {
         disks.filter { preferences.showRemovableDrives || !$0.isRemovable || selectedDisk == .volume($0.uuid) }
     }
 
-    /// The selected disk's index as Overview and Explorer read it.
+    /// The selected disk's index as Space reads it.
     var activeOverview: Overview? {
         selectedDisk == .startup ? overview : diskOverview
     }
 
-    /// Build folders found on a drive, as Suggestions lists them.
+    /// Build folders found on a drive, as Cleanup lists them.
     func buildBytes(on disk: Disk) -> Int64 {
         driveCleanup.filter { $0.target.path.hasPrefix(disk.path + "/") }.reduce(0) { $0 + $1.bytes }
     }
@@ -2165,7 +2204,7 @@ final class AppModel {
         return holder.map { .volume($0.uuid) } ?? .startup
     }
 
-    /// Switches Overview and Explorer to another disk.
+    /// Switches Space to another disk.
     func selectDisk(_ disk: DiskID) async {
         guard disk != selectedDisk else { return }
         selectedDisk = disk
@@ -2423,6 +2462,7 @@ final class AppModel {
             Task { await loadInstallers() }
             Task { await loadAppCaches() }
             Task { await loadMedia() }
+            measureSharing()
         }
 
         if selectedDisk == .startup {
@@ -2493,6 +2533,67 @@ final class AppModel {
         guard statfs(Paths.volumeRoot, &info) == 0 else { return nil }
         let block = Int64(info.f_bsize)
         return (Int64(info.f_bavail) * block, Int64(info.f_blocks) * block)
+    }
+
+    // MARK: Shared storage
+
+    @ObservationIgnored private var sharing: Task<Void, Never>?
+    @ObservationIgnored private var sharingCancel = CancelFlag()
+    /// Figures from before this are measured again: a cleanup makes more
+    /// of what's left unshared.
+    @ObservationIgnored private var sharingStale = Date.distantPast
+
+    /// Works out how much of each suggestion and list item nothing else
+    /// shares, in the background, then shows it everywhere at once. What
+    /// was measured in the last hour is left alone.
+    private func measureSharing() {
+        guard hasIndex else { return }
+        let cutoff = max(sharingStale, Date.now.addingTimeInterval(-3_600))
+        var due: [UnsharedStorage.Request] = []
+        func want(_ path: String, _ action: CleanAction, excluding: [String] = []) {
+            guard case .all = action.reach, UnsharedStore.shared.entry(path, action).map({ $0.date < cutoff }) ?? true else { return }
+            if case .vacuum = action { return }
+            due.append(.init(path: path, action: action, excluding: excluding))
+        }
+        for item in plan { want(item.path, item.action) }
+        for result in cleanup {
+            guard let action = result.target.action else { continue }
+            want(result.target.path, action, excluding: result.excluding)
+        }
+        sharingCancel.set()
+        sharing?.cancel()
+        guard !due.isEmpty else { return }
+        let cancel = CancelFlag()
+        sharingCancel = cancel
+        sharing = Task {
+            // Lets a burst of changes settle.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) { [due] in
+                for request in Set(due) {
+                    if cancel.isSet { break }
+                    guard let bytes = UnsharedStorage.measure(request, cancel: cancel) else { continue }
+                    UnsharedStore.shared.set(bytes, for: request.path, request.action)
+                }
+                UnsharedStore.shared.save()
+            }.value
+            guard !Task.isCancelled else { return }
+            takeMeasurements()
+        }
+    }
+
+    private func takeMeasurements() {
+        func taken(_ results: [ScanResult]) -> [ScanResult] {
+            results.map { var result = $0; result.takeMeasurement(); return result }
+        }
+        setCleanup(startup: taken(startupCleanup), drives: taken(driveCleanup))
+        safeSuggestions = taken(safeSuggestions)
+        safeReclaim = .total(safeSuggestions.map(\.reclaim))
+        for path in itemCache.keys { itemCache[path]?.takeMeasurement() }
+        let next = plan.map { var item = $0; item.takeMeasurement(); return item }
+        if next != plan { plan = next }
+        cleanupStamp += 1
+        saveSnapshot()
     }
 
     // MARK: Files

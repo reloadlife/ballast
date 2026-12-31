@@ -5,16 +5,14 @@ import SwiftUI
 ///
 /// 1. Clean Up moved items to the Trash: `fire(moved:to: .trash, from:)`.
 ///    The bytes drain out of their band into the Trash band. Free space
-///    didn't change, so nothing counts up and no light sweeps.
+///    didn't change, so nothing counts up.
 /// 2. Empty Trash, or a permanent clean: `fire(moved:to: .free, from:)`.
-///    The bytes drain into open water, free space counts up, and one light
-///    sweep crosses the glass panel (`freedToken`).
+///    The bytes drain into open water, and free space counts up.
 ///
 /// RootView's DropRelay fires it from each cleanup report; screens read it:
 ///
 ///     @Environment(\.ballastDrop) private var drop
-///     DepthBar(segments: …, free: …, total: …, drain: drop.latest)
-///     panel.lightSweep(trigger: drop.freedToken)
+///     DiskBlock(segments: …, free: …, drain: drop.latest)
 ///
 /// Every token only ever grows, so a view that appears later never replays
 /// an old drop: animations run on a *change* of token, not on its value.
@@ -26,8 +24,6 @@ final class BallastDrop {
 
     /// Bumped once per drop, either stage.
     private(set) var token = 0
-    /// Bumped once per stage-2 drop (space came back): drives the sweep.
-    private(set) var freedToken = 0
     /// Bumped for every cleanup report, whether or not it drained anything,
     /// so a screen holding its figures for the moment knows to let go.
     private(set) var reports = 0
@@ -62,7 +58,6 @@ final class BallastDrop {
         token &+= 1
         if destination == .free {
             freed = bytes
-            freedToken &+= 1
         }
     }
 
@@ -121,63 +116,6 @@ extension EnvironmentValues {
     @Entry var ballastDrop: BallastDrop = .shared
 }
 
-// MARK: Light sweep
-
-extension View {
-    /// One soft band of light crossing the view, once each time `trigger`
-    /// changes (never on appear, never idle). Clipped to `shape`, so it
-    /// follows a glass panel's corners. Nothing under Reduce Motion.
-    func lightSweep<Trigger: Equatable, S: Shape>(trigger: Trigger, in shape: S) -> some View {
-        modifier(LightSweep(trigger: trigger, shape: shape))
-    }
-
-    /// The sweep clipped to a `chartGlass()` panel's corners.
-    func lightSweep<Trigger: Equatable>(trigger: Trigger) -> some View {
-        lightSweep(trigger: trigger, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
-    }
-}
-
-private struct LightSweep<Trigger: Equatable, S: Shape>: ViewModifier {
-    let trigger: Trigger
-    let shape: S
-    /// Counts trigger changes: the keyframes play on each one.
-    @State private var runs = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if !reduceMotion {
-                    GeometryReader { geo in
-                        let width = geo.size.width
-                        LinearGradient(colors: [.clear, .white.opacity(colorScheme == .dark ? 0.18 : 0.5), .clear],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .frame(width: max(width * 0.35, 40))
-                            .keyframeAnimator(initialValue: 0.0, trigger: runs) { band, t in
-                                band
-                                    .offset(x: -width * 0.4 + width * 1.45 * t)
-                                    .opacity(t > 0 && t < 1 ? 1 : 0)
-                            } keyframes: { _ in
-                                KeyframeTrack {
-                                    MoveKeyframe(0.001)
-                                    CubicKeyframe(1, duration: Motion.sweepDuration)
-                                    MoveKeyframe(0)
-                                }
-                            }
-                    }
-                    .clipShape(shape)
-                    .blendMode(colorScheme == .dark ? .plusLighter : .softLight)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-            }
-            .onChange(of: trigger) {
-                if !reduceMotion { runs &+= 1 }
-            }
-    }
-}
-
 // MARK: Preview
 
 private struct SweepPreview: View {
@@ -219,7 +157,6 @@ private struct SweepPreview: View {
             }
             .padding(Theme.Space.inset)
             .chartGlass()
-            .lightSweep(trigger: drop.freedToken)
         }
         .padding(24)
         .frame(width: 560)

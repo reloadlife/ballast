@@ -573,12 +573,12 @@ import Testing
             ScanResult(target: Target(name: "Telegram chat database", path: "/a/db", category: .appData, action: .remove), bytes: 5_000_000_000),
             ScanResult(target: Target(name: "Other folder", path: "/b/other", category: .appData, action: nil), bytes: 1_000_000_000),
         ]
-        let entries = CleanerGroup.entries(from: rows)
-        #expect(entries.count == 2)
-        if case .group(let group) = entries[0] {
-            #expect(group.title == "Telegram")
-            #expect(group.rows.count == 2)
-            #expect(group.bytes == 9_000_000_000)
+        let lines = CleanupLines.make(rows.map { CleanupCandidate(result: $0, section: .appData) }) { _ in .caution }[.yourCall] ?? []
+        #expect(lines.count == 2)
+        if case .group(let title, _, _, let members)? = lines.first?.content {
+            #expect(title == "Telegram")
+            #expect(members.count == 2)
+            #expect(lines[0].bytes == 9_000_000_000)
         } else {
             Issue.record("Expected Telegram group first")
         }

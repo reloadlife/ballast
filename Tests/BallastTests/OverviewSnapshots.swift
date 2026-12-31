@@ -24,8 +24,6 @@ import Testing
             VStack(alignment: .leading, spacing: 22) {
                 StorageHeader(name: "Macintosh HD", detail: "\((Self.total - Self.free).bytes) of \(Self.total.bytes) used",
                               free: Self.free, total: Self.total, segments: Self.segments, systemData: {})
-                .background(alignment: .top) { HeaderContours() }
-                CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.gap) {
@@ -45,7 +43,7 @@ import Testing
                 ChartNote(symbol: "calendar", text: "Ballast needs a few days of history to show what grew.")
             }
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(.horizontal, Theme.Space.pageX)
         .padding(.vertical, Theme.Space.section)
         .background(Theme.water)
@@ -62,8 +60,6 @@ import Testing
         let page = VStack(alignment: .leading, spacing: 22) {
             StorageHeader(name: "Macintosh HD", detail: "490 GB of 494 GB used", free: 4_000_000_000,
                           total: 494_000_000_000, segments: low, isLow: true, systemData: {})
-            CleanablePanel(bytes: 0, review: {})
-            CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
             Self.folders
         }
         .frame(width: 420)
@@ -75,8 +71,8 @@ import Testing
     @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderMenuAndStates() throws {
         let board = HStack(alignment: .top, spacing: 32) {
             VStack(alignment: .leading, spacing: 12) {
-                MenuSummary(free: Self.free, total: Self.total, volume: "Macintosh HD", segments: Self.segments,
-                            reclaimable: 18_400_000_000, grewToday: 2_100_000_000, isLow: false) {
+                MenuSummary(figures: .init(free: Self.free, total: Self.total, volume: "Macintosh HD", segments: Self.segments,
+                                           reclaimable: 18_400_000_000, grewToday: 2_100_000_000), onClean: {}) {
                     Text("Updated 4 minutes ago")
                 }
                 Button {} label: { Text("Review Cleanup").frame(maxWidth: .infinity) }
@@ -94,7 +90,7 @@ import Testing
                         }
                     }
                 }
-                OverviewSkeleton().frame(height: 640)
+                HomeSkeleton().frame(height: 640)
             }
             .frame(width: 560)
         }
@@ -103,12 +99,10 @@ import Testing
         try Self.both(board, name: "overview-menu-states")
     }
 
-    /// The panel alone at full width, and the row controls on their own,
-    /// to tell renderer limits from layout faults.
-    @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderPanelAndControls() throws {
+    /// The row controls on their own, to tell renderer limits from layout
+    /// faults.
+    @Test(.enabled(if: ComponentSnapshots.folder != nil)) func renderControls() throws {
         let board = VStack(alignment: .leading, spacing: 24) {
-            CleanablePanel(bytes: 18_400_000_000, trash: 26_000_000_000, review: {}, emptyTrash: {})
-            CleanablePanel(bytes: 18_400_000_000, review: {})
             HStack(spacing: 24) {
                 WhatIsThisButton(path: "/Users/me/Library/Caches", level: .safe)
                 Button {} label: { Image(systemName: "plus.circle") }.buttonStyle(.plain)
@@ -117,7 +111,7 @@ import Testing
                 Button {} label: { Image(systemName: "plus.circle") }.buttonStyle(.borderless)
             }
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(24)
         .background(Theme.water)
         try Self.both(board, name: "overview-panel-controls")
@@ -132,7 +126,7 @@ import Testing
             HistorySection(points: Self.historyPoints)
             Self.stalledIndex
         }
-        .frame(width: Theme.Space.contentMax)
+        .frame(width: Theme.Space.columnMax)
         .padding(.horizontal, Theme.Space.pageX)
         .padding(.vertical, Theme.Space.section)
         .background(Theme.water)

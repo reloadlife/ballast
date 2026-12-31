@@ -16,40 +16,25 @@ if arguments.count >= 3, arguments[1] == FanController.flag {
 
 // Headless index maintenance: `Ballast --index full|update`.
 if arguments.count == 3, arguments[1] == "--index" {
-    // Run from a terminal, macOS checks the terminal's access, not Ballast's:
-    // every protected folder would read as empty and replace good sizes.
-    guard Access.hasFullDiskAccess else {
-        print("Ballast needs Full Disk Access here, or protected folders would be indexed as empty. Grant it to this terminal, or scan from the app.")
-        exit(1)
-    }
     let report: StatusHandler = { status in
         let walk = status.walk.map { " \($0.dirs) dirs \($0.bytes.formatted(.byteCount(style: .file)))" } ?? ""
         FileHandle.standardError.write(Data("\r\(status.title)\(walk)\u{1B}[K".utf8))
     }
     let start = Date.now
     do {
-        switch arguments[2] {
-        case "full": try ScanEngine.fullScan(report: report, cancel: CancelFlag())
-        case "update":
-            do {
-                try ScanEngine.update(report: report, cancel: CancelFlag())
-            } catch ScanEngine.Failure.needsFullScan {
-                try ScanEngine.fullScan(report: report, cancel: CancelFlag())
-            }
-        default: throw IndexError(message: "expected full or update")
-        }
-        StatusSnapshot.rebuild()
-        // Today's folder sizes, for "what grew"; the app's session copy is left alone.
-        if let db = try? IndexDB(path: Paths.index, mode: .read) {
-            try? GrowthStore().record(IndexReader.growthSizes(db), newSession: false)
-        }
-        StatusSnapshot.waitForWidgetReload()
+        guard ["full", "update"].contains(arguments[2]) else { throw IndexError(message: "expected full or update") }
+        try AgentCommands.updateIndex(full: arguments[2] == "full", report: report)
         print("\ndone in \(Int(Date.now.timeIntervalSince(start)))s")
         exit(0)
     } catch {
-        print("\nfailed: \(error)")
+        print("\nfailed: \(error.localizedDescription)")
         exit(1)
     }
+}
+
+// For people and agents: `Ballast status`, `list`, `clean`, `mcp`…
+if arguments.count >= 2, AgentCommands.names.contains(arguments[1]) {
+    exit(AgentCommands.main(Array(arguments.dropFirst())))
 }
 
 // Daily background run (installed as a LaunchAgent from Settings):

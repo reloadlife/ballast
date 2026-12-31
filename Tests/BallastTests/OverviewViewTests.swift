@@ -38,15 +38,15 @@ import Testing
         let drop = BallastDrop()
         #expect(drop.latest == nil)
         drop.fire(moved: 4_000, to: .trash, from: .caches)
-        #expect(drop.token == 1 && drop.freedToken == 0 && drop.reports == 1)
+        #expect(drop.token == 1 && drop.reports == 1)
         #expect(drop.latest == DepthBar.Drain(bytes: 4_000, from: .caches, to: .trash, token: 1))
         drop.fire(moved: 4_000, to: .free, from: .trash)
-        #expect(drop.token == 2 && drop.freedToken == 1 && drop.freed == 4_000)
+        #expect(drop.token == 2 && drop.freed == 4_000)
         // A report with nothing in it only lets held figures go.
         drop.play(nil)
         #expect(drop.token == 2 && drop.reports == 3)
         drop.fire(moved: 0, to: .free)
-        #expect(drop.token == 2 && drop.freedToken == 1 && drop.reports == 4)
+        #expect(drop.token == 2 && drop.reports == 4)
     }
 
     // MARK: Hold
@@ -214,22 +214,6 @@ import Testing
     }
 
     @Test func depthAndLandLabelsMeetContrastTargets() {
-        func luminance(_ hex: UInt32) -> Double {
-            func linear(_ channel: UInt32) -> Double {
-                let v = Double(channel) / 255.0
-                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-            }
-            let r = linear((hex >> 16) & 0xFF)
-            let g = linear((hex >> 8) & 0xFF)
-            let b = linear(hex & 0xFF)
-            return 0.2126 * r + 0.7152 * g + 0.0722 * b
-        }
-        func contrast(_ fg: UInt32, on bg: UInt32) -> Double {
-            let l1 = luminance(fg)
-            let l2 = luminance(bg)
-            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
-        }
-
         let modes: [(label: String, isDark: Bool, isHC: Bool, minimum: Double)] = [
             ("Light", false, false, 5.0),
             ("Dark", true, false, 5.0),
@@ -249,4 +233,22 @@ import Testing
             #expect(landRatio >= mode.minimum, "Land in \(mode.label) contrast \(landRatio) < \(mode.minimum)")
         }
     }
+}
+
+/// WCAG contrast of two sRGB hex colors.
+func contrast(_ fg: UInt32, on bg: UInt32) -> Double {
+    let l1 = luminance(fg)
+    let l2 = luminance(bg)
+    return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+}
+
+func luminance(_ hex: UInt32) -> Double {
+    func linear(_ channel: UInt32) -> Double {
+        let v = Double(channel) / 255.0
+        return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+    let r = linear((hex >> 16) & 0xFF)
+    let g = linear((hex >> 8) & 0xFF)
+    let b = linear(hex & 0xFF)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }

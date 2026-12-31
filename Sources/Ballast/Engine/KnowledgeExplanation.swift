@@ -23,9 +23,9 @@ struct KnowledgeExplanation: Sendable, Hashable, Identifiable {
     let guidance: String?
     /// The knowledge base's verdict for the path (inside a folder, the
     /// verdict for its contents). Running apps and protected folders can
-    /// make the Cleanup List's verdict stricter; it's checked again then.
+    /// make the Clean Up page's verdict stricter; it's checked again then.
     let level: Safety.Level
-    /// The verdict's reason, in the Cleanup List's words.
+    /// The verdict's reason, in the Clean Up page's words.
     let reason: String
     /// macOS only shows it to apps with Full Disk Access.
     let needsFullDiskAccess: Bool

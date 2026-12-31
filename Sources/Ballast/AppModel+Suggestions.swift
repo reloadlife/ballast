@@ -1,59 +1,12 @@
-import Foundation
+import SwiftUI
 
-/// How much of something is already on the Cleanup List.
-enum PlanMembership: Sendable, Equatable {
-    /// None of it.
-    case none
-    /// Some of its folders.
-    case partial
-    /// All of it; `removable` is false when it's only there because
-    /// something bigger on the list (User caches) cleans it too.
-    case all(removable: Bool)
-}
-
-/// What the Cleanup List inspector is showing.
-enum CleanupPhase: Equatable {
-    case working
-    case result
-    case empty
-    case list
-}
-
-/// Helpers for Suggestions and the Cleanup List. Computed only: the
-/// model's stored state stays in AppModel.swift.
+/// Helpers for the Clean Up page and the dock. Computed only: the model's
+/// stored state stays in AppModel.swift.
 extension AppModel {
     /// Whether cleaning something already on the list also cleans `path`
     /// (it's on the list itself, or inside a folder that is).
     func isPlannedOrCovered(_ path: String) -> Bool {
         isPlanned(path) || plan.contains { Catalog.covers($0.path, action: $0.action, path) }
-    }
-
-    /// How much of a set of paths is on the list.
-    func membership(of paths: [String]) -> PlanMembership {
-        guard !paths.isEmpty else { return .none }
-        var direct = 0
-        var covered = 0
-        for path in paths {
-            if isPlanned(path) { direct += 1 } else if isPlannedOrCovered(path) { covered += 1 }
-        }
-        if direct + covered == paths.count { return .all(removable: direct > 0) }
-        return direct + covered == 0 ? .none : .partial
-    }
-
-    func membership(of breakdown: AppCacheBreakdown) -> PlanMembership {
-        membership(of: breakdown.folders.map(\.path))
-    }
-
-    func membership(of location: MediaLocation) -> PlanMembership {
-        membership(of: [location.path])
-    }
-
-    /// Takes these paths off the list, where they're on it themselves.
-    func removeFromPlan(paths: [String]) {
-        let remove = Set(paths)
-        for item in plan where remove.contains(item.path) {
-            removeFromPlan(item)
-        }
     }
 
     /// Whether a cleanup, Put Back or auto-clean is moving files. Reads
@@ -69,33 +22,60 @@ extension AppModel {
         cleanup.isEmpty && isScanning
     }
 
-    /// Safe suggestions not on the list yet ("Add All Safe Items").
-    var unplannedSafeSuggestions: [ScanResult] {
-        safeSuggestions.filter { !isPlannedOrCovered($0.target.path) }
-    }
-
-    var hasUnplannedSafeSuggestions: Bool {
-        !unplannedSafeSuggestions.isEmpty
-    }
-
-    /// Adds every safe cache and build folder that isn't on the list yet.
-    func addAllSafeSuggestions() {
-        for result in unplannedSafeSuggestions {
-            toggle(result)
+    /// A row's checkbox: on the list, and looked at where that's needed.
+    /// Ticking a "check before cleaning" row is the look.
+    func tick(_ result: ScanResult) -> Binding<Bool> {
+        let path = result.target.path
+        return Binding {
+            if let planned = self.plan.first(where: { $0.path == path }) {
+                return planned.safety.level != .caution || planned.included
+            }
+            return self.isPlannedOrCovered(path)
+        } set: { on in
+            if on {
+                if !self.isPlannedOrCovered(path) { self.toggle(result) }
+                if let item = self.plan.first(where: { $0.path == path }), item.safety.level == .caution {
+                    self.setIncluded(item, true)
+                }
+            } else if let planned = self.plan.first(where: { $0.path == path }) {
+                self.removeFromPlan(planned)
+            }
         }
     }
 
-    /// Stages all unplanned safe suggestions, clears any previous cleanup
-    /// report, and opens the Cleanup List inspector for review.
-    func stageSafeSuggestionsForReview() {
-        dismissCleanReport()
-        addAllSafeSuggestions()
-        isListShown = true
+    /// Quitting an app from a row is asking for that row to go: it's
+    /// ticked, and turns ready once the app is closed.
+    func quit(_ app: RunningApp, toClean results: [ScanResult]) {
+        for result in results { tick(result).wrappedValue = true }
+        quit(app)
     }
 
-    /// Navigates to Suggestions focused on a specific category section.
-    func openSuggestions(section: SuggestionSection? = nil) {
-        requestedSuggestionSection = section
+    /// The build folders of a project that can go without a second look.
+    func sleepable(_ project: Project) -> [ScanResult] {
+        project.folders.filter { listItem(for: $0)?.safety.level == .safe }
+    }
+
+    /// Moves every safe build folder of the projects to the Trash, on the
+    /// Cleanup page, where the run and its Put Back show. Only those: what
+    /// else is ticked stays ticked.
+    func putToSleep(_ projects: [Project]) async {
+        let folders = projects.flatMap(sleepable)
+        guard !folders.isEmpty, !isBusyWithUserWork else { return }
+        for folder in folders where !isPlannedOrCovered(folder.target.path) { toggle(folder) }
+        requestedPane = .cleanup
+        await cleanPlan(permanently: false, reviewedIDs: Set(folders.map(\.target.path)))
+    }
+
+    /// The Clean Up page with everything ready ticked.
+    func reviewEverythingReady() {
+        dismissCleanReport()
+        for result in safeSuggestions where !isPlannedOrCovered(result.target.path) { toggle(result) }
+        requestedPane = .cleanup
+    }
+
+    /// The Clean Up page, narrowed to one kind of thing.
+    func openCleanup(_ section: CleanupSection? = nil) {
+        requestedCleanupSection = section
         requestedPane = .cleanup
     }
 }

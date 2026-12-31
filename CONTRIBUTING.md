@@ -34,7 +34,7 @@ git add Resources/sparkle-public-key.txt && git commit -m "Add Sparkle public ke
 
 From then on, `bundle.sh` builds the public key into the app, and each release also publishes `appcast.xml`, signed with the private key, next to `Ballast.zip`. The app reads it from `releases/latest/download/appcast.xml`, so it always sees the newest release. Keep the key in your keychain and a backup: updates signed with any other key won't install over existing copies. Sparkle compares build numbers (`CFBundleVersion`, the workflow's run number), so every release is newer than the last. Without the secret, releases skip the appcast and nothing else changes.
 
-Opt-in usage data needs a PostHog project. Create one (US or EU cloud), copy its **Project API key** (`phc_…`, meant to be public), and either commit it or give it to the workflow:
+Usage data needs a PostHog project. Create one (US or EU cloud), copy its **Project API key** (`phc_…`, meant to be public), and either commit it or give it to the workflow:
 
 ```sh
 # Either: commit it (read by bundle.sh for release builds)

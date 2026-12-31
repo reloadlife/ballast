@@ -1,3 +1,4 @@
+import BallastCore
 import SwiftUI
 import WidgetKit
 
@@ -16,7 +17,7 @@ struct StatusWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.mamad.Ballast.status", provider: StatusProvider()) { entry in
             StatusWidgetView(entry: entry)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(ChartPalette.water, for: .widget)
         }
         .configurationDisplayName("Ballast")
         .description("Free space and what's safe to clean.")

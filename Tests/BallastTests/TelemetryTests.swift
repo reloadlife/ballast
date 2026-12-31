@@ -33,6 +33,10 @@ private let everyEvent: [TelemetryEvent] = {
     events += SuggestionSectionID.allCases.map { .suggestionSectionViewed($0) }
     events += WidgetSize.allCases.map { .widgetInstalled($0) }
     events += TelemetryFeature.allCases.map { .featureUsed($0) }
+    events += ScreenID.allCases.map { .screenOpened($0) }
+    for kind in Finding.Kind.allCases {
+        events += FindingResponse.allCases.map { .findingActedOn(kind, $0) }
+    }
     for setting in TelemetrySetting.allCases {
         events.append(.settingChanged(setting, nil))
         events.append(.settingChanged(setting, .on(true)))
@@ -375,7 +379,42 @@ private func json(_ data: Data) throws -> [String: Any] {
 }
 
 @Suite struct TelemetryConsentTests {
-    @Test func nothingIsRecordedBeforeAnswering() {
+    @Test func sharingStartsOnlyWhenTheNoticeIsShown() throws {
+        let telemetry = makeTelemetry()
+        #expect(telemetry.needsNotice)
+        #expect(!telemetry.isSharing)
+        telemetry.noticeShown()
+        let id = try #require(telemetry.distinctID)
+        #expect(telemetry.needsNotice, "stays until it's answered")
+        telemetry.noticeShown()
+        #expect(telemetry.distinctID == id)
+        telemetry.acceptNotice()
+        #expect(!telemetry.needsNotice)
+        #expect(telemetry.isSharing)
+    }
+
+    @Test func theNoticeCanTurnSharingOffAndAnEarlierNoStays() {
+        let telemetry = makeTelemetry()
+        telemetry.noticeShown()
+        telemetry.record(.putBackUsed)
+        telemetry.optOut()
+        #expect(!telemetry.needsNotice)
+        #expect(telemetry.store.queue().isEmpty)
+        telemetry.noticeShown()
+        #expect(telemetry.decision == .declined)
+        #expect(!telemetry.isSharing)
+    }
+
+    @Test func answersFromEarlierVersionsNeedNoNotice() throws {
+        let directory = temporaryDirectory()
+        try Data(#"{"decision":"shared","distinctID":"6F1B0B0E-6D0B-4B62-8A5C-6B2B1C5F0001","reportedWidgets":[]}"#.utf8)
+            .write(to: URL(fileURLWithPath: directory + "/telemetry.json"))
+        let telemetry = makeTelemetry(directory: directory)
+        #expect(!telemetry.needsNotice)
+        #expect(telemetry.isSharing)
+    }
+
+    @Test func nothingIsRecordedBeforeTheNotice() {
         let directory = temporaryDirectory()
         let telemetry = makeTelemetry(directory: directory)
         telemetry.record(.appOpened(menuBarItem: true))

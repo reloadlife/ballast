@@ -20,7 +20,7 @@ enum ToolCommand {
         try checked(await CommandRunner.run(executable, arguments, timeout: timeout, quality: quality), executable: executable)
     }
 
-    private static func checked(_ result: CommandResult, executable: String) throws -> String {
+    fileprivate static func checked(_ result: CommandResult, executable: String) throws -> String {
         guard result.succeeded else {
             throw ToolFailure(message: result.tail(8000).nonempty
                               ?? "\((executable as NSString).lastPathComponent) exited with status \(result.status).")
@@ -613,6 +613,16 @@ enum Homebrew {
         return cache
     }
 
+    /// After a cleanup from outside the Homebrew page: what it said would
+    /// go is gone, and only Homebrew can say what's left.
+    static func forgetPreviews(at path: String = extrasCacheFile) {
+        guard let data = FileManager.default.contents(atPath: path),
+              var cache = try? JSONDecoder().decode(ExtrasCache.self, from: data) else { return }
+        cache.oldVersions = nil
+        cache.fullCleanup = nil
+        saveExtras(cache, to: path)
+    }
+
     static func saveExtras(_ cache: ExtrasCache, to path: String = extrasCacheFile) {
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -667,12 +677,46 @@ enum GitWorktrees {
     /// Status checks of one worktree; a huge or stuck one mustn't hold up the rest.
     static let checkTimeout: Duration = .seconds(10)
 
+    /// A repository's own config can name commands for Git to run (a file
+    /// watcher, hooks, and through a missing object, a remote's transport).
+    /// Ballast looks at repositories it merely found on the disk, so none of
+    /// those may run. Filters are handled by `filterOverrides`.
+    private static let inert = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
+    private static func environment(path: String) -> [String: String] {
+        CommandEnvironment.tools(path: path).merging(["GIT_NO_LAZY_FETCH": "1"]) { $1 }
+    }
+
     static func git(_ repository: String, _ arguments: [String], timeout: Duration = .seconds(600)) throws -> String {
-        try ToolCommand.run(executable, ["-C", repository] + arguments, timeout: timeout)
+        try ToolCommand.checked(CommandRunner.runSync(executable, ["-C", repository] + inert + arguments, timeout: timeout,
+                                                      environment: environment(path: CommandEnvironment.path())), executable: executable)
     }
 
     static func gitOutput(_ repository: String, _ arguments: [String], timeout: Duration = .seconds(600)) async throws -> String {
-        try await ToolCommand.output(executable, ["-C", repository] + arguments, timeout: timeout)
+        let environment = environment(path: await CommandEnvironment.resolvedPath())
+        return try ToolCommand.checked(await CommandRunner.run(executable, ["-C", repository] + inert + arguments, timeout: timeout,
+                                                               environment: environment), executable: executable)
+    }
+
+    private static let configArguments = ["config", "--list", "--show-scope", "--name-only", "-z"]
+
+    /// Turns off the filters a repository's own config defines, since
+    /// comparing a changed file runs them. The user's global ones (Git LFS)
+    /// stay. A file that then compares as changed only blocks a removal.
+    /// `listing` is NUL-separated scope and name pairs.
+    static func filterOverrides(_ listing: String) throws -> [String] {
+        let fields = listing.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        var drivers: Set<String> = []
+        for index in stride(from: 0, to: fields.count - 1, by: 2) where ["local", "worktree"].contains(fields[index]) {
+            let name = fields[index + 1]
+            guard name.hasPrefix("filter."), let dot = name.lastIndex(of: "."), dot > name.startIndex else { continue }
+            drivers.insert(String(name[..<dot]))
+        }
+        // `-c` ends the name at the first "=", so such a filter can't be turned off.
+        guard !drivers.contains(where: { $0.contains("=") }) else {
+            throw ToolFailure(message: "This repository's Git config defines a filter Ballast can't turn off, so it wasn't checked.")
+        }
+        return drivers.sorted().flatMap { ["-c", "\($0).clean=", "-c", "\($0).process=", "-c", "\($0).required=false"] }
     }
 
     static func list(_ repository: String) throws -> [GitWorktree] {
@@ -700,14 +744,18 @@ enum GitWorktrees {
     // `--no-optional-locks` keeps Ballast from taking index.lock in a
     // worktree an agent is working in. Ignored files are listed separately:
     // nearly every worktree has build output, which mustn't block removal.
-    private static let statusArguments = ["--no-optional-locks", "status", "--porcelain", "-z", "-uall", "--ignored=no"]
+    // Git would look inside submodules with their own config; it refuses to
+    // remove a worktree that has any, so their state doesn't matter here.
+    private static let statusArguments = ["--no-optional-locks", "status", "--porcelain", "-z", "-uall", "--ignored=no",
+                                           "--ignore-submodules=dirty"]
     private static let ignoredArguments = ["--no-optional-locks", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]
     private static let detachedArguments = ["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]
 
     /// Why this worktree can't be removed without Git commands, or nil.
     static func check(_ worktree: GitWorktree) throws -> String? {
         if let reason = precheck(worktree) { return reason }
-        let status = try git(worktree.path, statusArguments, timeout: checkTimeout)
+        let filters = try filterOverrides(git(worktree.path, configArguments, timeout: checkTimeout))
+        let status = try git(worktree.path, filters + statusArguments, timeout: checkTimeout)
         let ignored = status.isEmpty ? try git(worktree.path, ignoredArguments, timeout: checkTimeout) : ""
         let refs = status.isEmpty && worktree.branch == nil ? try git(worktree.path, detachedArguments, timeout: checkTimeout) : nil
         return verdict(worktree, status: status, ignored: ignored, detachedRefs: refs)
@@ -715,7 +763,8 @@ enum GitWorktrees {
 
     static func checkAsync(_ worktree: GitWorktree) async throws -> String? {
         if let reason = precheck(worktree) { return reason }
-        let status = try await gitOutput(worktree.path, statusArguments, timeout: checkTimeout)
+        let filters = try filterOverrides(await gitOutput(worktree.path, configArguments, timeout: checkTimeout))
+        let status = try await gitOutput(worktree.path, filters + statusArguments, timeout: checkTimeout)
         let ignored = status.isEmpty ? try await gitOutput(worktree.path, ignoredArguments, timeout: checkTimeout) : ""
         let refs = status.isEmpty && worktree.branch == nil ? try await gitOutput(worktree.path, detachedArguments, timeout: checkTimeout) : nil
         return verdict(worktree, status: status, ignored: ignored, detachedRefs: refs)
@@ -765,7 +814,9 @@ enum GitWorktrees {
             throw ToolFailure(message: "This worktree changed. Refresh and review it again.")
         }
         if let reason = try check(current) { throw ToolFailure(message: reason) }
-        _ = try git(repository, ["worktree", "remove", "--", current.path], timeout: .seconds(300))
+        // Git checks the worktree once more itself.
+        let filters = try filterOverrides(git(current.path, configArguments, timeout: checkTimeout))
+        _ = try git(repository, filters + ["worktree", "remove", "--", current.path], timeout: .seconds(300))
     }
 
     static func removeAsync(_ worktree: GitWorktree, repository: String) async throws {
@@ -774,7 +825,8 @@ enum GitWorktrees {
             throw ToolFailure(message: "This worktree changed. Refresh and review it again.")
         }
         if let reason = try await checkAsync(current) { throw ToolFailure(message: reason) }
-        _ = try await gitOutput(repository, ["worktree", "remove", "--", current.path], timeout: .seconds(300))
+        let filters = try filterOverrides(await gitOutput(current.path, configArguments, timeout: checkTimeout))
+        _ = try await gitOutput(repository, filters + ["worktree", "remove", "--", current.path], timeout: .seconds(300))
     }
 
     /// Only ignored, recognized build folders are offered for cleanup. Git's

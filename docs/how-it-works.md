@@ -10,7 +10,7 @@ every launch  ─▶  replay FSEvents since last time   ─▶  recheck only cha
 
 - It walks `/System/Volumes/Data`, not `/`, so firmlinked folders like `/Users` and `/Applications` count once.
 - It stores folders, with files folded into their parent's size, plus one row for each file of 50 MB or more (name, allocated and logical size, modification time, inode), kept current by the same updates. A 500 GB disk makes an index of about 450k folder rows and 500 file rows; listing the files adds nothing measurable to a full scan (77–79 s, against 77 s without) and about 70 KB to a 36 MB index.
-- An index from before large files were listed keeps working: the next update adds the (empty) table, and the Overview says "Largest files appear after the next full scan" until a full scan has filled it, rather than showing only the folders that changed since.
+- An index from before large files were listed keeps working: the next update adds the (empty) table, and Big Files says "Largest files appear after the next full scan" until a full scan has filled it, rather than showing only the folders that changed since.
 - Hard links are counted once, and sizes are what's actually allocated on disk (what `du` reports), not logical file sizes.
 - If the change log can't be trusted (events dropped, IDs wrapped, too many changes), Ballast falls back to a full scan instead of guessing.
 - Other drives get their own index, `volumes/<volume UUID>/index.sqlite`, next to the startup disk's (which stays at `index.sqlite`, where the command line and widget read it). They're walked from their mount point and never scanned on their own. An APFS or Mac OS Extended drive keeps its FSEvents history on the drive itself, so Update replays it with a device-relative stream, as long as the history's ID still matches the one saved with the index; ExFAT and FAT drives get a new history on every mount, so they're rescanned. A drive that comes back under another name ("Drive 1") keeps its index. Ejecting a drive mid-scan stops the scan so the eject goes through, and a scan whose drive vanished is thrown away before it's saved: the last complete index stays.
@@ -28,7 +28,49 @@ Ballast updates itself with [Sparkle](https://sparkle-project.org). The second t
 
 ## Command line
 
-The app binary doubles as a CLI, handy for cron jobs or CI boxes:
+The app binary doubles as a CLI. To call it `ballast`:
+
+```sh
+sudo ln -s /Applications/Ballast.app/Contents/MacOS/Ballast /usr/local/bin/ballast
+```
+
+```sh
+ballast status                     # free space, what's safe to clean, age of the index
+ballast list --min 500             # what can be cleaned, 500 MB and up, with a verdict for each
+ballast folder ~/Library           # what fills a folder
+ballast explain ~/.npm             # what a path is, and whether removing it is safe
+ballast clean ~/app/node_modules   # a preview; add --yes to move it to the Trash
+ballast clean --safe               # the same for everything that's safe
+ballast undo                       # put back the last cleanup made here
+ballast scan                       # bring the index up to date
+```
+
+Add `--json` for output a program can read. `clean` takes less than the app does: only what `list` shows as safe, checked again right before it moves, and only to the Trash. What needs a look first, an app quit, a tool's own command (`docker system prune`) or a permanent delete is listed with the reason and stays in the app. So the space comes back when you empty the Trash. Cleanups made here are in Cleanup History too.
+
+### AI agents (MCP)
+
+`ballast mcp` serves the same commands over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout, with no port and no network. For Claude Code:
+
+```sh
+claude mcp add ballast -- /Applications/Ballast.app/Contents/MacOS/Ballast mcp
+```
+
+Other clients take the same command in their settings:
+
+```json
+{ "mcpServers": { "ballast": { "command": "/Applications/Ballast.app/Contents/MacOS/Ballast", "args": ["mcp"] } } }
+```
+
+| Tool | What it does |
+|---|---|
+| `disk_status`, `list_cleanable`, `folder_sizes`, `explain_path` | Read only |
+| `clean` | A preview, until called with `confirm`; then moves safe items to the Trash |
+| `put_back` | Undoes the last cleanup made this way |
+| `update_index` | Rescans; needs Full Disk Access for the app that runs the agent |
+
+`confirm` is the agent's word that you agreed, so keep your client's own permission prompt on for `clean`. Folders you protected in Settings are refused here too. The answers contain folder names and sizes, and go to whichever AI service your agent uses.
+
+### Background runs
 
 ```sh
 Ballast.app/Contents/MacOS/Ballast --index full           # rebuild the index
@@ -51,6 +93,7 @@ Sources/Ballast/
 │                  LowSpace, StatusSnapshot+Index (writes status.json),
 │                  Apps (unused apps and their data), Installers,
 │                  TrashLog (cleanup log and Put Back),
+│                  AgentCommands (the command line), MCPServer,
 │                  Growth (daily folder sizes and "what grew"),
 │                  LargeFiles (files of 50 MB or more, by kind),
 │                  Duplicates (content hashing, APFS clone detection),
@@ -58,11 +101,11 @@ Sources/Ballast/
 │                  drive facts for the safety rules)
 ├── Intents/       Shortcuts, Siri and Spotlight actions (App Intents) and
 │                  what they say
-├── Views/         Overview, Explorer, Suggestions, Cleanup List, Cleanup
+├── Views/         Home, Clean Up, Disk, Big Files, Growth, Phone, Cleanup
 │                  History, treemap, menu bar item, Settings
 ├── Catalog.swift  Known caches and tools, and what counts as build output
 ├── Updates.swift  In-app updates (Sparkle), and whether this build can have them
-├── Telemetry.swift Opt-in usage data: every event and property, the queue,
+├── Telemetry.swift Usage data: every event and property, the queue,
 │                  and sending to PostHog
 └── AppModel.swift State, caching, and the scan/clean flows
 Sources/BallastCore  What the app and the widget share: StatusSnapshot

@@ -63,10 +63,11 @@ struct CleanupCommands: Commands {
     }
 }
 
-/// File › Export… and Edit › Find Folder…, acting on the frontmost window.
+/// File › Export…, Edit › Find Folder… and the Go menu, acting on the frontmost window.
 struct FolderCommands: Commands {
     @FocusedValue(\.exportAction) private var export
     @FocusedValue(\.findAction) private var find
+    @FocusedValue(\.goAction) private var go
 
     var body: some Commands {
         CommandGroup(replacing: .importExport) {
@@ -78,6 +79,13 @@ struct FolderCommands: Commands {
             Button("Find Folder…") { find?.perform() }
                 .keyboardShortcut("f")
                 .disabled(find == nil)
+        }
+        CommandMenu("Go") {
+            ForEach(Array(Screen.allCases.enumerated()), id: \.element) { index, screen in
+                Button(screen.rawValue) { go?.perform(screen) }
+                    .keyboardShortcut(KeyEquivalent(Character("\((index + 1) % 10)")))
+            }
+            .disabled(go == nil)
         }
     }
 }
@@ -142,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         watchWindows()
         MenuBarController.shared.start()
         AppUpdater.shared.start()
-        // Usage data, only if the user said yes: sending starts either way,
+        // Usage data, only while it's shared: the uploader starts either way,
         // so turning sharing on later needs no relaunch.
         let telemetry = Telemetry.shared
         telemetry.record(.appOpened(menuBarItem: model.preferences.showMenuBarItem))

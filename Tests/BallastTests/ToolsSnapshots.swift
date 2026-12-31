@@ -120,6 +120,36 @@ import Testing
         try Self.renderBoth(board, name: "tools-states")
     }
 
+    @Test(.enabled(if: folder != nil)) func renderProjects() throws {
+        func project(_ name: String, _ bytes: [(Int64, Int64)], worktrees: Int, days: Double?, git: Bool = true) -> Project {
+            let root = NSHomeDirectory() + "/projects/" + name
+            return Project(path: root, isRepository: git, folders: bytes.enumerated().map { index, size in
+                ScanResult(target: Target(name: "node_modules", path: root + "/packages/\(index)/node_modules", category: .artifacts, action: .remove),
+                           bytes: size.1, measured: Reclaim(atLeast: size.0, upTo: size.1))
+            }, worktrees: worktrees, changed: days.map { Date.now.addingTimeInterval(-$0 * 86_400) })
+        }
+        let projects = [
+            project("ballast", [(8_100_000_000, 8_100_000_000)], worktrees: 3, days: 0.1),
+            project("shop-monorepo-with-a-long-name", [(310_000_000, 2_280_000_000), (0, 900_000_000)], worktrees: 12, days: 140),
+            project("scratch", [(0, 640_000_000)], worktrees: 0, days: nil, git: false),
+            project("notes", [], worktrees: 1, days: 400),
+        ]
+        let board = VStack(spacing: 0) {
+            IdleLine(projects: 6, reclaim: Reclaim(atLeast: 3_100_000_000, upTo: 9_400_000_000)).padding(.top, 12)
+            ChartDivider()
+            ForEach(projects) { project in
+                ProjectRow(project: project).padding(.horizontal, Theme.Space.inset)
+                Hairline()
+            }
+        }
+        .frame(width: 340)
+        .padding(.vertical, 12)
+        .background(Theme.water)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            try ComponentSnapshots.render(board, name: "projects-\(appearance == .aqua ? "light" : "dark")", appearance: appearance)
+        }
+    }
+
     @Test(.enabled(if: folder != nil)) func renderWorktrees() throws {
         func tree(_ name: String, main: Bool = false, locked: Bool = false, branch: String? = nil) -> GitWorktree {
             GitWorktree(path: NSHomeDirectory() + "/projects/ballast" + (main ? "" : "-" + name), head: "abc123",

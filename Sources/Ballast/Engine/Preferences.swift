@@ -11,7 +11,7 @@ struct Preferences: Codable, Equatable, Sendable {
     var protectedFolders: [String] = []
     /// Big folders unchanged for this long are suggested for review.
     var staleMonths = 6
-    /// Where the Cleanup List's picker starts: Move to Trash unless changed.
+    /// Where the Clean Up page's picker starts: Move to Trash unless changed.
     var deletePermanentlyByDefault = false
     /// Menu bar item with live system monitor, free space and quick actions.
     /// While it's shown, closing the last window keeps Ballast running.

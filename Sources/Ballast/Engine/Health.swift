@@ -244,8 +244,9 @@ enum HealthChecks {
         }
         let free = reading.free
         let total = reading.total
-        return .init(id: "capacity", title: "Startup disk space", state: Double(free) / Double(total) < 0.1 ? .attention : .passed,
-                     detail: "\(free.bytes) available of \(total.bytes). Ballast flags less than 10% free.", source: "macOS volume capacity")
+        let threshold = Preferences.current.lowSpaceThreshold
+        return .init(id: "capacity", title: "Startup disk space", state: free < threshold ? .attention : .passed,
+                     detail: "\(free.bytes) available of \(total.bytes). Ballast warns below \(threshold.bytes); change that in Settings.", source: "macOS volume capacity")
     }
 
     private static func unavailable(_ id: String, title: String, error: Error) -> HealthFinding {

@@ -81,7 +81,7 @@ struct GeneralSettingsView: View {
                     Text("Delete Permanently").tag(true)
                 }
             } footer: {
-                Text("The Cleanup List starts with this choice. You can still change it before each cleanup, and Ballast always asks before removing anything.")
+                Text("The Clean Up page starts with this choice. You can still change it before each cleanup, and Ballast always asks before removing anything.")
             }
 
             Section {
@@ -92,7 +92,7 @@ struct GeneralSettingsView: View {
                 .tint(Theme.control)
             }
 
-            Section("Menu Bar & System Monitor") {
+            Section("Menu Bar & Performance") {
                 Toggle(isOn: $model.preferences.showMenuBarItem) {
                     Text("Show in menu bar")
                     Text("Live CPU, memory, network, and storage at a glance. Ballast keeps running there when you close its window.")

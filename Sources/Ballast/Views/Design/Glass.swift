@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Component guide (Chart Under Glass)
+// MARK: - Component guide
 //
 // Use these instead of rebuilding a look per screen. Tokens are in
 // Theme.swift (water, shoal, land, contour, depth[0...4], sea, ink, onInk,
@@ -13,14 +13,11 @@ import SwiftUI
 //   Motion.pane(reduceMotion:) + AnyTransition.pane(reduceMotion:)
 //       Pane and large content swaps: blur-crossfade, plain crossfade under
 //       Reduce Motion (the one motion Reduce Motion keeps).
-//   .lightSweep(trigger:)          One gradient sweep across a glass panel
-//       each time `trigger` changes (BallastDrop.token after a cleanup).
-//       Never idle; nothing under Reduce Motion.
 //
 // Surfaces (this file)
 //   .chartGlass()                  Floating content tools: callouts, filter
 //       bars, the "can be cleaned safely" panel. Never on stock chrome
-//       (sidebar, toolbar, inspector) and never glass on glass.
+//       (sidebar, toolbar) and never glass on glass.
 //   .chartCapsule()                Small floating glass chips and controls.
 //   .chartSurface()                Grouped rows sitting on the water. No
 //       border, never nested. ChartSection wraps it with a ChartHeader.
@@ -33,20 +30,17 @@ import SwiftUI
 //   .buttonStyle(.ink / .inkLarge) The one opaque plate per screen: that
 //       screen's primary action only. Everything else is glass or plain;
 //       inside a glass panel, secondary buttons are .bordered (never glass
-//       on glass). While the Cleanup List holds the window's primary
-//       action, RootView sets \.inkYields and detail plates step down.
+//       on glass).
 //   .tint(Theme.control)           On each segmented picker and toggle
 //       button (never per scene: a scene tint fills every glass and
-//       bordered button). Links keep the system link color; macOS draws
-//       .link in it whatever the tint.
-//   .ownsInkPlate()                On every sheet's content, so a sheet
-//       keeps its plate while the Cleanup List yields the detail's.
+//       bordered button). 
+//   .buttonStyle(.textLink)        A link in the text's own ink, underlined.
 //
 // Figures and data
-//   Sounding(bytes:)               Every byte figure: italic, tabular,
+//   Sounding(bytes:)               Every byte figure: tabular,
 //       right-aligned to one column edge per list, counts to new values.
 //   DepthBar(segments:free:total:drain:)  (DepthBar.swift) The storage
-//       bar as depth bands; System is land, free space is open water.
+//       bar as depth bands; free space is left bare.
 //       Pass BallastDrop.latest as `drain` to play the drop moment.
 //   DepthProgress(fraction:)       (DepthBar.swift) Thin depth-tinted
 //       progress line; nil fraction = indeterminate.
@@ -58,10 +52,10 @@ import SwiftUI
 //   SafetyMark(level:)             (SafetyMark.swift) A verdict as a shape:
 //       safe = checkmark circle, quit first = pause rectangle, caution =
 //       triangle, protected = lock. Color is only the second cue, never
-//       magenta. Safety.Level.symbol / .color / .title use the same shapes.
+//       red. Safety.Level.symbol / .color / .title use the same shapes.
 //   WhatIsThisButton(path:)        (WhatIsThis.swift) Info button with a
 //       popover explaining a location from the knowledge base.
-//   Theme.hazard (magenta)         Only hazards the user can act on (low
+//   Theme.hazard (red)             Only hazards the user can act on (low
 //       space, items that need a decision). Never decoration, never safety.
 //
 // States
@@ -69,22 +63,19 @@ import SwiftUI
 //       with the loading shimmer, only while data is actually loading.
 //   .loadingShimmer(_:)            The shimmer itself, for custom skeletons.
 //   EmptyChart(symbol:title:message:action:)  (ChartPieces.swift) All
-//       clear / empty states on open water with a static contour motif.
-//   ContourField()                 (ChartPieces.swift) Static, very quiet
-//       contour lines for a screen background (Overview, Welcome). Drawn
-//       once; hidden under Increase Contrast.
+//       clear / empty states.
 //
 // Shell (RootView.swift + BallastDock.swift + BallastDrop.swift)
 //   BallastDock                    The floating glass dock showing the
-//       Cleanup List; RootView places it, screens don't.
+//       Cleanup page; RootView places it, screens don't.
 //   BallastDrop / @Environment(\.ballastDrop)  Fires after a cleanup frees
-//       space: `latest` (a DepthBar.Drain) feeds DepthBar, `token` feeds
-//       .lightSweep(trigger:). RootView fires it; screens only read it.
+//       space: `latest` (a DepthBar.Drain) feeds DepthBar. RootView fires it;
+//       screens only read it.
 //   AnyTransition.surface          Blur-crossfade for pane switches.
 
 // MARK: Motion vocabulary
 
-/// The motion grammar for Chart Under Glass. Every value is interruptible
+/// The motion grammar. Every value is interruptible
 /// (springs), exits are faster than entrances, and `Motion.animation(_:)`
 /// still turns all of it off under Reduce Motion.
 extension Motion {
@@ -104,10 +95,9 @@ extension Motion {
     /// while the data is actually loading.
     static let shimmer = Animation.linear(duration: 1.3).repeatForever(autoreverses: false)
 
-    /// How long the drop moment and the light sweep take, for keyframes
+    /// How long the drop moment takes, for keyframes
     /// (which take durations, not `Animation`s).
     static let dropDuration: Double = 0.75
-    static let sweepDuration: Double = 0.8
 
     /// Pane switches and other whole-content swaps. Reduce Motion keeps a
     /// short crossfade: the one motion it allows, since nothing moves.
@@ -181,44 +171,26 @@ struct ChartDivider: View {
 
 // MARK: Buttons
 
-extension EnvironmentValues {
-    /// True while another column holds the window's primary action (the
-    /// Cleanup List's Clean Up, with items ready): ink plates here step
-    /// down to a quiet shoal capsule, so the window shows one plate.
-    @Entry var inkYields = false
-}
-
-extension View {
-    /// A sheet is its own window-level context: the Cleanup List behind
-    /// it can't be clicked, so its plate doesn't yield. Put this on the
-    /// content of every sheet presented from a detail screen.
-    func ownsInkPlate() -> some View { environment(\.inkYields, false) }
-}
-
-/// The one opaque plate per screen: the primary action, in ink. Steps
-/// down to a shoal capsule under `\.inkYields`.
+/// The one opaque plate per screen: the primary action, in orange.
 struct InkButtonStyle: ButtonStyle {
     var large = false
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.inkYields) private var yields
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(large ? .title3.weight(.semibold) : .body.weight(.semibold))
-            .foregroundStyle(yields ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.onInk))
+            .foregroundStyle(isEnabled ? AnyShapeStyle(Theme.onAccent) : AnyShapeStyle(.secondary))
             .padding(.horizontal, large ? 22 : 16)
             .padding(.vertical, large ? 11 : 7)
-            .background(yields ? Theme.depth[0] : Theme.ink.opacity(isEnabled ? 1 : 0.35), in: .capsule)
-            .opacity(yields && !isEnabled ? 0.5 : 1)
-            .animation(Motion.animation(Motion.state), value: yields)
+            .background(isEnabled ? Theme.accent : Theme.depth[0], in: .rect(cornerRadius: Theme.Radius.row))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
 }
 
-/// Irreversible destructive action button: unmistakable system-red solid
-/// capsule with white semibold label, so permanent deletion can never be
+/// Irreversible destructive action button: unmistakable solid red
+/// plate with white semibold label, so permanent deletion can never be
 /// mistaken for a recoverable Move to Trash action.
 struct DestructiveInkButtonStyle: ButtonStyle {
     var large = false
@@ -231,11 +203,28 @@ struct DestructiveInkButtonStyle: ButtonStyle {
             .padding(.horizontal, large ? 22 : 16)
             .padding(.vertical, large ? 11 : 7)
             .background(Theme.destructive.opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.35),
-                        in: .capsule)
+                        in: .rect(cornerRadius: Theme.Radius.row))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.animation(Motion.feedback), value: configuration.isPressed)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
+}
+
+/// A link in the text's own ink, underlined, instead of the system blue.
+struct TextLinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .underline(isEnabled, color: Theme.sea.opacity(0.5))
+            .foregroundStyle(isEnabled ? AnyShapeStyle(Theme.sea) : AnyShapeStyle(.secondary))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .contentShape(.rect)
+    }
+}
+
+extension ButtonStyle where Self == TextLinkStyle {
+    static var textLink: TextLinkStyle { TextLinkStyle() }
 }
 
 extension ButtonStyle where Self == InkButtonStyle {

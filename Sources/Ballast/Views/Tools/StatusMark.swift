@@ -4,13 +4,13 @@ import SwiftUI
 /// is a checkmark in a circle, needs attention a triangle, unavailable a
 /// question mark, information an "i", a problem an exclamation mark. Color is only the second cue, so it
 /// reads under Increase Contrast, Reduce Transparency and in grayscale.
-/// Only "needs attention" is chart magenta: it's the one the user can act
+/// Only "needs attention" is red: it's the one the user can act
 /// on. Not for safety verdicts (those are SafetyMark).
 struct StatusMark: View {
     enum State: String, Sendable, Hashable, CaseIterable {
         case passed, attention, unavailable, information
         /// Something went wrong that the user can't fix from here: an
-        /// exclamation mark, not magenta.
+        /// exclamation mark, not red.
         case problem
 
         var symbol: String {

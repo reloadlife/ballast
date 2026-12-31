@@ -320,11 +320,15 @@ actor IndexReader {
             return set
         }()
         let known: [ScanResult] = Catalog.targets.compactMap { target in
-            guard !dynamicPaths.contains(target.path), !replacedParents.contains(target.path),
-                  let row = size(target.path) else { return nil }
+            guard !dynamicPaths.contains(target.path), !replacedParents.contains(target.path) else { return nil }
+            // Some tools clear one folder inside: that one's size, then.
+            var cleared = target.path
+            if case .all(let inside?) = target.action?.reach { cleared += "/" + inside }
+            guard let row = size(cleared) else { return nil }
             // What emptying keeps (pip's cache in ~/Library/Caches) is
             // listed on its own, not in this entry's size.
             var bytes = row.total
+            var excluding: [String] = []
             if target.action == .contents {
                 bytes -= Catalog.kept(inside: target.path).compactMap { size($0)?.total }.reduce(0, +)
             } else {
@@ -336,9 +340,16 @@ actor IndexReader {
                     !nested.contains { other in other.target.path != item.target.path && item.target.path.hasPrefix(other.target.path + "/") }
                 }
                 bytes = max(bytes - outermost.reduce(0) { $0 + $1.bytes }, 0)
+                excluding = outermost.map(\.target.path)
             }
             guard bytes > 0 else { return nil }
-            return ScanResult(target: target, bytes: bytes, newest: row.newest)
+            var result = ScanResult(target: target, bytes: bytes, newest: row.newest, excluding: excluding)
+            // Homebrew's own preview, once it has run, says what goes.
+            if target.name == "Homebrew", let preview = Homebrew.loadExtras(prefix: target.path)?.fullCleanup {
+                guard preview.bytes >= 1 << 20 else { return nil }
+                result.measured = Reclaim(atLeast: nil, upTo: preview.bytes)
+            }
+            return result
         }
         let artifacts = results(for: found).filter { artifact in
             !temporary.contains { artifact.target.path == $0.target.path || artifact.target.path.hasPrefix($0.target.path + "/") }
@@ -346,7 +357,11 @@ actor IndexReader {
         let worktrees = AgentWorktrees.results(db)
         let claimed = Set(known.map(\.target.path) + dynamic.map(\.target.path) + artifacts.map(\.target.path)
                           + worktrees.map(\.target.path))
-        return known + dynamic + worktrees + artifacts + stale(big, months: staleMonths, excluding: claimed)
+        return (known + dynamic + worktrees + artifacts + stale(big, months: staleMonths, excluding: claimed)).map { result in
+            var result = result
+            result.takeMeasurement()
+            return result
+        }
     }
 
     func hotspots(limit: Int = 10, atLeast floor: Int64 = 1 << 30) -> [Hotspot] {

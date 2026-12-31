@@ -5,7 +5,7 @@ import Foundation
 // Shortcuts, Siri and Spotlight actions. They run in the app's process: the
 // system launches Ballast if it isn't running. Each is a thin layer over
 // what the app already does, with the same safety checks; nothing here
-// cleans more than the Cleanup List or your auto-clean rules would.
+// cleans more than the Clean Up page or your auto-clean rules would.
 //
 // scripts/bundle.sh extracts their metadata (Metadata.appintents) from the
 // compiler's const values, the way Xcode does; without it the system never
@@ -26,7 +26,7 @@ private func storage(_ bytes: Int64) -> Measurement<UnitInformationStorage> {
 struct GetFreeSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Free Space"
     static let description = IntentDescription(
-        "Free space on the startup disk, counted the way Finder and Ballast's Overview count it.",
+        "Free space on the startup disk, counted the way Finder and Ballast's Home count it.",
         categoryName: "Disk")
     static let supportedModes: IntentModes = .background
 
@@ -231,13 +231,13 @@ struct PutBackLastCleanupIntent: AppIntent {
 extension Pane: AppEnum {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Screen"
     static let caseDisplayRepresentations: [Pane: DisplayRepresentation] = [
-        .overview: DisplayRepresentation(title: "Overview", image: .init(systemName: "internaldrive")),
-        .explorer: DisplayRepresentation(title: "Explorer", image: .init(systemName: "square.grid.3x3.topleft.filled")),
-        .cleanup: DisplayRepresentation(title: "Suggestions", image: .init(systemName: "lightbulb")),
-        .monitor: DisplayRepresentation(title: "System Monitor", image: .init(systemName: "waveform.path.ecg")),
+        .overview: DisplayRepresentation(title: "Home", image: .init(systemName: "house")),
+        .explorer: DisplayRepresentation(title: "Disk", image: .init(systemName: "internaldrive")),
+        .cleanup: DisplayRepresentation(title: "Clean Up", image: .init(systemName: "tray.full")),
+        .monitor: DisplayRepresentation(title: "Performance", image: .init(systemName: "waveform.path.ecg")),
         .health: DisplayRepresentation(title: "Health", image: .init(systemName: "heart.text.clipboard")),
-        .homebrew: DisplayRepresentation(title: "Homebrew", image: .init(systemName: "shippingbox")),
-        .worktrees: DisplayRepresentation(title: "Git Worktrees", image: .init(systemName: "arrow.triangle.branch")),
+        .homebrew: DisplayRepresentation(title: "Tools", image: .init(systemName: "hammer")),
+        .worktrees: DisplayRepresentation(title: "Projects", image: .init(systemName: "folder")),
     ]
 }
 

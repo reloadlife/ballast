@@ -2,16 +2,18 @@ import Foundation
 import os
 import WidgetKit
 
-// Anonymous usage data, sent to PostHog only if the user opts in.
+// Anonymous usage data, sent to PostHog unless the user turns it off.
 //
 // This file is the whole of it, so it can be audited in one place: every
 // event and every property Ballast can send is defined below, the Settings
 // "What's sent" list is generated from these definitions, and the queue on
 // disk (telemetry-queue.json) holds exactly the items a request carries.
 //
-// - Off by default. Before the user says yes, nothing is recorded, queued
-//   or sent, and no identifier exists.
-// - The identifier is a random UUID made at opt-in, with nothing behind it.
+// - On by default, starting when Home first shows the notice about it.
+//   Before that nothing is recorded, queued or sent, and no identifier
+//   exists. The notice and Settings › Privacy turn it off. Anyone who said
+//   No Thanks in an earlier version stays off.
+// - The identifier is a random UUID made at that point, with nothing behind it.
 //   Turning sharing off deletes it and everything queued.
 // - Values come only from closed enums (buckets, fixed names) or booleans,
 //   plus the app version, build, macOS version and language code, which are
@@ -170,12 +172,24 @@ enum CleanMethod: String, TelemetryToken {
 }
 
 enum CleanSource: String, TelemetryToken {
-    /// The Cleanup List.
+    /// The Clean Up page.
     case manual
     /// Auto-clean rules: the daily background run or Clean Now in Settings.
     case autoClean = "auto_clean"
     /// The Run Auto-Clean action in Shortcuts.
     case shortcut
+}
+
+/// Screens and pages of the window.
+enum ScreenID: String, TelemetryToken {
+    case home, space, projects, activity, cleanup
+    case macChecks = "mac_checks"
+    case iPhone = "iphone"
+}
+
+/// What someone did with one of Home's findings.
+enum FindingResponse: String, TelemetryToken {
+    case acted, dismissed
 }
 
 /// Sections of Suggestions.
@@ -222,6 +236,7 @@ enum TelemetryFeature: String, TelemetryToken {
     case diskScanned = "disk_scanned"
     case whatGrewViewed = "what_grew_viewed"
     case quickLook = "quick_look"
+    case ask
 }
 
 /// Settings whose changes are counted. Folder lists and rules send that
@@ -321,6 +336,9 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
     case setting
     case value
     case feature
+    case screen
+    case finding
+    case response
 
     /// What values the property may have. Checked for every item that's
     /// queued, and again for everything read back from disk.
@@ -361,6 +379,9 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
         case .setting: .tokens(Self.names(TelemetrySetting.self))
         case .value: .tokensOrBool(Self.names(SettingChoice.self))
         case .feature: .tokens(Self.names(TelemetryFeature.self))
+        case .screen: .tokens(Self.names(ScreenID.self))
+        case .finding: .tokens(Self.names(Finding.Kind.self))
+        case .response: .tokens(Self.names(FindingResponse.self))
         }
     }
 
@@ -383,7 +404,7 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
     /// For Settings: what the property means.
     var explanation: String {
         switch self {
-        case .distinctID: "A random identifier made when you opted in. Reset it any time."
+        case .distinctID: "A random identifier made when sharing started. Reset it any time."
         case .processPersonProfile: "Always false: PostHog doesn't build a profile of you."
         case .geoipDisable: "Always true: PostHog doesn't look up a location."
         case .appVersion: "Ballast's version"
@@ -401,12 +422,15 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
         case .itemCount: "Items cleaned, as a range"
         case .freed: "Size of what was cleaned, as a range"
         case .method: "Moved to the Trash or deleted"
-        case .source: "Cleanup List, auto-clean or Shortcuts"
-        case .section: "Which Suggestions section"
+        case .source: "The Clean Up page, auto-clean or Shortcuts"
+        case .section: "Which Cleanup or Files section"
         case .widgetSize: "Which widget size"
         case .setting: "Which setting"
         case .value: "Its new value, for on/off switches and fixed choices only"
         case .feature: "Which feature"
+        case .screen: "Which screen"
+        case .finding: "What kind of finding, never what it names"
+        case .response: "Acted on it or put it off"
         }
     }
 
@@ -439,6 +463,8 @@ enum TelemetryEvent: Equatable, Sendable {
     case widgetInstalled(WidgetSize)
     case settingChanged(TelemetrySetting, SettingValue?)
     case featureUsed(TelemetryFeature)
+    case screenOpened(ScreenID)
+    case findingActedOn(Finding.Kind, FindingResponse)
 
     enum Kind: String, CaseIterable, Sendable {
         case appOpened = "app_opened"
@@ -449,6 +475,8 @@ enum TelemetryEvent: Equatable, Sendable {
         case widgetInstalled = "widget_installed"
         case settingsChanged = "settings_changed"
         case featureUsed = "feature_used"
+        case screenOpened = "screen_opened"
+        case findingActedOn = "finding_acted_on"
 
         /// The properties this event may carry besides the ones every event has.
         var properties: [TelemetryProperty] {
@@ -461,6 +489,8 @@ enum TelemetryEvent: Equatable, Sendable {
             case .widgetInstalled: [.widgetSize]
             case .settingsChanged: [.setting, .value]
             case .featureUsed: [.feature]
+            case .screenOpened: [.screen]
+            case .findingActedOn: [.finding, .response]
             }
         }
 
@@ -471,10 +501,12 @@ enum TelemetryEvent: Equatable, Sendable {
             case .scanCompleted: "A scan of the startup disk finished."
             case .cleanupCompleted: "A cleanup finished."
             case .putBackUsed: "Put Back moved a cleanup back from the Trash."
-            case .suggestionSectionViewed: "A Suggestions section came into view, once per section each time Ballast runs."
+            case .suggestionSectionViewed: "A Cleanup or Files section came into view, once per section each time Ballast runs."
             case .widgetInstalled: "A widget size was added to the desktop, once per size."
             case .settingsChanged: "A setting changed."
             case .featureUsed: "A feature was used, once per feature each time Ballast runs."
+            case .screenOpened: "A screen was opened, once per screen each time Ballast runs."
+            case .findingActedOn: "You acted on one of Home's findings or put it off, once per kind each time Ballast runs."
             }
         }
 
@@ -493,6 +525,8 @@ enum TelemetryEvent: Equatable, Sendable {
         case .widgetInstalled: .widgetInstalled
         case .settingChanged: .settingsChanged
         case .featureUsed: .featureUsed
+        case .screenOpened: .screenOpened
+        case .findingActedOn: .findingActedOn
         }
     }
 
@@ -518,6 +552,10 @@ enum TelemetryEvent: Equatable, Sendable {
             }
         case .featureUsed(let feature):
             [.feature: .token(feature)]
+        case .screenOpened(let screen):
+            [.screen: .token(screen)]
+        case .findingActedOn(let kind, let response):
+            [.finding: .token(kind), .response: .token(response)]
         }
     }
 
@@ -647,7 +685,7 @@ struct TelemetryConfig: Equatable, Sendable {
 }
 
 /// Whether this build can send usage data at all. Without a key it can't,
-/// Settings says so, and the prompt never appears.
+/// Settings says so, and the notice never appears.
 enum TelemetrySupport: Equatable, Sendable {
     case available(TelemetryConfig)
     case unavailable(Reason)
@@ -703,7 +741,7 @@ enum TelemetryDecision: String, Codable, Sendable {
 
 /// telemetry.json (the answer, the identifier, widget sizes already
 /// reported) and telemetry-queue.json (events waiting to be sent), in the
-/// support folder. Neither exists until the user answers.
+/// support folder. Neither exists until the notice has been shown.
 ///
 /// Both are kept in memory behind the lock. Appends only touch memory and
 /// are written out together a moment later on a background queue (or at
@@ -715,6 +753,10 @@ final class TelemetryStore: Sendable {
         var decision: TelemetryDecision
         var distinctID: UUID?
         var reportedWidgets: [WidgetSize] = []
+        /// True while sharing is on by default and the notice about it
+        /// hasn't been answered yet. Missing in older files: those users
+        /// answered a question.
+        var noticePending: Bool?
     }
 
     static let queueCap = 500
@@ -968,8 +1010,15 @@ final class Telemetry: Sendable {
 
     var isAvailable: Bool { support.config != nil }
 
-    /// Nil until the user answers.
+    /// Nil until the notice has been shown.
     var decision: TelemetryDecision? { store.state()?.decision }
+
+    /// Whether to show the notice: in a build that can send, until the user
+    /// has answered it (or, in an earlier version, the question).
+    var needsNotice: Bool {
+        guard isAvailable else { return false }
+        return store.state().map { $0.noticePending == true } ?? true
+    }
 
     var isSharing: Bool {
         guard isAvailable, let state = store.state() else { return false }
@@ -1018,15 +1067,32 @@ final class Telemetry: Sendable {
 
     // MARK: The user's answer
 
+    /// The notice is on screen: sharing starts now, unless the user already
+    /// decided. Nothing is recorded or sent before it has been shown, and an
+    /// earlier No Thanks stays a no.
+    func noticeShown() {
+        guard isAvailable, store.state() == nil else { return }
+        startSharing(noticePending: true)
+    }
+
+    /// The user read the notice and left sharing on.
+    func acceptNotice() {
+        store.update { $0.noticePending = nil }
+    }
+
     /// Share: a new random identifier, then a first send.
     func optIn() {
         guard isAvailable else { return }
-        store.setState(.init(decision: .shared, distinctID: UUID()))
+        startSharing(noticePending: nil)
+    }
+
+    private func startSharing(noticePending: Bool?) {
+        store.setState(.init(decision: .shared, distinctID: UUID(), noticePending: noticePending))
         checkWidgets()
         Task { await uploader?.flush(force: true) }
     }
 
-    /// No Thanks, or sharing turned off: the identifier and anything queued
+    /// Turned off, on the notice or in Settings: the identifier and anything queued
     /// are deleted, and a send in progress is stopped.
     func optOut() {
         let uploader = self.uploader

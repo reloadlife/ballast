@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Whether a row can go on the Cleanup List, and if it's on it.
+/// Whether a row can go on the Clean Up page, and if it's on it.
 enum RowAddState: Equatable {
     /// Its verdict is still being worked out (off the main thread).
     case pending
@@ -20,7 +20,7 @@ struct ChartRow<Content: View, Menu: View>: View {
     let level: Safety.Level?
     let add: RowAddState
     var showsChevron = true
-    var accessibilityHint = "Opens in Explorer"
+    var accessibilityHint = "Opens in Disk"
     let action: () -> Void
     let toggle: () -> Void
     @ViewBuilder var content: Content
@@ -79,7 +79,7 @@ struct ChartRow<Content: View, Menu: View>: View {
     }
 }
 
-/// ⊕ / ✓: adds a row to the Cleanup List, or takes it off. The symbol
+/// ⊕ / ✓: adds a row to the Clean Up page, or takes it off. The symbol
 /// swaps and bounces once on each change (not under Reduce Motion).
 struct AddToggle: View {
     let name: String
@@ -99,8 +99,8 @@ struct AddToggle: View {
                         .symbolEffect(.bounce, options: .nonRepeating, value: reduceMotion ? false : isOn)
                 }
                 .buttonStyle(.borderless)
-                .help(isOn ? "Remove from Cleanup List" : "Add to Cleanup List")
-                .accessibilityLabel(isOn ? "Remove \(name) from Cleanup List" : "Add \(name) to Cleanup List")
+                .help(isOn ? "Remove from Clean Up" : "Add to Clean Up")
+                .accessibilityLabel(isOn ? "Remove \(name) from Clean Up" : "Add \(name) to Clean Up")
                 .transition(.opacity)
             } else {
                 Color.clear.accessibilityHidden(true)

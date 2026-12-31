@@ -1,235 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The Cleanup List's pieces, as views that take plain values so they
-// render in previews and snapshot tests without AppModel.
-
-// MARK: Groups
-
-/// The list grouped for reading: what needs a decision first, then by
-/// what kind of thing it is. Worked out when the list changes, never in
-/// a body, and from the items alone, so rows don't regroup later.
-struct PlanGroup: Identifiable, Equatable {
-    enum Kind: Int, CaseIterable, Comparable {
-        case needsYou, caches, build, apps, trash, files
-
-        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
-
-        var title: String {
-            switch self {
-            case .needsYou: "Review"
-            case .caches: "Caches"
-            case .build: "Build files"
-            case .apps: "Apps"
-            case .trash: "Trash"
-            case .files: "Files and folders"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .needsYou: "hand.raised.fill"
-            case .caches: "archivebox"
-            case .build: "shippingbox"
-            case .apps: "xmark.app"
-            case .trash: "trash"
-            case .files: "folder"
-            }
-        }
-    }
-
-    let kind: Kind
-    let items: [PlanItem]
-    let bytes: Int64
-    /// Items here that still wait on the user (Needs you only).
-    let waiting: Int
-    var id: Kind { kind }
-
-    /// Anything that isn't plainly safe sits in Needs you, ticked or not,
-    /// so ticking "I've reviewed this item" doesn't move the row.
-    static func kind(of item: PlanItem) -> Kind {
-        if item.safety.level != .safe { return .needsYou }
-        switch item.action {
-        case .uninstall: return .apps
-        case .emptyTrash: return .trash
-        case .command, .contents, .vacuum: return .caches
-        case .remove:
-            let name = (item.path as NSString).lastPathComponent
-            if ArtifactKind.allFolderNames.contains(name) || name == "DerivedData" { return .build }
-            if item.path.hasSuffix("/Caches") || item.path.contains("/Caches/")
-                || name == TemporarySuggestions.cursorSandboxCacheName { return .caches }
-            return .files
-        }
-    }
-
-    /// Groups in reading order, items in the order they were added.
-    static func make(_ plan: [PlanItem]) -> [PlanGroup] {
-        let grouped = Dictionary(grouping: plan, by: kind(of:))
-        return Kind.allCases.compactMap { kind in
-            guard let items = grouped[kind], !items.isEmpty else { return nil }
-            return PlanGroup(kind: kind, items: items, bytes: items.reduce(0) { $0 + $1.bytes },
-                             waiting: items.filter { !$0.isReady }.count)
-        }
-    }
-}
-
-// MARK: Row
-
-/// What a list row can do; each is optional so previews pass nothing.
-struct PlanRowActions: Sendable {
-    var quit: @MainActor @Sendable (RunningApp) -> Void = { _ in }
-    var setIncluded: @MainActor @Sendable (Bool) -> Void = { _ in }
-    var remove: @MainActor @Sendable () -> Void = {}
-    var showInExplorer: @MainActor @Sendable () -> Void = {}
-}
-
-/// One item on the Cleanup List: what it is, its verdict as a shape, and
-/// the one thing to do about it when it needs you.
-struct PlanRow: View {
-    let item: PlanItem
-    var actions = PlanRowActions()
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(nsImage: Icons.icon(for: item.path))
-                .resizable()
-                .frame(width: 26, height: 26)
-                .opacity(item.isReady ? 1 : 0.7)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.name)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if case .command = item.action {
-                        ToolTag(text: "Command")
-                    } else if case .vacuum = item.action {
-                        ToolTag(text: "Compact")
-                    }
-                }
-                Text(homeRelative(item.path))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.pathText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if case .uninstall(_, let data) = item.action {
-                    Text(data.isEmpty ? "Always moved to the Trash."
-                         : "With \(data.count) data item\(data.count == 1 ? "" : "s"). Always moved to the Trash.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    SafetyMark(level: item.safety.level)
-                    Text(item.safety.reason)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.subheadline)
-                decision
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // The figure ends on the list's one byte edge, the same edge
-            // as the group totals; the row's tools sit under it.
-            VStack(alignment: .trailing, spacing: 6) {
-                ByteColumn(bytes: item.bytes, width: 74, font: Theme.soundingSmall, dimmed: !item.isReady)
-                HStack(spacing: 6) {
-                    WhatIsThisButton(path: item.path, level: item.safety.level)
-                    Button(action: actions.remove) {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove from list")
-                    .accessibilityLabel("Remove \(item.name) from Cleanup List")
-                }
-            }
-        }
-        .padding(.vertical, Theme.Space.rowY)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
-        .contextMenu {
-            Button("Show in Explorer", action: actions.showInExplorer)
-            Button("Show in Finder") { Finder.reveal(item.path) }
-            Button("Quick Look") { QuickLook.toggle(item.path) }
-            Divider()
-            Button("Remove from List", action: actions.remove)
-        }
-    }
-
-    /// The one decision this item waits on, if any.
-    @ViewBuilder
-    private var decision: some View {
-        switch item.safety.level {
-        case .quitFirst:
-            if let app = item.safety.app {
-                Button("Quit \(app.name)") { actions.quit(app) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .padding(.top, 2)
-                    .help("Asks \(app.name) to quit; it can still ask you to save documents")
-            }
-        case .caution:
-            Toggle("I’ve reviewed this item", isOn: Binding(get: { [included = item.included] in included }, set: { [actions] value in actions.setIncluded(value) }))
-                .toggleStyle(.checkbox)
-                .font(.subheadline)
-                .padding(.top, 2)
-                .accessibilityHint("Only reviewed items are cleaned")
-        case .safe, .blocked:
-            EmptyView()
-        }
-    }
-}
-
-/// A group's heading: its name, how many still need you, its total.
-struct PlanGroupHeader: View {
-    let group: PlanGroup
-    /// How far rows sit inside their surface.
-    static let rowInset: CGFloat = 12
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if group.kind == .needsYou {
-                Label(group.kind.title, systemImage: group.kind.symbol)
-                    .font(.headline)
-                    .foregroundStyle(group.waiting > 0 ? AnyShapeStyle(Theme.hazard) : AnyShapeStyle(.primary))
-                if group.waiting > 0 {
-                    Text("\(group.waiting) awaiting")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.hazard)
-                        .monospacedDigit()
-                } else {
-                    Text("Reviewed")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.verdictSafe)
-                }
-            } else {
-                Label(group.kind.title, systemImage: group.kind.symbol)
-                    .font(.headline)
-                    .labelStyle(GroupLabelStyle())
-            }
-            Spacer(minLength: 6)
-            ByteColumn(bytes: group.bytes, width: 74, font: Theme.soundingSmall.weight(.semibold))
-        }
-        // The rows' inset inside their surface, so totals and row figures
-        // share one right edge.
-        .padding(.leading, 4)
-        .padding(.trailing, PlanGroupHeader.rowInset)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A heading label with a quiet icon.
-private struct GroupLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.foregroundStyle(.secondary)
-            configuration.title
-        }
-    }
-}
+// What the Clean Up page shows once Clean is pressed: the run, then what
+// came of it. Views that take plain values, so they render in snapshots.
 
 // MARK: Working
 
@@ -329,18 +102,18 @@ struct CleaningProgressContent: View {
 }
 
 /// The live feed for `CleaningProgressContent`: the only view that reads
-/// every progress report, so the rest of the inspector stays still.
+/// every progress report, so the rest of the page stays still.
 struct CleaningProgress: View {
     let progress: ScanProgressModel
     let items: [PlanItem]
     /// Show `items` only when the run's title says it's a cleanup (for a
-    /// panel reopened mid-run, which doesn't know what it started).
+    /// page reopened mid-run, which doesn't know what it started).
     var itemsFromTitle = false
     let fallbackTitle: String
     var stop: (() -> Void)?
 
     /// Only a cleanup or auto-clean stops after its item; Put Back,
-    /// emptying the Trash and remeasuring run to the end, so a panel
+    /// emptying the Trash and remeasuring run to the end, so a page
     /// reopened during one of those (started from Cleanup History, say)
     /// offers no Stop that wouldn't do anything.
     nonisolated static func canStop(_ title: String?) -> Bool {
@@ -426,7 +199,13 @@ struct CleanResultView: View {
             }
         }.reduce(0) { $0 + $1.item.bytes }
     }
-    private var notes: [CleanOutcome] { report.outcomes.filter { $0.note != nil } }
+    /// What's worth knowing, each thing once however many items say it.
+    private var notes: [String] {
+        var seen = Set<String>()
+        var notes = report.outcomes.compactMap(\.note).filter { seen.insert($0).inserted }
+        if let shortfall = report.shortfall { notes.append(shortfall) }
+        return notes
+    }
 
     var body: some View {
         Group {
@@ -458,8 +237,8 @@ struct CleanResultView: View {
                 }
                 if !notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(notes) { outcome in
-                            Label(outcome.note ?? "", systemImage: "info.circle")
+                        ForEach(notes, id: \.self) { note in
+                            Label(note, systemImage: "info.circle")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -476,7 +255,7 @@ struct CleanResultView: View {
                     .buttonStyle(.inkLarge)
                     .keyboardShortcut(.defaultAction)
                     Button("Cleanup History", action: history)
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                         .font(.callout)
                 }
                 .frame(maxWidth: .infinity)
@@ -612,7 +391,7 @@ struct CleanResultView: View {
             // Emptying the Trash isn't a list item, so only list items
             // that failed are still there to try again.
             if report.failures.contains(where: { $0.item.action != .emptyTrash }) {
-                Text("They stay on the Cleanup List, so you can try again.")
+                Text("They stay ticked, so you can try again.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

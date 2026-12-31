@@ -523,7 +523,7 @@ enum SafetyCheck {
         }
         if let verdict = buildOutput(path, apps: apps) { return verdict }
         if isDirectory, FileManager.default.fileExists(atPath: path + "/.git") {
-            return .caution("A Git working copy. Use Git Worktrees to remove a linked worktree while keeping its branch.")
+            return .caution("A Git working copy. Use Projects to remove a linked worktree while keeping its branch.")
         }
         return .caution("Review this item before cleaning. Its location is allowed; macOS permissions still apply.")
     }

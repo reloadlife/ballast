@@ -96,7 +96,7 @@ struct SystemDataSheet: View {
             .transition(.opacity)
         case .notScanned:
             EmptyChart(symbol: "internaldrive", title: "System Data needs a scan first",
-                       message: "Ballast breaks System Data down from its map of the disk. Scan this Mac from the Overview, then open this again.")
+                       message: "Ballast breaks System Data down from its map of the disk. Scan this Mac, then open this again.")
         case .timedOut:
             VStack(spacing: 0) {
                 EmptyChart(symbol: "exclamationmark.circle", title: "The disk layout didn't arrive",
@@ -268,5 +268,21 @@ struct SystemDataHeader: View {
         .padding(.horizontal, 24)
         .padding(.top, 24)
         .padding(.bottom, 8)
+    }
+}
+
+extension View {
+    /// The System Data breakdown, and where its buttons lead.
+    func systemDataSheet(isPresented: Binding<Bool>, model: AppModel, explore: @escaping (String) -> Void) -> some View {
+        sheet(isPresented: isPresented) {
+            SystemDataSheet(model: model) { action in
+                isPresented.wrappedValue = false
+                switch action {
+                case .explore(let path): explore(path)
+                case .adminScan: Task { await model.rescanLockedAsAdmin() }
+                case .none: break
+                }
+            }
+        }
     }
 }

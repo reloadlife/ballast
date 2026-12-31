@@ -129,19 +129,21 @@ struct SystemMonitorView: View {
                     culpritsSection
                 }
                 vitalsHeroStrip
-                historySection
-                cpuSection
-                memorySection
-                thermalsAndFansSection
-                ioAndPowerGrid
-                activitySection
+                PageColumns {
+                    cpuSection
+                    memorySection
+                    ioAndPowerGrid
+                } trailing: {
+                    historySection
+                    activitySection
+                    thermalsAndFansSection
+                }
             }
-            .frame(maxWidth: Theme.Space.contentMax, alignment: .leading)
+            .frame(maxWidth: Theme.Space.pageMax, alignment: .leading)
             .padding(.horizontal, Theme.Space.pageX)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
         }
-        .background(alignment: .top) { ContourField(lines: 5, seed: 0x5157E3) }
         .onAppear { monitor.beginDetailedViewing() }
         .onDisappear { monitor.endDetailedViewing() }
         .onChange(of: model.searchRequested) {
@@ -375,7 +377,7 @@ struct SystemMonitorView: View {
                                 .controlSize(.small)
                             Button("Force Quit") { pendingForceQuitGroup = culprit.group }
                                 .buttonStyle(.bordered)
-                                .tint(Theme.destructive)
+                                .tint(Theme.hazard)
                                 .controlSize(.small)
                         }
                     }

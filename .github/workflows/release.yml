@@ -23,7 +23,7 @@ jobs:
       #   NOTARY_KEY_ID, NOTARY_ISSUER_ID
       #   SPARKLE_ED_PRIVATE_KEY  Sparkle's EdDSA key (scripts/sparkle-setup.sh);
       #                           with it, releases carry appcast.xml for in-app updates
-      # Opt-in usage data needs a PostHog project key, from a committed
+      # Usage data needs a PostHog project key, from a committed
       # Resources/telemetry.json or these (a secret or a variable; the key is
       # public, a variable is fine):
       #   POSTHOG_API_KEY         the project's "phc_…" key

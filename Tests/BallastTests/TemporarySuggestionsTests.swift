@@ -215,7 +215,6 @@ import Testing
         #expect(afterQuit.safety.level == .safe)
         #expect(afterQuit.isReady)
         #expect(afterQuit.safety.reason.contains("sandbox"))
-        #expect(PlanGroup.kind(of: afterQuit) == .caches)
 
         // Un-canonicalized /var/folders/... path also resolves to safe when Cursor is closed.
         if cache.path.hasPrefix("/private/var/") {

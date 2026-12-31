@@ -12,15 +12,15 @@ enum SystemDataAdvice {
         case "Shared temporary folder (/tmp)":
             "A restart clears it sooner."
         case "Shared app data":
-            "Open it in Explorer. Simulators (Xcode › Settings › Components), audio libraries and old printer drivers are the usual weight; remove them from the app that installed them."
+            "Open it in Disk. Simulators (Xcode › Settings › Components), audio libraries and old printer drivers are the usual weight; remove them from the app that installed them."
         case "Homebrew & /opt":
             "Or review packages on Ballast's Homebrew screen."
         case "/usr/local":
             "Remove tools you no longer use with whatever installed them."
         case "Other users & Shared":
-            "Sign in as that user to review their files, or open /Users/Shared in Explorer."
+            "Sign in as that user to review their files, or open /Users/Shared in Disk."
         case "Other system files":
-            "Open it in Explorer to see which folder holds it."
+            "Open it in Disk to see which folder holds it."
         case "Not measured":
             item.action == .adminScan
                 ? "Scan as Admin measures the folders macOS kept locked, so they move out of this line."
@@ -34,7 +34,7 @@ enum SystemDataAdvice {
         }
     }
 
-    /// The path a part opens in Explorer, for "What is this?".
+    /// The path a part opens in Map, for "What is this?".
     static func path(of item: SystemDataItem) -> String? {
         if case .explore(let path) = item.action, path != "/" { return path }
         return nil
@@ -80,12 +80,12 @@ struct SystemDataRow: View {
                 }
                 switch item.action {
                 case .explore:
-                    Button("Show in Explorer") { perform(item.action) }
-                        .buttonStyle(.link)
+                    Button("Show in Disk") { perform(item.action) }
+                        .buttonStyle(.textLink)
                         .font(.callout)
                 case .adminScan:
                     Button("Scan as Admin…") { perform(item.action) }
-                        .buttonStyle(.link)
+                        .buttonStyle(.textLink)
                         .font(.callout)
                         .disabled(isBusy)
                         .help(isBusy ? "Waiting for the current run to finish" : "Measures folders macOS kept locked")

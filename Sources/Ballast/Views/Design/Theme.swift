@@ -2,13 +2,12 @@ import AppKit
 import BallastCore
 import SwiftUI
 
-/// Ballast's visual world, "Chart Under Glass": the disk is read like a
-/// nautical chart. Open water (free space) is the plain ground, the weight
-/// on the disk is drawn in five contrast-verified depth bands (the more it
-/// weighs, the deeper the blue), what can't be moved (System Data) is land,
-/// and chart magenta marks only hazards the user can act on. Tools float
-/// above the chart on Liquid Glass. Every color comes from `ChartPalette`
-/// in `BallastCore` so the app, menu bar, and widgets stay in lockstep.
+/// Ballast's visual world, "Deck": the disk is a deck, what it holds stands
+/// on it as solid blocks, and cleaning lifts blocks off. Ink and concrete
+/// greys carry everything; five contrast-verified greys step with weight.
+/// Orange means one thing: what can be cleaned, and the button that does
+/// it. Red marks only hazards the user can act on. Every color comes from
+/// `ChartPalette` in `BallastCore`, so the app, menu bar and widgets agree.
 enum Theme {
     // MARK: Ground
 
@@ -16,6 +15,8 @@ enum Theme {
     static var water: Color { ChartPalette.water }
     /// A step up from the water, for grouped surfaces that sit on it.
     static var shoal: Color { ChartPalette.shoal }
+    /// The page list, a step below the water.
+    static var sidebar: Color { ChartPalette.sidebar }
     /// Land: what can't be moved. Only the System segment and its legend.
     static var land: Color { ChartPalette.land }
     /// The hairline every contour and divider is drawn with.
@@ -35,18 +36,22 @@ enum Theme {
     /// toggled buttons) in place of the system blue, tuned for white labels
     /// across day, night, and Increase Contrast.
     static var control: Color { ChartPalette.control }
-    /// Ink: the one opaque plate per window (the primary action) and the
-    /// deepest band.
+    /// The one accent: what can be cleaned, and a page's primary action.
+    static var accent: Color { ChartPalette.accent }
+    static var accentSoft: Color { ChartPalette.accentSoft }
+    static var onAccent: Color { ChartPalette.onAccent }
+    /// The strongest neutral.
     static var ink: Color { depth[4] }
     /// Text and symbols that sit on an ink plate.
     static var onInk: Color { ChartPalette.onInk }
 
-    /// Chart magenta: hazards the user can act on (low space, items that
+    /// Hazards the user can act on (low space, items that
     /// need a decision, findings needing attention). Never decoration.
     static var hazard: Color { ChartPalette.hazard }
 
-    /// System destructive red for irreversible deletion actions.
-    static var destructive: Color { Color(nsColor: .systemRed) }
+    /// The fill of irreversible delete buttons. Darker than the system red,
+    /// whose white labels only reach 3.5:1; this one gives them 5.7:1.
+    static let destructive = Color(red: 0.769, green: 0.153, blue: 0.106)
 
     // MARK: Verdicts & labels
 
@@ -80,20 +85,20 @@ enum Theme {
     /// calm, readable, and aligned to one trailing column edge.
     static let sounding = Font.body.weight(.medium).monospacedDigit()
     static let soundingSmall = Font.callout.monospacedDigit()
-    /// The one figure that owns a screen (free space on Overview, a
-    /// folder's size in Explorer, reclaimable bytes on Suggestions / List).
+    /// The one figure that owns a screen (free space on Home, a
+    /// folder's size in Map, what cleaning frees on Cleanup).
     static func hero(_ size: CGFloat = 40) -> Font {
-        .system(size: size, weight: .semibold, design: .default).monospacedDigit()
+        .system(size: size, weight: .bold).width(.condensed).monospacedDigit()
     }
 
     // MARK: Shape
 
     enum Radius {
-        static let bar: CGFloat = 7
-        static let tile: CGFloat = 6
-        static let row: CGFloat = 10
-        static let card: CGFloat = 16
-        static let panel: CGFloat = 20
+        static let bar: CGFloat = 3
+        static let tile: CGFloat = 3
+        static let row: CGFloat = 6
+        static let card: CGFloat = 8
+        static let panel: CGFloat = 12
     }
 
     enum Space {
@@ -102,6 +107,12 @@ enum Theme {
         static let inset: CGFloat = 16
         static let section: CGFloat = 26
         static let pageX: CGFloat = 32
-        static let contentMax: CGFloat = 860
+        /// The widest one column of rows gets: past this a name and its
+        /// figure are too far apart to read as one row.
+        static let columnMax: CGFloat = 960
+        /// From here a page puts its sections in two columns.
+        static let twoColumns: CGFloat = 1060
+        /// Two full columns and the space between.
+        static let pageMax: CGFloat = columnMax * 2 + section
     }
 }

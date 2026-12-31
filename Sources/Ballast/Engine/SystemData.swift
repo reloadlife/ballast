@@ -158,7 +158,7 @@ enum LocalSnapshots {
 struct SystemDataItem: Identifiable, Sendable {
     enum Action: Sendable, Equatable {
         case none
-        /// Open this display path in Explorer.
+        /// Open this display path in Disk.
         case explore(String)
         /// Measure locked folders with an administrator scan.
         case adminScan

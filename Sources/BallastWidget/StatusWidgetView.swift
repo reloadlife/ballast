@@ -56,7 +56,7 @@ struct StatusWidgetView: View {
 
 // MARK: Families
 
-/// The free-space figure, a thin storage bar and what's safe to clean.
+/// The free-space figure, the storage bar and what's safe to clean.
 struct SmallStatus: View {
     let disk: Disk
 
@@ -90,7 +90,7 @@ struct MediumStatus: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
-                FreeSummary(disk: disk)
+                FreeSummary(disk: disk, size: 34)
                 if disk.isMeasured, disk.safeToClean > 0, disk.staleSince == nil {
                     SafeToClean(bytes: disk.safeToClean, style: .link)
                         .font(.caption)
@@ -131,7 +131,7 @@ struct LargeStatus: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Headline(disk: disk)
-            WidgetStorageBar(disk: disk, height: 16)
+            WidgetStorageBar(disk: disk, height: 26)
                 .padding(.top, 12)
             if disk.isMeasured {
                 VStack(spacing: 0) {
@@ -173,61 +173,50 @@ struct LargeStatus: View {
 
 // MARK: Parts
 
-/// The volume, its free space as the one big figure, "of 494 GB" and a
-/// thin storage bar: the small widget, and the medium one's left half.
+/// The volume, its free space as the one big figure and what fills it: the
+/// small widget, and the medium one's left half.
 private struct FreeSummary: View {
     let disk: Disk
+    var size: CGFloat = 38
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label(disk.name, systemImage: "internaldrive")
-                .font(.caption)
+            Text(disk.name)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            FreeFigure(bytes: disk.free, size: 30, isLow: disk.isLow)
+            FreeFigure(bytes: disk.free, size: size, isLow: disk.isLow)
             Text("free of \(disk.total.compactBytes)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
-            WidgetStorageBar(disk: disk, height: 6)
+            WidgetStorageBar(disk: disk, height: 14)
                 .padding(.top, 9)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// "Macintosh HD / 410 GB of 494 GB used" on the left, the free-space figure
-/// on the right, like the Overview.
+/// Free space as the one big figure, over the disk it belongs to.
 private struct Headline: View {
     let disk: Disk
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(disk.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text("\(disk.used.bytes) of \(disk.total.bytes) used")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 0) {
-                FreeFigure(bytes: disk.free, size: 28, isLow: disk.isLow)
-                Text("available")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            FreeFigure(bytes: disk.free, size: 48, isLow: disk.isLow)
+            Text("free of \(disk.total.bytes) on \(disk.name)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The one upright tabular figure, matching the main app's hero hierarchy.
+/// Heavy and condensed, like the app's own hero figures.
 private struct FreeFigure: View {
     let bytes: Int64
     let size: CGFloat
@@ -235,7 +224,7 @@ private struct FreeFigure: View {
 
     var body: some View {
         Text(bytes.bytes)
-            .font(.system(size: size, weight: .semibold, design: .default))
+            .font(.system(size: size, weight: .bold).width(.condensed))
             .monospacedDigit()
             .foregroundStyle(isLow ? AnyShapeStyle(ChartPalette.hazard) : AnyShapeStyle(.primary))
             .lineLimit(1)
@@ -245,8 +234,8 @@ private struct FreeFigure: View {
     }
 }
 
-/// The Overview's storage bar: depth-banded categories, open-water track with
-/// contour hairline, and the signature waterline at the used/available edge.
+/// The app's flat storage bar: one solid block per category, a line where
+/// free space starts, and the empty deck after it.
 private struct WidgetStorageBar: View {
     let disk: Disk
     let height: CGFloat
@@ -255,10 +244,10 @@ private struct WidgetStorageBar: View {
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let shape = RoundedRectangle(cornerRadius: min(6, height / 2), style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
             let hairline = 1 / max(displayScale, 1)
+            // No ground of its own: tinted, it would turn into a solid bar.
             ZStack(alignment: .leading) {
-                ChartPalette.water
                 HStack(spacing: 1.5) {
                     if disk.isMeasured {
                         ForEach(disk.segments, id: \.kind) { segment in
@@ -318,7 +307,7 @@ private struct Dot: View {
     let kind: StatusSnapshot.Kind
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
             .fill(CategoryStyle(kind: kind))
             .frame(width: 8, height: 8)
             .widgetAccentable()
@@ -360,36 +349,41 @@ private struct CategoryRow: View {
     }
 }
 
-/// "32 GB safe to clean", opening Suggestions where the widget is big
-/// enough to have more than one place to tap.
+/// "32 GB safe to clean". Where the widget is big enough to have more than
+/// one place to tap, an orange plate that opens Clean Up.
 private struct SafeToClean: View {
     enum Style { case plain, link }
     let bytes: Int64
     let style: Style
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         switch style {
         case .plain:
-            label
+            label(mark: ChartPalette.accent)
         case .link:
             Link(destination: DeepLink.cleanup) {
-                HStack(spacing: 3) {
-                    label
-                    Image(systemName: "chevron.forward")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                // Tinted widgets keep only opacity: a plate would swallow its text.
+                if renderingMode == .fullColor {
+                    label(mark: ChartPalette.onAccent)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(ChartPalette.onAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ChartPalette.accent, in: .rect(cornerRadius: 4))
+                } else {
+                    label(mark: .primary)
                 }
             }
         }
     }
 
-    private var label: some View {
-        Label {
-            Text("\(bytes.compactBytes) safe to clean").monospacedDigit().lineLimit(1)
-        } icon: {
+    private func label(mark: Color) -> some View {
+        HStack(spacing: 5) {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(ChartPalette.verdictSafe)
+                .foregroundStyle(mark)
                 .widgetAccentable()
+            Text("\(bytes.compactBytes) safe to clean").monospacedDigit().lineLimit(1)
         }
     }
 }

@@ -7,7 +7,7 @@ import WidgetKit
 extension StatusSnapshot {
     /// The Overview storage bar: Applications, the home folder split into
     /// caches, build files and the rest, and System Data as everything else
-    /// that's used. `cleanup` is the Suggestions list.
+    /// that's used. `cleanup` is what Cleanup lists.
     ///
     /// Trash (`.emptyTrash`) is excluded from `caches` so it stays in `yourFiles`
     /// until `DepthBar.segments(_:trash:)` carves it into its own hatched band
@@ -53,7 +53,7 @@ extension StatusSnapshot {
     /// Trash deletion requires its own explicit confirmation.
     static func safeSuggestions(_ cleanup: [ScanResult], item: (ScanResult) -> PlanItem?) -> [ScanResult] {
         let candidates = cleanup
-            .filter { $0.target.category.isReclaimable && $0.target.action != .emptyTrash }
+            .filter(\.isBulkSelectable)
             .sorted { $0.target.path < $1.target.path }
         var kept: [ScanResult] = []
         for result in candidates where !kept.contains(where: {
@@ -87,7 +87,7 @@ extension StatusSnapshot {
             totalBytes: volume.total,
             freeBytes: volume.free,
             segments: segments(overview: overview, cleanup: cleanup, used: max(volume.total - volume.free, 0)),
-            safeToClean: safe.reduce(0) { $0 + $1.bytes },
+            safeToClean: Reclaim.total(safe.map(\.reclaim)).certain,
             freedLastWeek: History.freed(in: History.load()),
             scannedAt: overview.scannedAt
         ).publish()

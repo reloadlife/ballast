@@ -29,7 +29,7 @@ export const faqs = [
   ],
   [
     "Does my file data leave my Mac?",
-    "Disk indexing and cleanup happen on your Mac. App update checks and anonymous usage sharing are opt-in. Usage events exclude file names, paths, and exact sizes. Homebrew operations contact Homebrew when you request them. Health checks stay local unless you confirm an OSV lookup, which sends reviewed Homebrew package names and versions; OSV also receives your IP address.",
+    "Disk indexing and cleanup happen on your Mac. App update checks are opt-in. Anonymous usage data is on by default, announced before any is sent, and can be turned off. Usage events exclude file names, paths, and exact sizes. Homebrew operations contact Homebrew when you request them. Health checks stay local unless you confirm an OSV lookup, which sends reviewed Homebrew package names and versions; OSV also receives your IP address.",
   ],
 ] as const;
 export type Guide = {

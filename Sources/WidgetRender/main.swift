@@ -34,11 +34,13 @@ let small = CGSize(width: 164, height: 164)
 let medium = CGSize(width: 344, height: 164)
 let large = CGSize(width: 344, height: 344)
 
-@MainActor func render<V: View>(_ view: V, size: CGSize, dark: Bool, name: String) {
+@MainActor func render<V: View>(_ view: V, size: CGSize, dark: Bool, tinted: Bool = false, name: String) {
     let framed = view
         .padding(16)
         .frame(width: size.width, height: size.height)
-        .background(dark ? Color(white: 0.12) : Color.white)
+        // A tinted widget loses its ground; the desktop shows through.
+        .background(tinted ? Color(white: dark ? 0.3 : 0.75) : ChartPalette.water)
+        .environment(\.widgetRenderingMode, tinted ? .accented : .fullColor)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .environment(\.colorScheme, dark ? .dark : .light)
         .padding(10)
@@ -77,5 +79,9 @@ MainActor.assumeIsolated {
             render(LargeStatus(disk: disk), size: large, dark: dark, name: "\(name)-large")
         }
     }
-    print("wrote \(cases.count * 6) images to \(out)")
+    let disk = Disk(.sample)
+    render(SmallStatus(disk: disk), size: small, dark: true, tinted: true, name: "tinted-small")
+    render(MediumStatus(disk: disk), size: medium, dark: true, tinted: true, name: "tinted-medium")
+    render(LargeStatus(disk: disk), size: large, dark: true, tinted: true, name: "tinted-large")
+    print("wrote \(cases.count * 6 + 3) images to \(out)")
 }

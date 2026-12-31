@@ -1080,6 +1080,10 @@ final class SystemMonitor {
     @ObservationIgnored let historyStore = MonitorHistoryStore()
     @ObservationIgnored private var historyRefreshCounter = 0
     @ObservationIgnored private var alertEngine = SystemAlertEngine()
+    /// Load that has lasted, for Home. Changes only when an app joins or
+    /// leaves it, not with every sample.
+    private(set) var heavy = SustainedLoad.Heavy()
+    @ObservationIgnored private var sustained = SustainedLoad()
 
     /// Pauses live sampling updates in detailed views so spikes can be inspected calmly.
     var isPaused = false {
@@ -1119,6 +1123,8 @@ final class SystemMonitor {
     @ObservationIgnored private var detailedViewers = 0
     /// Whether the menu bar strip needs lightweight background polling (3 s).
     @ObservationIgnored private var menuBarActive = false
+    /// Home is on screen: the same light polling, menu bar item or not.
+    @ObservationIgnored private var homeViewers = 0
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private let sampler = SystemSampler()
 
@@ -1320,6 +1326,16 @@ final class SystemMonitor {
         syncLoop()
     }
 
+    func beginHomeViewing() {
+        homeViewers += 1
+        syncLoop()
+    }
+
+    func endHomeViewing() {
+        homeViewers = max(homeViewers - 1, 0)
+        syncLoop()
+    }
+
     func beginDetailedViewing() {
         detailedViewers += 1
         syncLoop(immediate: true)
@@ -1346,6 +1362,21 @@ final class SystemMonitor {
     func endDetailedViewing() {
         detailedViewers = max(detailedViewers - 1, 0)
         syncLoop()
+    }
+
+    /// A monitor that shows given readings and measures nothing, for previews
+    /// and snapshots.
+    static func preview(_ snapshot: SystemSnapshot, cpu: [Double] = [], memory: [Double] = [],
+                        down: [Double] = [], up: [Double] = []) -> SystemMonitor {
+        let monitor = SystemMonitor()
+        monitor.snapshot = snapshot
+        monitor.cpuHistory = cpu
+        monitor.memoryHistory = memory
+        monitor.netInHistory = down
+        monitor.netOutHistory = up
+        monitor.diskReadHistory = down
+        monitor.diskWriteHistory = up
+        return monitor
     }
 
     /// Triggers an immediate sample (e.g. when the hover panel opens).
@@ -1389,7 +1420,7 @@ final class SystemMonitor {
     }
 
     private func syncLoop(immediate: Bool = false) {
-        let shouldRun = detailedViewers > 0 || menuBarActive
+        let shouldRun = detailedViewers > 0 || menuBarActive || homeViewers > 0
         if !shouldRun {
             loopTask?.cancel()
             loopTask = nil
@@ -1446,6 +1477,10 @@ final class SystemMonitor {
         }
         snapshot = merged
         appendHistory(next)
+        if includeProcesses {
+            let lasting = sustained.update(merged.culprits, pressure: merged.memory.pressure, at: merged.timestamp)
+            if lasting != heavy { heavy = lasting }
+        }
 
         let alerts = alertEngine.evaluate(snapshot: merged, preferences: Preferences.current)
         if !alerts.isEmpty {
@@ -1529,7 +1564,7 @@ struct SystemAlertEngine {
                 let culprit = snapshot.culprits.first?.group ?? snapshot.appGroups.first
                 let detail = culprit.map {
                     "\($0.name) is using \(Int($0.cpuPercent.rounded()))% CPU."
-                } ?? "Check System Monitor to see which app is spiking."
+                } ?? "Check Performance to see which app is spiking."
                 alerts.append(SystemAlert(
                     category: .cpu,
                     title: "High CPU usage (\(snapshot.cpu.percent)%)",

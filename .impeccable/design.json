@@ -1,292 +1,400 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-05T00:00:00Z",
+  "generatedAt": "2026-12-31T15:17:12Z",
   "title": "Design System: Ballast",
   "extensions": {
     "colorMeta": {
-      "water": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Orange",
+        "canonical": "Theme.accent: light #F4602A, dark #FF6B2C, light Increase Contrast #DD4A10, dark Increase Contrast #FF8A55",
+        "dark": "#FF6B2C",
+        "lightHC": "#DD4A10",
+        "darkHC": "#FF8A55",
+        "tonalRamp": [
+          "#1E0100",
+          "#460F00",
+          "#732303",
+          "#A63606",
+          "#DB4B0C",
+          "#FB794E",
+          "#FFB59D",
+          "#FFE9E2"
+        ]
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Soft Orange",
+        "canonical": "Theme.accentSoft: light #F9A886, dark #B94F22, light Increase Contrast #D98058, dark Increase Contrast #D0683A",
+        "dark": "#B94F22",
+        "lightHC": "#D98058",
+        "darkHC": "#D0683A",
+        "tonalRamp": [
+          "#1B0400",
+          "#411602",
+          "#6A2E12",
+          "#924B2B",
+          "#B76C4C",
+          "#D79275",
+          "#F3BAA3",
+          "#FFE9E1"
+        ]
+      },
+      "on-accent": {
         "role": "neutral",
-        "displayName": "Open Water",
-        "canonical": "Theme (Theme.water): light #F7FAFB, dark #0B1A26, light Increase Contrast #FFFFFF, dark Increase Contrast #050E16",
-        "dark": "#0B1A26",
-        "lightHC": "#FFFFFF",
-        "darkHC": "#050E16",
+        "displayName": "On Orange",
+        "canonical": "Theme.onAccent: light #150A04, dark #150A04, light Increase Contrast #150A04, dark Increase Contrast #150A04",
+        "dark": "#150A04",
+        "lightHC": "#150A04",
+        "darkHC": "#150A04",
         "tonalRamp": [
-          "#1F2A2E",
-          "#334B54",
-          "#456E7C",
-          "#5492A7",
-          "#7EA9B8",
-          "#A7C1C9",
-          "#CDD9DD",
-          "#F0F3F4"
-        ]
-      },
-      "shoal": {
-        "role": "neutral",
-        "displayName": "Shoal",
-        "canonical": "Theme (Theme.shoal): light #EDF4F7, dark #12263A, light Increase Contrast #E3EDF2, dark Increase Contrast #1A3349",
-        "dark": "#12263A",
-        "lightHC": "#E3EDF2",
-        "darkHC": "#1A3349",
-        "tonalRamp": [
-          "#1E2A2F",
-          "#314B56",
-          "#416D80",
-          "#4E91AE",
-          "#79A8BC",
-          "#A4C0CC",
-          "#CBD9DF",
-          "#F0F3F5"
-        ]
-      },
-      "land": {
-        "role": "neutral",
-        "displayName": "Buff Land",
-        "canonical": "Theme (Theme.land): light #E9DDBB, dark #4A4130, light Increase Contrast #D8C796, dark Increase Contrast #5E5238",
-        "dark": "#4A4130",
-        "lightHC": "#D8C796",
-        "darkHC": "#5E5238",
-        "tonalRamp": [
-          "#322C1B",
-          "#5C4F2B",
-          "#8B7536",
-          "#BD9C3E",
-          "#C7B06E",
-          "#D3C59D",
-          "#E2DBC8",
-          "#F5F4EF"
-        ]
-      },
-      "contour": {
-        "role": "neutral",
-        "displayName": "Contour Hairline",
-        "canonical": "Theme (Theme.contour): light rgba(46, 111, 147, 0.18), dark rgba(111, 179, 214, 0.18), light Increase Contrast rgba(46, 111, 147, 0.40), dark Increase Contrast rgba(111, 179, 214, 0.40)",
-        "dark": "rgba(111, 179, 214, 0.18)",
-        "lightHC": "rgba(46, 111, 147, 0.40)",
-        "darkHC": "rgba(111, 179, 214, 0.40)",
-        "tonalRamp": [
-          "#1B2A32",
-          "#2A4B5D",
-          "#356D8C",
-          "#3C90BF",
-          "#6DA8C9",
-          "#9DC0D3",
-          "#C8D9E2",
-          "#EFF3F5"
-        ]
-      },
-      "depth-0": {
-        "role": "primary",
-        "displayName": "Depth Band 1 (Shallows)",
-        "canonical": "Theme (Theme.depth[0]): light #D3E7F0, dark #1F3D52, light Increase Contrast #B9D8E6, dark Increase Contrast #2A5470",
-        "dark": "#1F3D52",
-        "lightHC": "#B9D8E6",
-        "darkHC": "#2A5470",
-        "tonalRamp": [
-          "#1B2A31",
-          "#2C4C5B",
-          "#387089",
-          "#4095BB",
-          "#70ABC6",
-          "#9EC2D2",
-          "#C9DAE1",
-          "#EFF3F5"
-        ]
-      },
-      "depth-1": {
-        "role": "primary",
-        "displayName": "Depth Band 2",
-        "canonical": "Theme (Theme.depth[1]): light #A2CBDD, dark #2D5D7A, light Increase Contrast #83B6CE, dark Increase Contrast #3A7499",
-        "dark": "#2D5D7A",
-        "lightHC": "#83B6CE",
-        "darkHC": "#3A7499",
-        "tonalRamp": [
-          "#1C2A31",
-          "#2D4C5A",
-          "#3A6F87",
-          "#4494B8",
-          "#72ABC3",
-          "#A0C1D0",
-          "#C9DAE1",
-          "#F0F3F5"
-        ]
-      },
-      "depth-2": {
-        "role": "primary",
-        "displayName": "Depth Band 3",
-        "canonical": "Theme (Theme.depth[2]): light #5F9EC0, dark #4A8DB3, light Increase Contrast #3F86AE, dark Increase Contrast #63A7CF",
-        "dark": "#4A8DB3",
-        "lightHC": "#3F86AE",
-        "darkHC": "#63A7CF",
-        "tonalRamp": [
-          "#1D2930",
-          "#2E4A58",
-          "#3D6B84",
-          "#478EB4",
-          "#75A6C1",
-          "#A1BFCF",
-          "#CAD8E0",
-          "#F0F3F5"
-        ]
-      },
-      "depth-3": {
-        "role": "primary",
-        "displayName": "Sea (Depth Band 4)",
-        "canonical": "Theme (Theme.depth[3]): light #2A6890, dark #79BADC, light Increase Contrast #1C557B, dark Increase Contrast #95CDEA",
-        "dark": "#79BADC",
-        "lightHC": "#1C557B",
-        "darkHC": "#95CDEA",
-        "tonalRamp": [
-          "#1A2932",
-          "#29495E",
-          "#336A8E",
-          "#398CC2",
-          "#6BA5CB",
-          "#9BBED5",
-          "#C7D8E3",
-          "#EFF3F5"
-        ]
-      },
-      "depth-4": {
-        "role": "primary",
-        "displayName": "Ink (Depth Band 5, Deep Water)",
-        "canonical": "Theme (Theme.depth[4]): light #123049, dark #BFE3F4, light Increase Contrast #0A2236, dark Increase Contrast #DDF1FA",
-        "dark": "#BFE3F4",
-        "lightHC": "#0A2236",
-        "darkHC": "#DDF1FA",
-        "tonalRamp": [
-          "#192734",
-          "#264661",
-          "#2F6592",
-          "#3285C9",
-          "#66A0D0",
-          "#98BBD7",
-          "#C6D6E4",
-          "#EFF3F6"
-        ]
-      },
-      "control": {
-        "role": "primary",
-        "displayName": "Control Blue",
-        "canonical": "Theme (Theme.control): light #2A6890, dark #3A7FA8, light Increase Contrast #1C557B, dark Increase Contrast #2F7AA6",
-        "dark": "#3A7FA8",
-        "lightHC": "#1C557B",
-        "darkHC": "#2F7AA6",
-        "tonalRamp": [
-          "#1A2932",
-          "#29495E",
-          "#336A8E",
-          "#398CC2",
-          "#6BA5CB",
-          "#9BBED5",
-          "#C7D8E3",
-          "#EFF3F5"
-        ]
-      },
-      "on-ink": {
-        "role": "neutral",
-        "displayName": "On Ink",
-        "canonical": "Theme (Theme.onInk): light #F7FAFB, dark #0B1A26, light Increase Contrast #FFFFFF, dark Increase Contrast #000000",
-        "dark": "#0B1A26",
-        "lightHC": "#FFFFFF",
-        "darkHC": "#000000",
-        "tonalRamp": [
-          "#1F2A2E",
-          "#334B54",
-          "#456E7C",
-          "#5492A7",
-          "#7EA9B8",
-          "#A7C1C9",
-          "#CDD9DD",
-          "#F0F3F4"
+          "#0F0A07",
+          "#2C231D",
+          "#4B3F37",
+          "#6D5E55",
+          "#8E7F75",
+          "#B0A299",
+          "#D2C7BF",
+          "#F5EDE8"
         ]
       },
       "hazard": {
         "role": "secondary",
-        "displayName": "Chart Magenta",
-        "canonical": "Theme (Theme.hazard): light #A8126A, dark #F26BB5, light Increase Contrast #8A0A55, dark Increase Contrast #FF8CC8",
-        "dark": "#F26BB5",
-        "lightHC": "#8A0A55",
-        "darkHC": "#FF8CC8",
+        "displayName": "Red",
+        "canonical": "Theme.hazard: light #B0162F, dark #FF7088, light Increase Contrast #8A0A20, dark Increase Contrast #FFB0B5",
+        "dark": "#FF7088",
+        "lightHC": "#8A0A20",
+        "darkHC": "#FFB0B5",
         "tonalRamp": [
-          "#381429",
-          "#6A1C4A",
-          "#A31E6C",
-          "#E2198F",
-          "#E154A7",
-          "#E28EBF",
-          "#E9C1D9",
-          "#F7EEF3"
+          "#200002",
+          "#4D000C",
+          "#7E081E",
+          "#B11C31",
+          "#D94852",
+          "#FA7679",
+          "#FEB2B1",
+          "#FFE9E8"
+        ]
+      },
+      "destructive": {
+        "role": "secondary",
+        "displayName": "Delete Red",
+        "canonical": "Theme.destructive: light #C4271B, dark #C4271B, light Increase Contrast #C4271B, dark Increase Contrast #C4271B",
+        "dark": "#C4271B",
+        "lightHC": "#C4271B",
+        "darkHC": "#C4271B",
+        "tonalRamp": [
+          "#200000",
+          "#4D0000",
+          "#800200",
+          "#B5160C",
+          "#DD4536",
+          "#FE7563",
+          "#FEB4A8",
+          "#FEE9E5"
         ]
       },
       "verdict-safe": {
         "role": "tertiary",
         "displayName": "Verdict Green",
-        "canonical": "Theme (Theme.verdictSafe): light #1F7A57, dark #5CCB9C, light Increase Contrast #135C40, dark Increase Contrast #82E4BA",
-        "dark": "#5CCB9C",
-        "lightHC": "#135C40",
+        "canonical": "Theme.verdictSafe: light #176D50, dark #64CDA4, light Increase Contrast #10533A, dark Increase Contrast #82E4BA",
+        "dark": "#64CDA4",
+        "lightHC": "#10533A",
         "darkHC": "#82E4BA",
         "tonalRamp": [
-          "#193329",
-          "#27604A",
-          "#2F926C",
-          "#34C88F",
-          "#67CFA7",
-          "#99D7BF",
-          "#C6E4D9",
-          "#EFF6F3"
+          "#001008",
+          "#012D1E",
+          "#054F38",
+          "#1F7154",
+          "#469475",
+          "#72B599",
+          "#A3D7BF",
+          "#D6F8E8"
         ]
       },
       "verdict-caution": {
         "role": "tertiary",
         "displayName": "Verdict Amber",
-        "canonical": "Theme (Theme.verdictCaution): light #9A5B00, dark #F0B04A, light Increase Contrast #7A4700, dark Increase Contrast #FFC96A",
-        "dark": "#F0B04A",
-        "lightHC": "#7A4700",
-        "darkHC": "#FFC96A",
+        "canonical": "Theme.verdictCaution: light #8B5200, dark #F4B967, light Increase Contrast #693B00, dark Increase Contrast #FFCA72",
+        "dark": "#F4B967",
+        "lightHC": "#693B00",
+        "darkHC": "#FFCA72",
         "tonalRamp": [
-          "#3C2A10",
-          "#744C13",
-          "#B3700E",
-          "#FA9401",
-          "#F2AB44",
-          "#ECC184",
-          "#EEDABC",
-          "#F8F3EC"
+          "#160700",
+          "#381E00",
+          "#5F3702",
+          "#8A5203",
+          "#AE7433",
+          "#CF9861",
+          "#ECC095",
+          "#FFEBD8"
         ]
       },
       "verdict-blocked": {
         "role": "tertiary",
         "displayName": "Verdict Slate",
-        "canonical": "Theme (Theme.verdictBlocked): light #5B6B78, dark #9AAAB6, light Increase Contrast #3E4C57, dark Increase Contrast #C6D2DB",
-        "dark": "#9AAAB6",
-        "lightHC": "#3E4C57",
-        "darkHC": "#C6D2DB",
+        "canonical": "Theme.verdictBlocked: light #556463, dark #A9B8B6, light Increase Contrast #384645, dark Increase Contrast #C9D4D2",
+        "dark": "#A9B8B6",
+        "lightHC": "#384645",
+        "darkHC": "#C9D4D2",
         "tonalRamp": [
-          "#232729",
-          "#3D444A",
-          "#55626C",
-          "#6D7F8F",
-          "#8F9CA7",
-          "#B1B9BF",
-          "#D2D5D9",
-          "#F1F2F3"
+          "#070C0C",
+          "#1E2727",
+          "#384544",
+          "#566564",
+          "#778685",
+          "#9AA8A7",
+          "#C0CCCB",
+          "#E9F0F0"
+        ]
+      },
+      "water": {
+        "role": "neutral",
+        "displayName": "Page",
+        "canonical": "Theme.water: light #E9ECEA, dark #0E1517, light Increase Contrast #FFFFFF, dark Increase Contrast #050809",
+        "dark": "#0E1517",
+        "lightHC": "#FFFFFF",
+        "darkHC": "#050809",
+        "tonalRamp": [
+          "#0A0B0B",
+          "#242524",
+          "#404341",
+          "#5F6260",
+          "#808381",
+          "#A3A6A4",
+          "#C8CAC8",
+          "#EDEFEE"
+        ]
+      },
+      "sidebar": {
+        "role": "neutral",
+        "displayName": "Sidebar",
+        "canonical": "Theme.sidebar: light #DCE1DE, dark #090F10, light Increase Contrast #FFFFFF, dark Increase Contrast #000000",
+        "dark": "#090F10",
+        "lightHC": "#FFFFFF",
+        "darkHC": "#000000",
+        "tonalRamp": [
+          "#0A0C0B",
+          "#232624",
+          "#3F4341",
+          "#5E6260",
+          "#7F8481",
+          "#A2A6A4",
+          "#C7CAC8",
+          "#EDEFEE"
+        ]
+      },
+      "shoal": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "Theme.shoal: light #F8F9F8, dark #182123, light Increase Contrast #EEF1EF, dark Increase Contrast #151E20",
+        "dark": "#182123",
+        "lightHC": "#EEF1EF",
+        "darkHC": "#151E20",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#414241",
+          "#616161",
+          "#828282",
+          "#A4A5A4",
+          "#C9C9C9",
+          "#EEEEEE"
+        ]
+      },
+      "land": {
+        "role": "neutral",
+        "displayName": "Concrete",
+        "canonical": "Theme.land: light #BFC4C0, dark #474C4A, light Increase Contrast #C6CBC7, dark Increase Contrast #414644",
+        "dark": "#474C4A",
+        "lightHC": "#C6CBC7",
+        "darkHC": "#414644",
+        "tonalRamp": [
+          "#0A0C0A",
+          "#232624",
+          "#3F4340",
+          "#5E625F",
+          "#7F8480",
+          "#A2A6A3",
+          "#C7CAC7",
+          "#EDEFED"
+        ]
+      },
+      "contour": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "Theme.contour: light rgba(33, 56, 58, 0.16), dark rgba(196, 214, 211, 0.15), light Increase Contrast rgba(33, 56, 58, 0.40), dark Increase Contrast rgba(196, 214, 211, 0.45)",
+        "dark": "rgba(196, 214, 211, 0.15)",
+        "lightHC": "rgba(33, 56, 58, 0.40)",
+        "darkHC": "rgba(196, 214, 211, 0.45)",
+        "tonalRamp": [
+          "#050D0E",
+          "#192829",
+          "#324648",
+          "#4E6668",
+          "#6F888A",
+          "#93AAAC",
+          "#BBCDCF",
+          "#E5F1F2"
+        ]
+      },
+      "depth-0": {
+        "role": "neutral",
+        "displayName": "Grey 1 (track)",
+        "canonical": "Theme.depth[0]: light #D2D9D6, dark #263437, light Increase Contrast #C4CDC9, dark Increase Contrast #23312F",
+        "dark": "#263437",
+        "lightHC": "#C4CDC9",
+        "darkHC": "#23312F",
+        "tonalRamp": [
+          "#0A0C0B",
+          "#222624",
+          "#3E4341",
+          "#5D6360",
+          "#7E8481",
+          "#A1A7A4",
+          "#C6CAC8",
+          "#ECEFEE"
+        ]
+      },
+      "depth-1": {
+        "role": "neutral",
+        "displayName": "Grey 2",
+        "canonical": "Theme.depth[1]: light #AAB7B4, dark #3B4E51, light Increase Contrast #A6B4B0, dark Increase Contrast #33464A",
+        "dark": "#3B4E51",
+        "lightHC": "#A6B4B0",
+        "darkHC": "#33464A",
+        "tonalRamp": [
+          "#080C0B",
+          "#202725",
+          "#3B4442",
+          "#596461",
+          "#798583",
+          "#9DA8A5",
+          "#C2CBC9",
+          "#EAF0EF"
+        ]
+      },
+      "depth-2": {
+        "role": "neutral",
+        "displayName": "Grey 3",
+        "canonical": "Theme.depth[2]: light #80928F, dark #7D9696, light Increase Contrast #95A6A2, dark Increase Contrast #97AEAD",
+        "dark": "#7D9696",
+        "lightHC": "#95A6A2",
+        "darkHC": "#97AEAD",
+        "tonalRamp": [
+          "#070C0C",
+          "#1D2726",
+          "#374543",
+          "#556563",
+          "#758784",
+          "#99A9A6",
+          "#BFCCCA",
+          "#E8F1EF"
+        ]
+      },
+      "depth-3": {
+        "role": "neutral",
+        "displayName": "Grey 4 (Theme.sea)",
+        "canonical": "Theme.depth[3]: light #415A5B, dark #A6BBB8, light Increase Contrast #2C4445, dark Increase Contrast #C0D1CE",
+        "dark": "#A6BBB8",
+        "lightHC": "#2C4445",
+        "darkHC": "#C0D1CE",
+        "tonalRamp": [
+          "#050D0D",
+          "#192829",
+          "#314647",
+          "#4E6768",
+          "#6E8889",
+          "#93AAAB",
+          "#BACECE",
+          "#E5F1F2"
+        ]
+      },
+      "depth-4": {
+        "role": "neutral",
+        "displayName": "Ink (Theme.ink)",
+        "canonical": "Theme.depth[4]: light #182B2D, dark #DFE8E5, light Increase Contrast #0B1A1C, dark Increase Contrast #F2F7F5",
+        "dark": "#DFE8E5",
+        "lightHC": "#0B1A1C",
+        "darkHC": "#F2F7F5",
+        "tonalRamp": [
+          "#060D0D",
+          "#1B2829",
+          "#344647",
+          "#516668",
+          "#728789",
+          "#96A9AB",
+          "#BDCDCE",
+          "#E6F1F2"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control",
+        "canonical": "Theme.control: light #2F4748, dark #48615F, light Increase Contrast #1E3334, dark Increase Contrast #3A5250",
+        "dark": "#48615F",
+        "lightHC": "#1E3334",
+        "darkHC": "#3A5250",
+        "tonalRamp": [
+          "#050D0D",
+          "#192829",
+          "#324647",
+          "#4E6768",
+          "#6E8889",
+          "#93AAAB",
+          "#BBCDCE",
+          "#E5F1F2"
+        ]
+      },
+      "on-ink": {
+        "role": "neutral",
+        "displayName": "On Ink",
+        "canonical": "Theme.onInk: light #FFFFFF, dark #0A1112, light Increase Contrast #FFFFFF, dark Increase Contrast #000000",
+        "dark": "#0A1112",
+        "lightHC": "#FFFFFF",
+        "darkHC": "#000000",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#A5A5A5",
+          "#C9C9C9",
+          "#EEEEEE"
+        ]
+      },
+      "path-text": {
+        "role": "neutral",
+        "displayName": "Path",
+        "canonical": "Theme.pathText: light #4F5F5E, dark #B0BDBB, light Increase Contrast #344241, dark Increase Contrast #D3DDDB",
+        "dark": "#B0BDBB",
+        "lightHC": "#344241",
+        "darkHC": "#D3DDDB",
+        "tonalRamp": [
+          "#070C0C",
+          "#1E2727",
+          "#384544",
+          "#556564",
+          "#768685",
+          "#99A9A8",
+          "#C0CCCB",
+          "#E8F0F0"
         ]
       }
     },
     "typographyMeta": {
       "hero": {
-        "displayName": "Hero Sounding",
-        "purpose": "Theme.hero(size): semibold italic tabular, 44 default, 22-44 per screen. The one figure that owns a screen."
+        "displayName": "Hero",
+        "purpose": "Theme.hero(size): bold condensed tabular. 104 on Home (76 narrow), 72 on iPhone, 22 to 36 elsewhere."
       },
       "title": {
         "displayName": "Title",
-        "purpose": "title3 semibold: ink-large labels, empty-state titles."
+        "purpose": "title3 semibold: first finding, answers, empty states, large buttons."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Section titles in ChartHeader, panel messages."
+        "purpose": "Section titles."
       },
       "body": {
         "displayName": "Body",
@@ -294,241 +402,256 @@
       },
       "sounding": {
         "displayName": "Sounding",
-        "purpose": "Theme.sounding (body italic, tabular): every byte figure in a list; semibold for section totals and the dock."
-      },
-      "sounding-small": {
-        "displayName": "Sounding Small",
-        "purpose": "Theme.soundingSmall (callout italic, tabular): scan progress bytes and percentages."
+        "purpose": "Theme.sounding: byte figures; semibold for totals."
       },
       "callout": {
         "displayName": "Callout",
-        "purpose": "Section notes, popover text, detail lines (secondary)."
+        "purpose": "Notes, reasons and paths."
       }
     },
-    "shadows": [],
+    "shadows": [
+      {
+        "name": "deck",
+        "value": "blur 22, offset 7% of height, black 22% light / 55% dark",
+        "purpose": "The deck on the page."
+      },
+      {
+        "name": "block",
+        "value": "blur 5, black 20% light / 50% dark, clipped to the deck",
+        "purpose": "Each block on the deck."
+      }
+    ],
     "motion": [
       {
         "name": "feedback",
-        "value": "Animation.snappy(duration: 0.16)",
-        "purpose": "Presses, toggles, badges, counts."
+        "value": "snappy 0.16s",
+        "purpose": "Presses, toggles, counts."
       },
       {
         "name": "state",
-        "value": "Animation.smooth(duration: 0.26)",
-        "purpose": "A value or status changing in place; the yielding ink plate."
+        "value": "smooth 0.26s",
+        "purpose": "A value changing in place."
       },
       {
         "name": "layout",
-        "value": "Animation.spring(duration: 0.36, bounce: 0.1)",
-        "purpose": "Layout changes, dock glass merging, pane switches."
+        "value": "spring 0.36s, bounce 0.1",
+        "purpose": "Layout, page changes, block hover lift."
       },
       {
         "name": "exit",
-        "value": "Animation.easeOut(duration: 0.14)",
-        "purpose": "Anything leaving; always faster than its entrance."
+        "value": "easeOut 0.14s",
+        "purpose": "Anything leaving."
       },
       {
         "name": "figure",
-        "value": "Animation.smooth(duration: 0.6)",
-        "purpose": "Soundings counting to new values; storage-bar band widths outside a drop."
+        "value": "smooth 0.6s",
+        "purpose": "Figures counting, blocks resizing."
       },
       {
         "name": "drop",
-        "value": "Animation.spring(duration: 0.75, bounce: 0.16); keyframes 0.75s",
-        "purpose": "The one authored moment: ballast draining out of the storage bar."
+        "value": "spring 0.75s, bounce 0.16",
+        "purpose": "Home letting go of its held figures after a cleanup."
       },
       {
-        "name": "sweep",
-        "value": "keyframes 0.8s, cubic",
-        "purpose": "One light sweep across the cleanable glass panel per drop that freed space."
+        "name": "departure",
+        "value": "easeIn 0.75s",
+        "purpose": "The piece lifting off the deck."
+      },
+      {
+        "name": "rise",
+        "value": "spring 0.9s, bounce 0.12",
+        "purpose": "Blocks coming up once when Home opens."
+      },
+      {
+        "name": "turn",
+        "value": "spring 0.8s, bounce 0",
+        "purpose": "Momentum after a drag on the block."
       },
       {
         "name": "shimmer",
-        "value": "Animation.linear(duration: 1.3).repeatForever(autoreverses: false)",
-        "purpose": "Loading shimmer, only while data is actually loading."
+        "value": "linear 1.3s, repeating",
+        "purpose": "Only while data loads."
       },
       {
-        "name": "pane",
-        "value": "layout; easeInOut(0.18) crossfade under Reduce Motion",
-        "purpose": "Pane switches: blur 6->0, lift 8pt, fade in; removal fades with exit."
+        "name": "page",
+        "value": "layout; easeInOut 0.18s crossfade under Reduce Motion",
+        "purpose": "Blur 6 to 0, lift 8pt."
       }
     ],
-    "breakpoints": [],
-    "platform": "Native macOS 26 SwiftUI; tokens in Sources/Ballast/Views/Design/Theme.swift, motion in Glass.swift (extension Motion). Colors resolve per appearance: aqua, darkAqua, and both accessibility high-contrast appearances.",
+    "breakpoints": [
+      {
+        "name": "columnMax",
+        "value": "960px"
+      },
+      {
+        "name": "twoColumns",
+        "value": "1060px"
+      },
+      {
+        "name": "pageMax",
+        "value": "1946px"
+      }
+    ],
+    "platform": "Native macOS SwiftUI. Colors: Sources/BallastCore/StatusSnapshot+Color.swift. Tokens: Sources/Ballast/Views/Design/Theme.swift. Motion, buttons and glass: Glass.swift.",
     "glass": [
       {
         "name": "chartGlass",
-        "value": "glassEffect(.regular.tint(sea @ 6%), in: rect(cornerRadius: 24, continuous))",
-        "purpose": "Floating content panels; 18 radius for in-list callouts."
-      },
-      {
-        "name": "chartCapsule",
-        "value": "glassEffect(.regular[.interactive()], in: .capsule)",
-        "purpose": "Chips and small floating controls."
+        "value": "regular glass tinted depth-3 6%, radius 12 (8 in Disk)",
+        "purpose": "Floating panels."
       },
       {
         "name": "chip-selected",
-        "value": "glassEffect(.regular.tint(sea @ 28%).interactive(), in: .capsule)",
-        "purpose": "A selected filter chip."
+        "value": "regular glass tinted depth-3 28% (24% on Clean Up), capsule",
+        "purpose": "Selected filter chip."
       },
       {
-        "name": "dock-review",
-        "value": "glassEffect(.regular.tint(sea @ 12%).interactive(), in: .capsule)",
-        "purpose": "The dock's Review capsule."
-      },
-      {
-        "name": "dock-container",
-        "value": "GlassEffectContainer(spacing: 14) + glassEffectID",
-        "purpose": "Dock capsules merge and morph."
+        "name": "dock",
+        "value": "capsules in one GlassEffectContainer (spacing 14); Review List tinted depth-3 14%",
+        "purpose": "What is gathered to clean."
       }
     ],
     "hairline": "1 / displayScale in Theme.contour"
   },
   "components": [
     {
-      "name": "Ink Plate",
-      "kind": "button",
-      "refersTo": "button-ink",
-      "description": "The window's one opaque plate: the primary action only.",
-      "html": "<button class=\"ds-ink\">Review</button>",
-      "css": ".ds-ink { font-family: -apple-system, 'SF Pro', system-ui; background: #123049; color: #F7FAFB; font-size: 13px; font-weight: 600; padding: 7px 16px; border: none; border-radius: 999px; cursor: pointer; transition: transform 0.16s cubic-bezier(0.2,0.9,0.3,1); } .ds-ink:active { transform: scale(0.97); } .ds-ink:focus-visible { outline: 3px solid rgba(42,104,144,0.5); outline-offset: 2px; } .ds-ink:disabled { background: rgba(18,48,73,0.35); }"
-    },
-    {
-      "name": "Ink Plate (yielding)",
-      "kind": "button",
-      "refersTo": "button-ink-yielding",
-      "description": "A detail-column ink plate while the Cleanup List holds a ready Clean Up (\\.inkYields).",
-      "html": "<button class=\"ds-ink-yield\">Review</button>",
-      "css": ".ds-ink-yield { font-family: -apple-system, 'SF Pro', system-ui; background: #D3E7F0; color: #0B1A26; font-size: 13px; font-weight: 600; padding: 7px 16px; border: none; border-radius: 999px; transition: background 0.26s ease, transform 0.16s; } .ds-ink-yield:active { transform: scale(0.97); } .ds-ink-yield:focus-visible { outline: 3px solid rgba(42,104,144,0.5); outline-offset: 2px; }"
-    },
-    {
-      "name": "Glass Chip",
-      "kind": "chip",
-      "refersTo": "chip",
-      "description": "Filter chips on glass capsules; selected takes 28% sea tint.",
-      "html": "<div class=\"ds-chips\"><button class=\"ds-chip ds-chip-on\" aria-pressed=\"true\">Videos</button><button class=\"ds-chip\">Archives</button></div>",
-      "css": ".ds-chips { display: flex; gap: 6px; } .ds-chip { font-family: -apple-system, 'SF Pro', system-ui; font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.6); background: rgba(255,255,255,0.55); backdrop-filter: blur(12px) saturate(1.6); color: #1d2a33; cursor: pointer; transition: transform 0.16s; } .ds-chip:hover { background: rgba(255,255,255,0.75); } .ds-chip:active { transform: scale(0.97); } .ds-chip:focus-visible { outline: 3px solid rgba(42,104,144,0.5); } .ds-chip-on { background: rgba(42,104,144,0.28); font-weight: 600; }"
-    },
-    {
-      "name": "Chart Section",
-      "kind": "card",
-      "refersTo": "chart-surface",
-      "description": "Header on the water, rows on one shoal surface; sizes as soundings on one trailing edge.",
-      "html": "<section class=\"ds-section\"><header class=\"ds-sec-head\"><div><div class=\"ds-sec-title\">Largest folders</div><div class=\"ds-sec-note\">Measured at the last update.</div></div><span class=\"ds-snd ds-snd-b\">214 GB</span></header><div class=\"ds-surface\"><div class=\"ds-row\"><span>Library</span><span class=\"ds-snd\">63 GB</span></div><div class=\"ds-row\"><span>Developer</span><span class=\"ds-snd\">81 GB</span></div></div></section>",
-      "css": ".ds-section { font-family: -apple-system, 'SF Pro', system-ui; background: #F7FAFB; padding: 16px; color: #0B1A26; } .ds-sec-head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 10px; } .ds-sec-title { font-size: 13px; font-weight: 600; } .ds-sec-note { font-size: 12px; color: rgba(0,0,0,0.5); } .ds-surface { background: #EDF4F7; border-radius: 18px; padding: 16px; } .ds-row { display: flex; justify-content: space-between; padding: 9px 0; font-size: 13px; } .ds-snd { font-style: italic; font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; } .ds-snd-b { font-weight: 600; }"
-    },
-    {
-      "name": "Cleanable Glass Panel",
-      "kind": "card",
-      "refersTo": "chart-glass",
-      "description": "Floating glass callout with the screen's hero sounding and its ink plate.",
-      "html": "<div class=\"ds-glass\"><span class=\"ds-mark\">&#10003;</span><div class=\"ds-gmsg\"><div><span class=\"ds-hero\">18.4 GB</span> <b>can be cleaned safely</b></div><div class=\"ds-gsub\">Caches and build files that apps and tools recreate on their own.</div></div><button class=\"ds-glass-ink\">Review</button></div>",
-      "css": ".ds-glass { font-family: -apple-system, 'SF Pro', system-ui; display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-radius: 24px; background: rgba(42,104,144,0.06); backdrop-filter: blur(20px) saturate(1.8); border: 1px solid rgba(255,255,255,0.55); color: #0B1A26; } .ds-mark { width: 34px; height: 34px; border-radius: 50%; background: #1F7A57; color: #fff; display: grid; place-items: center; font-size: 18px; } .ds-gmsg { flex: 1; font-size: 13px; } .ds-hero { font-size: 22px; font-weight: 600; font-style: italic; font-variant-numeric: tabular-nums; } .ds-gsub { color: rgba(0,0,0,0.5); } .ds-glass-ink { background: #123049; color: #F7FAFB; font: 600 13px -apple-system, system-ui; padding: 7px 16px; border: none; border-radius: 999px; } .ds-glass-ink:active { transform: scale(0.97); } .ds-glass-ink:focus-visible { outline: 3px solid rgba(42,104,144,0.5); outline-offset: 2px; }"
-    },
-    {
-      "name": "Ballast Dock",
-      "kind": "nav",
-      "refersTo": "dock-capsule",
-      "description": "Merging glass capsules showing the Cleanup List; one button opens the inspector.",
-      "html": "<button class=\"ds-dock\"><span class=\"ds-cap\"><b>3</b> items</span><span class=\"ds-cap ds-dock-snd\">14.6 GB</span><span class=\"ds-cap ds-need\">1 needs you</span><span class=\"ds-cap ds-rev\">Review</span></button>",
-      "css": ".ds-dock { font-family: -apple-system, 'SF Pro', system-ui; display: inline-flex; gap: 6px; border: none; background: none; padding: 0; cursor: pointer; transition: transform 0.16s; } .ds-dock:active { transform: scale(0.98); } .ds-dock:focus-visible { outline: 3px solid rgba(42,104,144,0.5); outline-offset: 3px; border-radius: 999px; } .ds-cap { padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,0.55); backdrop-filter: blur(16px) saturate(1.7); border: 1px solid rgba(255,255,255,0.6); font-size: 13px; color: #0B1A26; } .ds-dock-snd { font-style: italic; font-variant-numeric: tabular-nums; font-weight: 600; } .ds-need { color: #A8126A; } .ds-rev { color: #2A6890; font-weight: 600; background: rgba(42,104,144,0.12); }"
-    },
-    {
-      "name": "Depth Bar",
+      "name": "Disk Block",
       "kind": "custom",
-      "refersTo": "storage-bar",
-      "description": "The storage bar: categorical depth bands, System as land, Trash hatched, free space as open water.",
-      "html": "<div class=\"ds-bar\"><i style=\"width:9%;background:#123049\"></i><i style=\"width:31%;background:#2A6890\"></i><i style=\"width:5%;background:#5F9EC0\"></i><i style=\"width:7%;background:#A2CBDD\"></i><i style=\"width:12%;background:#E9DDBB\"></i><i class=\"ds-trash\" style=\"width:3%\"></i></div>",
-      "css": ".ds-bar { display: flex; gap: 1.5px; height: 18px; border-radius: 7px; overflow: hidden; background: #F7FAFB; box-shadow: inset 0 0 0 0.5px rgba(46,111,147,0.18); } .ds-bar i { display: block; height: 100%; } .ds-trash { background: repeating-linear-gradient(-45deg, rgba(91,107,120,0.7) 0 0.75px, rgba(233,221,187,0.75) 0.75px 4px); }"
+      "description": "The signature: footprint is the true share, bare deck is free space, orange can be cleaned. A still of the resting angle; the app turns it by drag.",
+      "html": "<svg class=\"ds-deck\" viewBox=\"0 0 420 300\" role=\"img\" aria-label=\"Storage\"><polygon points=\"392.8,172.5 151.9,281.7 151.9,290.3 392.8,180.2\" fill=\"#F8F9F8\"/><polygon points=\"392.8,172.5 151.9,281.7 151.9,290.3 392.8,180.2\" fill=\"rgba(0,0,0,0.40)\"/><polygon points=\"151.9,281.7 28.9,163.6 28.9,171.3 151.9,290.3\" fill=\"#F8F9F8\"/><polygon points=\"151.9,281.7 28.9,163.6 28.9,171.3 151.9,290.3\" fill=\"rgba(0,0,0,0.19)\"/><polygon points=\"28.9,163.6 256.8,76.4 392.8,172.5 151.9,281.7\" fill=\"#F8F9F8\" stroke=\"rgba(33,56,58,.16)\" stroke-width=\".75\"/><polygon points=\"326.3,83.0 288.2,98.2 288.2,148.7 326.3,132.7\" fill=\"#182B2D\"/><polygon points=\"326.3,83.0 288.2,98.2 288.2,148.7 326.3,132.7\" fill=\"rgba(0,0,0,0.40)\"/><polygon points=\"288.2,98.2 218.2,48.7 218.2,96.4 288.2,148.7\" fill=\"#182B2D\"/><polygon points=\"288.2,98.2 218.2,48.7 218.2,96.4 288.2,148.7\" fill=\"rgba(0,0,0,0.19)\"/><polygon points=\"218.2,48.7 255.3,35.3 326.3,83.0 288.2,98.2\" fill=\"#182B2D\" stroke=\"rgba(255,255,255,.3)\" stroke-width=\".75\"/><polygon points=\"284.7,99.6 222.9,124.1 222.9,176.2 284.7,150.2\" fill=\"#BFC4C0\"/><polygon points=\"284.7,99.6 222.9,124.1 222.9,176.2 284.7,150.2\" fill=\"rgba(0,0,0,0.40)\"/><polygon points=\"222.9,124.1 154.8,71.8 154.8,120.8 222.9,176.2\" fill=\"#BFC4C0\"/><polygon points=\"222.9,124.1 154.8,71.8 154.8,120.8 222.9,176.2\" fill=\"rgba(0,0,0,0.19)\"/><polygon points=\"154.8,71.8 214.8,50.0 284.7,99.6 222.9,124.1\" fill=\"#BFC4C0\" stroke=\"rgba(255,255,255,.3)\" stroke-width=\".75\"/><polygon points=\"310.8,142.9 275.2,158.0 275.2,212.3 310.8,196.4\" fill=\"#F4602A\"/><polygon points=\"310.8,142.9 275.2,158.0 275.2,212.3 310.8,196.4\" fill=\"rgba(0,0,0,0.40)\"/><polygon points=\"275.2,158.0 225.7,120.2 225.7,172.3 275.2,212.3\" fill=\"#F4602A\"/><polygon points=\"275.2,158.0 225.7,120.2 225.7,172.3 275.2,212.3\" fill=\"rgba(0,0,0,0.19)\"/><polygon points=\"225.7,120.2 260.6,106.3 310.8,142.9 275.2,158.0\" fill=\"#F4602A\" stroke=\"rgba(255,255,255,.3)\" stroke-width=\".75\"/><polygon points=\"271.4,165.9 154.6,215.6 154.6,272.9 271.4,220.4\" fill=\"#415A5B\"/><polygon points=\"271.4,165.9 154.6,215.6 154.6,272.9 271.4,220.4\" fill=\"rgba(0,0,0,0.40)\"/><polygon points=\"154.6,215.6 40.7,113.3 40.7,164.7 154.6,272.9\" fill=\"#415A5B\"/><polygon points=\"154.6,215.6 40.7,113.3 40.7,164.7 154.6,272.9\" fill=\"rgba(0,0,0,0.19)\"/><polygon points=\"40.7,113.3 151.1,73.2 271.4,165.9 154.6,215.6\" fill=\"#415A5B\" stroke=\"rgba(255,255,255,.3)\" stroke-width=\".75\"/></svg>",
+      "css": ".ds-deck{width:100%;max-width:420px;display:block;filter:drop-shadow(0 18px 20px rgba(0,0,0,.18))}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "description": "The one orange plate: the main action.",
+      "html": "<button class=\"ds-ink\">Review and Clean</button>",
+      "css": ".ds-ink{font-family:-apple-system,'SF Pro',system-ui;background:#F4602A;color:#150A04;font-size:13px;font-weight:600;padding:7px 16px;border:none;border-radius:6px;transition:transform .16s}.ds-ink:active{transform:scale(.97)}.ds-ink:focus-visible{outline:3px solid rgba(65,90,91,.5);outline-offset:2px}.ds-ink:disabled{background:#D2D9D6;color:rgba(0,0,0,.5)}",
+      "refersTo": "button-ink"
+    },
+    {
+      "name": "Permanent Delete Button",
+      "kind": "button",
+      "description": "Only when the action cannot be undone.",
+      "html": "<button class=\"ds-del\">Clean…</button>",
+      "css": ".ds-del{font-family:-apple-system,'SF Pro',system-ui;background:#C4271B;color:#FFFFFF;font-size:13px;font-weight:600;padding:7px 16px;border:none;border-radius:6px;transition:transform .16s}.ds-del:active{transform:scale(.97)}.ds-del:focus-visible{outline:3px solid rgba(65,90,91,.5);outline-offset:2px}.ds-del:disabled{background:#D2D9D6;color:rgba(0,0,0,.5)}",
+      "refersTo": "button-destructive"
+    },
+    {
+      "name": "Text Link",
+      "kind": "button",
+      "description": "Underlined in ink, not system blue.",
+      "html": "<button class=\"ds-link\">Open Settings</button>",
+      "css": ".ds-link{font-family:-apple-system,'SF Pro',system-ui;background:none;border:none;padding:0;color:#415A5B;font-size:13px;text-decoration:underline;text-decoration-color:rgba(65,90,91,.5)}.ds-link:active{opacity:.6}.ds-link:focus-visible{outline:3px solid rgba(65,90,91,.5);outline-offset:2px}",
+      "refersTo": "text-link"
+    },
+    {
+      "name": "Sidebar",
+      "kind": "nav",
+      "description": "Every page has a row; the Clean Up count is orange.",
+      "html": "<nav class=\"ds-side\"><a class=\"ds-on\" href=\"#\">Home</a><p>Storage</p><a href=\"#\">Clean Up<b>3</b></a><a href=\"#\">Disk</a><a href=\"#\">Big Files</a></nav>",
+      "css": ".ds-side{font-family:-apple-system,'SF Pro',system-ui;width:220px;padding:6px 10px;background:#DCE1DE;font-size:13px}.ds-side p{margin:16px 10px 4px;font-size:12px;color:rgba(0,0,0,.5)}.ds-side a{display:flex;justify-content:space-between;align-items:center;height:34px;padding:0 10px;margin-bottom:2px;border-radius:6px;color:#0B1719;font-weight:500;text-decoration:none}.ds-side a:hover{background:rgba(33,56,58,.16)}.ds-side a:focus-visible{outline:3px solid rgba(65,90,91,.5);outline-offset:2px}.ds-side a.ds-on{background:#182B2D;color:#FFF}.ds-side b{background:#F4602A;color:#150A04;font-size:12px;font-weight:600;padding:0 6px;border-radius:4px}",
+      "refersTo": "sidebar-row-selected"
+    },
+    {
+      "name": "Section",
+      "kind": "card",
+      "description": "Header and total on the page, rows on one surface, sizes on one edge.",
+      "html": "<section class=\"ds-sec\"><header><div><b>Largest folders</b><small>Measured at the last update.</small></div><b>144 GB</b></header><div class=\"ds-surf\"><div><span>Developer</span><i><u style=\"width:100%;background:#182B2D\"></u></i><em>81 GB</em></div><div><span>Library</span><i><u style=\"width:78%;background:#415A5B\"></u></i><em>63 GB</em></div></div></section>",
+      "css": ".ds-sec{font-family:-apple-system,'SF Pro',system-ui;background:#E9ECEA;padding:16px;color:#0B1719;font-size:13px}.ds-sec header{display:flex;justify-content:space-between;padding:0 4px 10px}.ds-sec small{display:block;font-size:12px;color:rgba(0,0,0,.5)}.ds-surf{background:#F8F9F8;border-radius:8px;padding:7px 16px}.ds-surf div{display:flex;align-items:center;gap:12px;padding:9px 0}.ds-surf div+div{border-top:.5px solid rgba(33,56,58,.16)}.ds-surf span{flex:1}.ds-surf i{width:90px;height:5px;border-radius:9px;background:#D2D9D6;overflow:hidden}.ds-surf u{display:block;height:5px;border-radius:9px}.ds-surf em{font-style:normal;font-weight:500;font-variant-numeric:tabular-nums;min-width:88px;text-align:right}",
+      "refersTo": "chart-surface"
+    },
+    {
+      "name": "Filter Chips",
+      "kind": "chip",
+      "description": "Glass capsules; the selected one is tinted ink.",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip ds-chip-on\" aria-pressed=\"true\">All Kinds</button><button class=\"ds-chip\">Videos</button></div>",
+      "css": ".ds-chips{display:flex;gap:6px}.ds-chip{font-family:-apple-system,'SF Pro',system-ui;font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.6);background:rgba(255,255,255,.5);backdrop-filter:blur(12px);color:#0B1719}.ds-chip:hover{background:rgba(255,255,255,.75)}.ds-chip:focus-visible{outline:3px solid rgba(65,90,91,.5);outline-offset:2px}.ds-chip-on{background:rgba(65,90,91,.28);font-weight:600}",
+      "refersTo": "chip"
     },
     {
       "name": "Safety Marks",
       "kind": "custom",
-      "refersTo": "verdict-safe",
-      "description": "Verdicts as shapes first, color second, never magenta.",
-      "html": "<ul class=\"ds-marks\"><li><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><circle cx=\"8\" cy=\"8\" r=\"7\" fill=\"#1F7A57\"/><path d=\"M4.5 8.2l2.3 2.3 4.7-4.9\" stroke=\"#fff\" stroke-width=\"1.6\" fill=\"none\"/></svg>Safe to clean</li><li><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"1\" y=\"3\" width=\"14\" height=\"10\" rx=\"2\" fill=\"#2A6890\"/><rect x=\"6\" y=\"5.5\" width=\"1.4\" height=\"5\" fill=\"#fff\"/><rect x=\"8.6\" y=\"5.5\" width=\"1.4\" height=\"5\" fill=\"#fff\"/></svg>Quit the app first</li><li><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><path d=\"M8 1.5l7 12.5H1z\" fill=\"#9A5B00\"/><rect x=\"7.3\" y=\"6\" width=\"1.4\" height=\"4\" fill=\"#fff\"/><rect x=\"7.3\" y=\"11\" width=\"1.4\" height=\"1.4\" fill=\"#fff\"/></svg>Check before cleaning</li><li><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\"><rect x=\"3\" y=\"7\" width=\"10\" height=\"8\" rx=\"1.5\" fill=\"#5B6B78\"/><path d=\"M5 7V5a3 3 0 016 0v2\" stroke=\"#5B6B78\" stroke-width=\"1.6\" fill=\"none\"/></svg>Protected</li></ul>",
-      "css": ".ds-marks { font-family: -apple-system, 'SF Pro', system-ui; list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; color: #0B1A26; } .ds-marks li { display: flex; align-items: center; gap: 8px; }"
+      "description": "A shape and words first, color second.",
+      "html": "<ul class=\"ds-marks\"><li><svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"7\" fill=\"#176D50\" opacity=\".25\"/><path d=\"M4.8 8.2l2.2 2.2 4.2-4.6\" stroke=\"#176D50\" stroke-width=\"1.5\" fill=\"none\"/></svg>Safe to clean</li><li><svg viewBox=\"0 0 16 16\"><rect x=\"1\" y=\"3\" width=\"14\" height=\"10\" rx=\"2\" fill=\"#415A5B\" opacity=\".25\"/><path d=\"M6.5 5.5v5M9.5 5.5v5\" stroke=\"#415A5B\" stroke-width=\"1.5\"/></svg>Quit the app first</li><li><svg viewBox=\"0 0 16 16\"><path d=\"M8 1.5l7 12.5H1z\" fill=\"#8B5200\" opacity=\".25\"/><path d=\"M8 6v4M8 11.3v1.2\" stroke=\"#8B5200\" stroke-width=\"1.5\"/></svg>Check before cleaning</li><li><svg viewBox=\"0 0 16 16\"><rect x=\"3\" y=\"7\" width=\"10\" height=\"8\" rx=\"1.5\" fill=\"#556463\"/><path d=\"M5 7V5a3 3 0 016 0v2\" stroke=\"#556463\" stroke-width=\"1.5\" fill=\"none\"/></svg>Protected</li></ul>",
+      "css": ".ds-marks{font-family:-apple-system,'SF Pro',system-ui;list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:13px;color:#0B1719}.ds-marks li{display:flex;align-items:center;gap:8px}.ds-marks svg{width:16px;height:16px}"
     }
   ],
   "narrative": {
-    "northStar": "Chart Under Glass",
-    "overview": "**Creative North Star: \"Chart Under Glass\"**\n\nBallast reads the disk like a nautical chart. Free space is open water, the plain ground of every screen. The weight on the disk is drawn in five depth bands of blue: the more something weighs, the deeper its blue. What can't be moved (System Data) is buff land. Chart magenta marks only hazards the user can act on. Content tools (callouts, the dock, filter chips, the \"can be cleaned safely\" panel) float above the chart on Liquid Glass, while stock macOS 26 chrome (sidebar, toolbar, inspector) keeps its system glass.\n\nThe app is a native macOS SwiftUI utility built on the Storage-settings grammar: native split view, plain words, dense lists of rows. One authored moment, \"drop ballast\", carries the story: a cleaned item drains out of its band in the storage bar, free space counts up, and one light sweep crosses the glass. Everything else is quiet feedback. Nothing loops at idle.\n\nEvery color is defined once in `Theme` (Sources/Ballast/Views/Design/Theme.swift) for the day chart (light), the night chart (dark), and both under Increase Contrast. The frontmatter records the day chart; night and high-contrast values are in the sidecar.",
+    "northStar": "Deck",
+    "overview": "**Creative North Star: \"Deck\"**\n\nThe disk is a deck. What it holds stands on it as solid blocks, and cleaning lifts blocks off. The owner's brief was \"keep it minimalistic and chic\": green-black ink, concrete greys, one orange, few words, one big number.\n\nThere is one signature move, the turnable block on Home. Everything around it is quiet: flat rows on plain surfaces, a plain sidebar, standard macOS controls. Nothing moves on its own except while data loads.\n\nColors live in `ChartPalette` (Sources/BallastCore/StatusSnapshot+Color.swift), so the app, menu bar and widget agree; `Theme` exposes them with type, radii and spacing. The frontmatter holds the light values. Dark and Increase Contrast values are in `.impeccable/design.json`. Some token names (`water`, `shoal`, `land`, `sounding`) are left from the previous look; they are only names.",
     "keyCharacteristics": [
-      "Open-water ground, depth-banded blue data, buff land, magenta for actionable hazards only.",
-      "Liquid Glass only for floating content tools; shoal surfaces for grouped rows.",
-      "One opaque ink plate per window.",
-      "Byte figures set as italic tabular soundings on one column edge.",
-      "No shadows, no borders around groups, no card-in-card.",
-      "Springs throughout, exits faster than entrances, everything off under Reduce Motion."
+      "Ink and concrete greys carry everything; orange is the only accent.",
+      "One 3D object, the disk; its footprints are true shares.",
+      "One condensed bold figure leads a page.",
+      "Small corners: 3, 6, 8 and 12.",
+      "Light, dark and Increase Contrast are each tuned."
     ],
     "rules": [
       {
-        "name": "The Magenta Is Hazard Rule",
-        "body": "Chart magenta marks only something the user can act on: low space, an item that needs a decision, a finding that needs attention. Never decoration, never a safety verdict, never an error message (errors are secondary text).",
+        "name": "The Orange Means Clean Rule",
+        "body": "Orange marks what can be cleaned, or the one primary action. Never decoration.",
         "section": "colors"
       },
       {
-        "name": "The Heavier Is Deeper Rule",
-        "body": "Share bars and treemap tiles step through the depth bands by weight (`0.25 + 0.75 × fraction`). The storage bar is categorical instead: each category keeps one band between scans and through the drop (Applications `depth-4`, Your files `depth-3`, Caches `depth-2`, Build files `depth-1`, Other `depth-0`, System Data land, In Trash hatched land, Available water).",
+        "name": "The Heavier Is Stronger Rule",
+        "body": "Share bars and map tiles step through the five greys by weight. Disk categories keep a fixed color: Applications `depth-4`, Your files `depth-3`, Caches `accent`, Build files `accent-soft`, Other `depth-0`, System Data `land`, In Trash slate with hatching.",
         "section": "colors"
       },
       {
-        "name": "The One Column Edge Rule",
-        "body": "Every byte figure is a `Sounding`, right-aligned to one tabular column edge per list (`ChartRow` fixes it at 84pt, trailing), and counts to new values with `Motion.figure`. Figures that update several times a second (live scan bytes) skip the count.",
+        "name": "The Checked Label Rule",
+        "body": "Text on a grey takes its pair from `dataLabel(forBand:)`: at least 5:1, and 7:1 under Increase Contrast.",
+        "section": "colors"
+      },
+      {
+        "name": "The Measured Number Rule",
+        "body": "Figures are measured, never estimated. When the exact amount can't be known, say so: \"up to\", \"at least\", \"Size not known\".",
         "section": "typography"
       },
       {
-        "name": "The One Figure Rule",
-        "body": "Each screen has one hero figure; everything else is a sounding.",
+        "name": "The One Edge Rule",
+        "body": "Byte figures in a list align right on one edge. They count to new values, except live scan figures.",
         "section": "typography"
       },
       {
         "name": "The Space Divides Rule",
-        "body": "Space and headers divide content. Grouped rows sit on one shoal surface with no border, and a surface is never nested inside another.",
+        "body": "Space and headers separate sections; hairlines separate rows. A surface never sits inside another.",
         "section": "layout"
       },
       {
-        "name": "The No Glass On Glass Rule",
-        "body": "Glass is for floating content tools only, never on stock chrome (sidebar, toolbar, inspector) and never inside another glass shape. Secondary buttons inside a glass panel are `.bordered`.",
-        "section": "elevation"
-      },
-      {
-        "name": "The Hairline Rule",
-        "body": "Contours and outlines are one device pixel (1 / displayScale), drawn once; groups get no borders.",
-        "section": "elevation"
-      },
-      {
-        "name": "The One Plate Per Window Rule",
-        "body": "Only the window's primary action leaves the glass as an opaque ink plate. While the Cleanup List inspector holds a ready Clean Up, every detail-column plate steps down to a shoal-blue capsule (`\\.inkYields`). Sheets are their own context: their content calls `.ownsInkPlate()`, so a sheet's Done keeps its plate.",
+        "name": "The One Plate Rule",
+        "body": "A view has one orange plate, for its main action. On Home it belongs to the first finding; the rest are bordered.",
         "section": "components"
       },
       {
-        "name": "The Control Tint Rule",
-        "body": "Selection controls (segmented pickers, toggle buttons) take `Theme.control`, set on each control, never the system accent and never a scene-wide tint. Links stay in the system link color.",
+        "name": "The Labelled Guess Rule",
+        "body": "Text the on-device model writes is titled as a guess, says it can be wrong, and never changes a verdict.",
         "section": "components"
       },
       {
         "name": "The Shape First Rule",
-        "body": "A verdict is a shape before it is a color: safe is a checkmark circle, quit first a pause rectangle, caution a triangle, protected a lock. Color (green, sea, amber, slate) is the second cue and never magenta.",
+        "body": "A verdict is a shape and words before it is a color: circle with a check \"Safe to clean\", pause rectangle \"Quit the app first\", triangle \"Check before cleaning\", lock \"Protected\". A mark on its own carries the words as help and VoiceOver text.",
+        "section": "components"
+      },
+      {
+        "name": "The Calm Fallback Rule",
+        "body": "Reduce Motion turns animation off: no rise, no lifting piece, no shimmer. Pages keep a 180ms crossfade. The block still turns under the hand, without momentum.",
         "section": "components"
       }
     ],
     "dos": [
-      "**Do** keep one ink plate per window: the primary action only, stepping down via `\\.inkYields` while the Cleanup List holds a ready Clean Up.",
-      "**Do** set `.tint(Theme.control)` on each segmented picker and toggle button, never the system accent; put `.ownsInkPlate()` on every sheet's content.",
-      "**Do** set every byte figure as a `Sounding` on one trailing column edge per list.",
-      "**Do** give every verdict its `SafetyMark` shape; color is only the second cue.",
-      "**Do** keep each storage category in its own band; step share bars and treemap tiles through the bands by weight.",
-      "**Do** route every animation through `Motion` so Reduce Motion turns it off.",
-      "**Do** use `ChartSection` for grouped rows and `EmptyChart` for empty or all-clear states."
+      "**Do** keep orange for what can be cleaned and the primary action.",
+      "**Do** lead a page with at most one large figure.",
+      "**Do** pair every verdict shape with its words.",
+      "**Do** take colors from `Theme`, with light, dark and Increase Contrast values.",
+      "**Do** set `.tint(Theme.control)` on each segmented picker and toggle button.",
+      "**Do** give every animation a Reduce Motion fallback."
     ],
     "donts": [
-      "**Don't** use chart magenta for decoration, safety verdicts or plain errors.",
-      "**Don't** put glass on glass, or glass on the sidebar, toolbar or inspector.",
-      "**Don't** set the control tint scene-wide; it fills every glass and bordered button.",
-      "**Don't** add shadows, borders around groups, or a surface inside a surface.",
-      "**Don't** run idle loops; motion without input is allowed only while data is loading.",
-      "**Don't** add a second hero figure to a screen."
+      "**Don't** add a second 3D object or turn other charts into scenery.",
+      "**Don't** show an estimate as a measurement, or a model's guess as a fact.",
+      "**Don't** use red for decoration, verdicts or plain errors.",
+      "**Don't** make buttons capsules or put a surface inside a surface.",
+      "**Don't** animate at rest."
     ]
   }
 }

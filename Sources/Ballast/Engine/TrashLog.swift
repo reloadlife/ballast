@@ -23,8 +23,10 @@ struct CleanupRecord: Codable, Identifiable, Sendable {
     var date = Date.now
     /// Delete Now was chosen. Uninstalls went to the Trash anyway.
     var permanent: Bool
-    /// Done by an auto-clean rule rather than from the Cleanup List.
+    /// Done by an auto-clean rule rather than from the Clean Up page.
     var auto = false
+    /// Done from the command line or by an agent (see `AgentCommands`).
+    var agent = false
     var items: [Item]
 
     var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
@@ -141,7 +143,7 @@ extension CleanupRecord.Item {
 }
 
 extension CleanupRecord {
-    private enum CodingKeys: String, CodingKey { case id, date, permanent, auto, items }
+    private enum CodingKeys: String, CodingKey { case id, date, permanent, auto, agent, items }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -149,6 +151,7 @@ extension CleanupRecord {
         self.init(permanent: try c.decodeIfPresent(Bool.self, forKey: .permanent) ?? false,
                   auto: try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false,
                   items: items)
+        agent = try c.decodeIfPresent(Bool.self, forKey: .agent) ?? false
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         date = try c.decodeIfPresent(Date.self, forKey: .date) ?? .distantPast
     }

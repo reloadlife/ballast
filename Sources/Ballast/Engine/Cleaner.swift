@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Something on the Cleanup List.
+/// Something on the Clean Up page.
 struct PlanItem: Identifiable, Hashable, Sendable {
     let name: String
     /// Display path, e.g. "/Users/me/projects/app/node_modules".
@@ -12,8 +12,20 @@ struct PlanItem: Identifiable, Hashable, Sendable {
     var safety: Safety
     /// Caution items are only cleaned once the user ticks them.
     var included: Bool
+    /// What cleaning it gives back, if it's been worked out; see `reclaim`.
+    var measured: Reclaim?
 
     var id: String { path }
+
+    var reclaim: Reclaim {
+        measured ?? Reclaim.of(path, bytes: bytes, action: action, store: UnsharedStore.none)
+    }
+
+    /// Takes the latest measurement. A tool's own figure stays.
+    mutating func takeMeasurement(from store: UnsharedStore = .shared) {
+        guard case .all = action.reach else { return }
+        measured = Reclaim.of(path, bytes: bytes, action: action, store: store)
+    }
 
     /// Will be cleaned when the user presses Clean.
     var isReady: Bool {
@@ -31,7 +43,8 @@ extension PlanItem {
     static func assess(
         name: String, path: String, bytes: Int64, action: CleanAction, isDirectory: Bool,
         apps: AppInventory, protected: [String],
-        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory
+        temporaryDirectory: String = TemporarySuggestions.userTemporaryDirectory,
+        measured: Reclaim? = nil
     ) -> PlanItem {
         let safety: Safety
         switch action {
@@ -82,7 +95,8 @@ extension PlanItem {
             safety = SafetyCheck.uninstall(path, bundleID: bundleID, data: data, apps: apps, protected: protected)
         }
         return PlanItem(name: name, path: path, bytes: bytes, action: action, isDirectory: isDirectory,
-                        safety: safety, included: safety.level == .safe)
+                        safety: safety, included: safety.level == .safe,
+                        measured: measured ?? Reclaim.of(path, bytes: bytes, action: action))
     }
 
     /// Item for a suggestion, if it's something Ballast can clean.
@@ -100,7 +114,7 @@ extension PlanItem {
         }
         return assess(name: result.target.name, path: result.target.path, bytes: result.bytes,
                       action: action, isDirectory: isDirectory, apps: apps, protected: protected,
-                      temporaryDirectory: temporaryDirectory)
+                      temporaryDirectory: temporaryDirectory, measured: result.measured)
     }
 }
 
@@ -312,7 +326,7 @@ enum Cleaner {
                 if Installers.isMounted(item.path, in: images) { throw Failure(message: "This disk image is mounted. Eject it first.") }
             }
             if item.isDirectory, let worktree = linkedWorktree(in: item.path) {
-                throw Failure(message: "Holds Git worktrees (\(worktree)). Remove them in Git Worktrees, so each repository forgets them and uncommitted work is checked first.")
+                throw Failure(message: "Holds Git worktrees (\(worktree)). Remove them in Projects, so each repository forgets them and uncommitted work is checked first.")
             }
             // Reviewed by hand (caution) is the only way an orphan goes.
             if item.isDirectory, item.safety.level != .caution, let orphan = orphanedCheckout(in: item.path) {
@@ -486,7 +500,7 @@ enum Cleaner {
         return findMarker(in: path, live: true)
     }
 
-    /// A checkout whose repository record is gone: Git Worktrees can't list
+    /// A checkout whose repository record is gone: Projects can't list
     /// it and Git can't check it for uncommitted work. Its repository may
     /// also sit on a drive that isn't connected.
     static func orphanedCheckout(in path: String) -> String? {
@@ -619,8 +633,11 @@ enum Cleaner {
         let tool = firstCommandToken(command) ?? command
         // The shell's "command not found".
         if status == 127 { return "`\(tool)` isn't installed, or isn't on your PATH, so `\(command)` couldn't run." }
-        if tool == "docker", output.contains("Cannot connect to the Docker daemon") || output.contains("docker daemon running") {
-            return "Docker isn't running. Open Docker Desktop or OrbStack, then try again."
+        if tool == "docker" {
+            let lower = output.lowercased()
+            if ["cannot connect to the docker daemon", "docker daemon running", "failed to connect to the docker api"].contains(where: lower.contains) {
+                return "Docker isn't running, so nothing was cleaned. Open Docker Desktop or OrbStack, then try again."
+            }
         }
         // Shells and tools can print terminal escape sequences and plugin
         // chatter; keep only plain lines for the error message.

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A row in Explorer's list: a folder, or a large file shown among them.
+/// A row in Map's list: a folder, or a large file shown among them.
 /// Built once per folder change with its display path, never in a body.
 struct ExplorerRow: Identifiable, Hashable {
     enum Item: Hashable {

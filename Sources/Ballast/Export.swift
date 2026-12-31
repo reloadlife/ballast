@@ -88,8 +88,7 @@ struct FolderExport: FileDocument {
 /// Focused values are compared on every update, and the toolbar re-vends
 /// its items whenever they change. A closure never compares equal to a
 /// rebuilt one, so without `Equatable` each redraw reads as new focus and
-/// schedules another layout pass. While the Cleanup List inspector opens,
-/// that extra pass fed its layout loop (see RootView's inspector frame).
+/// schedules another layout pass.
 /// Equal means "exports the same thing": `id` names what `perform` would
 /// export.
 struct ExportAction: Equatable {
@@ -100,6 +99,13 @@ struct ExportAction: Equatable {
     static func == (lhs: ExportAction, rhs: ExportAction) -> Bool {
         lhs.id == rhs.id && lhs.title == rhs.title
     }
+}
+
+/// The Go menu's pages. Always the same action (see FindAction).
+struct GoAction: Equatable {
+    let perform: @MainActor (Screen) -> Void
+
+    static func == (lhs: GoAction, rhs: GoAction) -> Bool { true }
 }
 
 /// ⌘F: jump to Explorer's search field. Always the same action, so any
@@ -113,4 +119,5 @@ struct FindAction: Equatable {
 extension FocusedValues {
     @Entry var exportAction: ExportAction?
     @Entry var findAction: FindAction?
+    @Entry var goAction: GoAction?
 }
