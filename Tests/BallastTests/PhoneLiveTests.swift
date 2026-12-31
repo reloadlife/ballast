@@ -36,7 +36,11 @@ import Testing
         print("PHONE videos", groups.videos.count, "screenshots", groups.screenshots.count, "burst extras", groups.burstExtras.count,
               "bursts", Set(phone.items.compactMap(\.burst)).count, "canDelete", phone.canDelete, "iCloud", phone.usesICloudPhotos)
         let small = try #require(phone.items.filter { !$0.isVideo && $0.bytes > 0 }.min { $0.bytes < $1.bytes })
-        print("PHONE thumbnail bytes", await phone.thumbnail(small.id)?.count ?? -1)
+        var previews = 0
+        for item in phone.items.prefix(30) {
+            if await phone.thumbnail(item.id) != nil { previews += 1 } else { print("PHONE no preview", (item.name as NSString).pathExtension, item.bytes) }
+        }
+        print("PHONE previews", previews, "of", min(30, phone.items.count))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-live-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

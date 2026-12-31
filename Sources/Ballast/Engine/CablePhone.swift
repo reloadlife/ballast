@@ -102,7 +102,7 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
         camera.delegate = self
     }
 
-    var name: String { camera.name ?? "iPhone" }
+    var name: String { camera.name.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } ?? "iPhone" }
     /// Off while iCloud Photos is on: the phone then refuses deletions.
     var canDelete: Bool { camera.capabilities.contains(ICDeviceCapability.cameraDeviceCanDeleteOneFile.rawValue) && !camera.isLocked }
     var usesICloudPhotos: Bool { camera.iCloudPhotosEnabled }

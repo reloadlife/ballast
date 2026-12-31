@@ -76,7 +76,7 @@ struct PhoneView: View {
         if !phone.canDelete {
             Label {
                 Text(phone.usesICloudPhotos
-                     ? "iCloud Photos is on, so \(name) lets this Mac copy but not delete, and photos kept only in iCloud may not be listed. Delete them in Photos on the phone; that removes them from iCloud too."
+                     ? "iCloud Photos is on, so \(name) lets this Mac copy but not delete, and photos kept only in iCloud may not be listed. Photos you delete on the phone leave iCloud too."
                      : "\(name) lets this Mac copy but not delete right now. Unlock it and try again.")
                 .fixedSize(horizontal: false, vertical: true)
             } icon: {
@@ -86,14 +86,12 @@ struct PhoneView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .chartSurface()
         }
-        PhoneGrid(phone: phone, title: "Large videos", note: "100 MB or more, largest first.",
-                  none: "No videos of 100 MB or more.", items: phone.groups.videos)
-        PhoneGrid(phone: phone, title: "Screenshots", note: "Oldest first. Images saved as PNG from apps are here too.",
-                  none: "No screenshots.", items: phone.groups.screenshots)
-        PhoneGrid(phone: phone, title: "Burst leftovers", note: "The other frames of each burst. The one Photos shows isn't here.",
-                  none: "No burst leftovers.", items: phone.groups.burstExtras)
-        PhoneGrid(phone: phone, title: "Everything else", note: "Your other photos and videos, largest first.",
-                  none: "Nothing else.", items: phone.groups.others)
+        if phone.items.isEmpty { SectionAllClear(text: "No photos or videos.") }
+        PhoneGrid(phone: phone, title: "Large videos", note: "100 MB or more, largest first.", items: phone.groups.videos)
+        PhoneGrid(phone: phone, title: "Screenshots", note: "Oldest first. Images saved as PNG from apps are here too.", items: phone.groups.screenshots)
+        PhoneGrid(phone: phone, title: "Burst leftovers", note: "The other frames of each burst. The one Photos shows isn't here.", items: phone.groups.burstExtras)
+        PhoneGrid(phone: phone, title: phone.groups.others.count == phone.items.count ? "All photos and videos" : "Everything else",
+                  note: "Largest first.", items: phone.groups.others)
     }
 
     private var leftovers: some View {
@@ -188,12 +186,12 @@ struct PhoneLeftover: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Pictures to tick. A few rows first; the rest on demand.
+/// Pictures to tick. A few rows first; the rest on demand. Not there at
+/// all when it has nothing.
 private struct PhoneGrid: View {
     let phone: PhoneModel
     let title: String
     let note: String
-    let none: String
     let items: [PhoneItem]
     @State private var showsAll = false
 
@@ -201,18 +199,14 @@ private struct PhoneGrid: View {
     private var allTicked: Bool { items.allSatisfy { phone.ticked.contains($0.id) } }
 
     var body: some View {
-        ChartSection(title: title, note: note, total: items.isEmpty ? nil : items.reduce(0) { $0 + $1.bytes }) {
-            if !items.isEmpty {
+        if !items.isEmpty {
+            ChartSection(title: title, note: note, total: items.reduce(0) { $0 + $1.bytes }) {
                 Button(allTicked ? "Untick All" : "Tick All \(items.count)") {
                     if allTicked { phone.ticked.subtract(items.map(\.id)) } else { phone.ticked.formUnion(items.map(\.id)) }
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Theme.sea)
-            }
-        } content: {
-            if items.isEmpty {
-                SectionAllClear(text: none)
-            } else {
+            } content: {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130, maximum: 190), spacing: 12)], spacing: 14) {
                     ForEach(showsAll ? items : Array(items.prefix(Self.short))) { item in
                         PhoneTile(phone: phone, item: item)
@@ -225,8 +219,8 @@ private struct PhoneGrid: View {
                         .padding(.top, 12)
                 }
             }
+            .disabled(phone.activity != nil)
         }
-        .disabled(phone.activity != nil)
     }
 }
 
@@ -256,7 +250,7 @@ private struct PhoneTile: View {
                         Image(systemName: isOn ? "checkmark.square.fill" : "square")
                             .font(.title3)
                             .foregroundStyle(isOn ? Theme.onAccent : .white, isOn ? Theme.accent : .white)
-                            .shadow(color: .black.opacity(isOn ? 0 : 0.6), radius: 2)
+                            .background(.black.opacity(isOn ? 0 : 0.5), in: .rect(cornerRadius: 4))
                             .padding(7)
                     }
                 HStack {
@@ -277,7 +271,6 @@ private struct PhoneTile: View {
         }
         .buttonStyle(.plain)
         .help(item.name)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.name), \(item.bytes.bytes)")
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
         .task { if image == nil { image = await phone.thumbnail(item.id) } }
