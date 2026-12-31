@@ -1,12 +1,12 @@
 # The Rust core
 
-Ballast's engine is moving to Rust so that one implementation serves macOS, Linux and Windows. The Mac app stays SwiftUI; a command-line tool and, later, a GPUI app for Linux and Windows use the same core.
+Ballast's engine is moving to Rust so that one implementation serves macOS, Linux and Windows. The Mac app stays SwiftUI; a command-line tool and a [GPUI app for Linux and Windows](desktop/README.md) use the same core.
 
 ```
 rust/crates/ballast-core   the engine: scanner, index, safety rules, cleaning
 rust/crates/ballast-cli    `ballast`, on all three systems
 rust/crates/ballast-ffi    Swift bindings (stage 3)
-rust/crates/ballast-desktop  the GPUI app (stage 4)
+rust/crates/ballast-desktop  the app for Linux and Windows
 ```
 
 The Swift engine in `Sources/Ballast/Engine` is the reference. On macOS both use the same files in `~/Library/Application Support/Ballast`, in the same formats and under the same lock. `BALLAST_DATA_DIR` points the command line somewhere else for trials.

@@ -15,7 +15,7 @@ use ballast_core::status::Status;
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::volumes::MountedVolume;
-use ballast_core::{Error, Result, paths};
+use ballast_core::{Error, Result, paths, platform};
 use futures_channel::mpsc;
 use gpui::{Context, EventEmitter, Task};
 
@@ -108,6 +108,9 @@ pub struct Ballast {
     /// Why nothing can be cleaned: the settings can't be read, and they say
     /// what is protected.
     pub settings_error: Option<String>,
+    /// Why Ballast doesn't run at all: someone else's home folder, where what
+    /// it writes would lock them out.
+    pub refusal: Option<String>,
     pub saved: Saved,
     pub has_index: bool,
     pub loaded: Option<Arc<Loaded>>,
@@ -167,6 +170,7 @@ impl Ballast {
         let mut model = Self {
             preferences: Preferences::default(),
             settings_error: None,
+            refusal: platform::check_account().err().map(|e| e.to_string()),
             saved: Saved::load(),
             has_index: engine::has_index(),
             loaded: None,
@@ -194,6 +198,9 @@ impl Ballast {
             is_active: true,
             on_question: None,
         };
+        if model.refusal.is_some() {
+            return model;
+        }
         model.read_preferences();
         if model.has_index {
             model.reload(false, cx);

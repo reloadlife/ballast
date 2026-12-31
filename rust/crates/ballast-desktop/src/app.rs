@@ -142,8 +142,10 @@ impl Root {
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let size = window.viewport_size();
         self.model.update(cx, |model, cx| {
-            model.saved.window = Some((f32::from(size.width), f32::from(size.height)));
-            let _ = model.saved.save();
+            if model.refusal.is_none() {
+                model.saved.window = Some((f32::from(size.width), f32::from(size.height)));
+                let _ = model.saved.save();
+            }
             model.stop(cx);
         });
         self.is_closing = self.model.read(cx).is_changing_files();
@@ -497,6 +499,28 @@ pub fn relay_questions(root: &Entity<Root>, model: &Entity<Ballast>, window: &mu
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let this = cx.entity().downgrade();
+        let close = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.close(window, cx));
+        };
+        if let Some(refusal) = self.model.read(cx).refusal.clone() {
+            let quit = Button::new("quit", "Quit").primary().on_click(cx.listener(|this, _, window, cx| {
+                this.close(window, cx);
+            }));
+            let body = div()
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
+                .size_full()
+                .flex()
+                .items_center()
+                .bg(t.water)
+                .text_color(t.text)
+                .font_family(ui::TEXT)
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .child(ui::empty("lock", "Not this account's files", &refusal, Some(quit.into_any_element()), cx));
+            return frame::frame(body.into_any_element(), close, window, cx);
+        }
         let model = self.model.clone();
         let is_narrow = window.viewport_size().width < NARROW;
         let shown = page(self.current);
@@ -547,10 +571,6 @@ impl Render for Root {
             )
             .children(self.question(window, cx))
             .when(self.is_closing, |this| this.child(self.closing(cx)));
-        let this = cx.entity().downgrade();
-        let close = move |window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.close(window, cx));
-        };
         frame::frame(body.into_any_element(), close, window, cx)
     }
 }
