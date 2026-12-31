@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
 use ballast_core::catalog::Catalog;
-use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
-use ballast_core::history::{CleanupRecord, Origin, TrashLog};
-use ballast_core::locks::FileLock;
+use ballast_core::cleaner::{Outcome, PlanItem};
+use ballast_core::cleanup::Cleanup;
+use ballast_core::history::Origin;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
-use ballast_core::scan::{self, Job};
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::{Error, Result, format, paths, platform, readings, status, trash};
+use ballast_core::{Error, Result, format, readings, status};
 use serde::Serialize;
 
 use super::{Session, absolute, person, scan::refresh_status};
@@ -105,11 +104,6 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         return review(&asked, &list, options.permanently, &session);
     }
     let (lines, next) = if options.yes {
-        // Never beside an auto-clean, or another of these.
-        let lock = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))?;
-        let Some(_lock) = lock else {
-            return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
-        };
         let outcomes = clean(&items, false, Origin::Agent, &session)?;
         refresh_status(&session)?;
         refused
@@ -174,9 +168,6 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
         println!("Nothing was changed.");
         return Ok(());
     }
-    let Some(_lock) = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))? else {
-        return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
-    };
     let before = status::capacity().map(|c| c.free);
     for outcome in clean(&items, permanently, Origin::Person, session)? {
         let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
@@ -192,37 +183,8 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
 }
 
 fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
-    let mut cleaner = Cleaner::current(&session.preferences);
-    cleaner.permanently = permanently;
-    let cancel = cleaner.cancel.clone();
-    let log = TrashLog::default();
-    let mut record = CleanupRecord::new(permanently, origin);
-    let mut problem = None;
-    let outcomes = cleaner.clean(items, |item, outcome| {
-        // Logged after every item, so a run stopped halfway can be undone.
-        if outcome.is_some_and(|o| record.add(o))
-            && let Err(error) = log.save(&record)
-        {
-            problem = Some(format!(
-                "{} was moved to the Trash, but that couldn't be logged ({error}), so undo won't know about it. Stopped there; put it back from the Trash if you need it.",
-                item.path
-            ));
-            cancel.set();
-        }
-    });
-    // What macOS hid in a partly emptied folder would be indexed as gone.
-    let full = platform::has_full_disk_access();
-    let mut touched: Vec<String> = outcomes
-        .iter()
-        .filter(|o| (o.succeeded() || !o.moves.is_empty()) && (full || o.note.is_none()))
-        .map(|o| o.item.path.clone())
-        .collect();
-    if full && !touched.is_empty() {
-        touched.push(trash::home());
-    }
-    // The index catches up later when this fails; the cleanup still stands.
-    scan::remeasure(&touched, &[], &session.preferences, &Job::default());
-    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
+    let report = Cleanup { permanently, ..Cleanup::new(origin, &session.preferences) }.run(items, |_, _| {})?;
+    report.problem.map_or(Ok(report.outcomes), |p| Err(Error::other(p)))
 }
 
 #[cfg(test)]

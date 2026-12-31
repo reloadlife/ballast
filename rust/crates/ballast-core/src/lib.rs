@@ -9,6 +9,7 @@ pub mod artifacts;
 pub mod catalog;
 pub mod changelog;
 pub mod cleaner;
+pub mod cleanup;
 pub mod command;
 pub mod compaction;
 pub mod dates;
