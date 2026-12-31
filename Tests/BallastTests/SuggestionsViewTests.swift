@@ -113,6 +113,17 @@ private enum Fake {
         #expect(lines[.yourCall]?.map(\.bytes) == [14_000, 500, 9_800_000_000, 90_000])
     }
 
+    /// The Trash is "safe" to empty but can't come back: it never sits with
+    /// what does, and no bulk selection picks it.
+    @Test func theTrashIsNeverPickedInBulk() {
+        let trash = Fake.result("Trash", Fake.home + "/.Trash", 9_000, .caches, action: .emptyTrash)
+        let cache = Fake.result("npm", Fake.home + "/.npm", 10, .caches)
+        let lines = CleanupLines.make([trash, cache].map { CleanupCandidate(result: $0, section: .caches) }) { _ in .safe }
+        #expect(lines[.ready]?.map(\.id) == [cache.id])
+        #expect(lines[.yourCall]?.map(\.id) == [trash.id])
+        #expect(!trash.isBulkSelectable && cache.isBulkSelectable)
+    }
+
     @Test func filteringKeepsMatchingParts() {
         let rows = [Fake.result("site/node_modules", "/p/site/node_modules", 10, .artifacts), Fake.result("app/node_modules", "/p/app/node_modules", 20, .artifacts)]
         let line = CleanupLine(id: "g", content: .group(title: "Node packages", symbol: "x", kind: .nodeModules, rows: rows), bytes: 30)

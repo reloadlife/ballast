@@ -356,6 +356,8 @@ final class AppModel {
     /// The part of Files to scroll to; it clears this once shown.
     var requestedFiles: SuggestionSectionID?
     private(set) var lastClean: CleanReport?
+    /// What the running (or last) cleanup works through, in order.
+    private(set) var cleaningItems: [PlanItem] = []
     /// Items still being measured after a drop.
     private(set) var measuring = 0
     /// Last item that couldn't be added, with why.
@@ -1387,6 +1389,7 @@ final class AppModel {
         let volumes = disks.compactMap(\.mounted)
         let apps = self.apps
         lastClean = nil
+        cleaningItems = items
 
         let outcome = await execute(ticket, reloading: .all) { report, cancel -> Cleaned in
             let log = TrashLog.standard

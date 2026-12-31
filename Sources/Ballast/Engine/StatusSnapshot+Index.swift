@@ -53,7 +53,7 @@ extension StatusSnapshot {
     /// Trash deletion requires its own explicit confirmation.
     static func safeSuggestions(_ cleanup: [ScanResult], item: (ScanResult) -> PlanItem?) -> [ScanResult] {
         let candidates = cleanup
-            .filter { $0.target.category.isReclaimable && $0.target.action != .emptyTrash }
+            .filter(\.isBulkSelectable)
             .sorted { $0.target.path < $1.target.path }
         var kept: [ScanResult] = []
         for result in candidates where !kept.contains(where: {

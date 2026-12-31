@@ -37,8 +37,8 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .cleanup: Destination(page: .cleanup)
         case .monitor: Destination(.monitor)
         case .health: Destination(.home, page: .macChecks)
-        case .homebrew: Destination(.homebrew)
-        case .worktrees: Destination(.worktrees)
+        case .homebrew: Destination(.tools)
+        case .worktrees: Destination(.projects)
         }
     }
 }
@@ -50,8 +50,8 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
     case explorer = "Explorer"
     case files = "Files"
     case monitor = "System Monitor"
-    case homebrew = "Homebrew"
-    case worktrees = "Git Worktrees"
+    case projects = "Projects"
+    case tools = "Tools"
 
     var id: Self { self }
 
@@ -62,8 +62,8 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .explorer: "square.grid.3x3.topleft.filled"
         case .files: "doc.on.doc"
         case .monitor: "waveform.path.ecg"
-        case .homebrew: "shippingbox"
-        case .worktrees: "arrow.triangle.branch"
+        case .projects: "folder.badge.gearshape"
+        case .tools: "hammer"
         }
     }
 
@@ -72,7 +72,7 @@ enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .home: .home
         case .overview, .explorer, .files: .space
         case .monitor: .activity
-        case .homebrew, .worktrees: .projects
+        case .projects, .tools: .projects
         }
     }
 }
@@ -121,8 +121,8 @@ private enum DetailScreen: Hashable {
     case explorer(onOtherDisk: Bool)
     case files
     case monitor
-    case homebrew
-    case worktrees
+    case projects
+    case tools
 }
 
 struct RootView: View {
@@ -162,8 +162,8 @@ struct RootView: View {
         switch current {
         case .home: return model.hasIndex ? .home : .welcome
         case .monitor: return .monitor
-        case .homebrew: return .homebrew
-        case .worktrees: return .worktrees
+        case .projects: return .projects
+        case .tools: return .tools
         case .overview:
             if onOtherDisk { return .diskOverview }
             return model.hasIndex ? .overview : .welcome
@@ -226,7 +226,7 @@ struct RootView: View {
         .modifier(ExportFocus(model: model, screen: exportScreen, startExport: startExport))
         .focusedSceneValue(\.findAction, FindAction {
             switch (page, current) {
-            case (.cleanup, _), (nil, .homebrew), (nil, .monitor): break
+            case (.cleanup, _), (nil, .projects), (nil, .tools), (nil, .monitor): break
             default: go(Destination(.explorer))
             }
             model.searchRequested = true
@@ -274,8 +274,8 @@ struct RootView: View {
         case .explorer: ExplorerView(model: model)
         case .files: FilesView(model: model)
         case .monitor: SystemMonitorView(model: model)
-        case .homebrew: HomebrewView()
-        case .worktrees: WorktreesView(model: model)
+        case .projects: ProjectsView(model: model, explore: explore)
+        case .tools: ToolsView(model: model, explore: explore)
         }
     }
 
@@ -366,8 +366,8 @@ private struct StatusSubtitle: ViewModifier {
         if page == .cleanup { return "Tick what can go" }
         if page == .macChecks { return "Drive, security, and known package vulnerabilities" }
         if screen == .monitor { return "Live CPU, memory, network, disk I/O, and processes" }
-        if screen == .homebrew { return "Manage installed formulae and casks" }
-        if screen == .worktrees { return "Review working copies anywhere on disk" }
+        if screen == .tools { return "Toolchains, models, agents and Homebrew" }
+        if screen == .projects { return "Build output and worktrees by repository" }
         let status = model.statusLine(for: model.selectedDisk)
         guard !model.sidebarDisks.isEmpty, screen != .files, screen != .home, !model.isScanning else { return status }
         if diskRowSelected { return status }
@@ -528,7 +528,7 @@ private struct Sidebar: View {
     @Binding var selection: SidebarItem?
 
     private static let storage: [Screen] = [.overview, .explorer, .files]
-    private static let tools: [Screen] = [.monitor, .homebrew, .worktrees]
+    private static let tools: [Screen] = [.projects, .tools, .monitor]
 
     var body: some View {
         List(selection: $selection) {
@@ -569,7 +569,7 @@ private struct Sidebar: View {
     @ViewBuilder
     private func row(_ screen: Screen) -> some View {
         switch screen {
-        case .homebrew:
+        case .tools:
             SidebarHomebrewRow(screen: screen)
         default:
             Label(screen.rawValue, systemImage: screen.symbol)

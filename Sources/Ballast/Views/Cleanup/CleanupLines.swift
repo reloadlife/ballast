@@ -143,7 +143,9 @@ enum CleanupLines {
         }
         let slots = Dictionary(grouping: top) { candidate in
             let level = level(candidate.result)
-            return Slot(group: CleanupGroup(level), canTick: level != nil && level != .blocked)
+            // Emptying the Trash can't be undone: never among what comes back.
+            let group = candidate.result.target.action == .emptyTrash ? .yourCall : CleanupGroup(level)
+            return Slot(group: group, canTick: level != nil && level != .blocked)
         }
         for (slot, members) in slots {
             lines[slot.group, default: []] += fold(members, inside: inside, slot: "\(slot)", canTick: slot.canTick)

@@ -341,7 +341,7 @@ struct CleanupView: View {
 
     private func selectMenu(_ results: [ScanResult]) -> some View {
         Menu("Select") {
-            Button("Everything Ready") { set(results, true) }
+            Button("All Caches and Build Files") { set(results.filter(\.isBulkSelectable), true) }
             Button("Nothing") { set(results, false) }
             Divider()
             Button("Only Build Files Older Than 3 Months") {
@@ -358,7 +358,7 @@ struct CleanupView: View {
 
     private func set(_ results: [ScanResult], _ on: Bool) {
         Motion.with(Motion.feedback) {
-            for result in results { tick(result).wrappedValue = on }
+            for result in results { model.tick(result).wrappedValue = on }
         }
     }
 
@@ -371,8 +371,8 @@ struct CleanupView: View {
             CleanupFold(title: title, symbol: symbol, summary: summary(rows, kind: kind),
                         bytes: .total(rows.map(\.reclaim)),
                         // Your call is a decision per row, never per fold.
-                        ticks: group == .yourCall ? [] : rows.map(tick),
-                        waitsFor: group == .quitFirst ? onlyApp(rows) : nil, quit: { quit($0, for: rows) },
+                        ticks: group == .yourCall ? [] : rows.map(model.tick),
+                        waitsFor: group == .quitFirst ? onlyApp(rows) : nil, quit: { model.quit($0, toClean: rows) },
                         rule: kind.map(rule), forceExpanded: isSearching) {
                 ForEach(rows) { result in
                     Hairline()
@@ -382,7 +382,7 @@ struct CleanupView: View {
         case .parts(let result, let inside):
             CleanupFold(title: result.target.name, symbol: "archivebox",
                         summary: "\(homeRelative(result.target.path)) · \(inside.count) app\(inside.count == 1 ? "" : "s") can be cleaned on \(inside.count == 1 ? "its" : "their") own",
-                        bytes: result.reclaim, ticks: line.canTick && group != .yourCall ? [tick(result)] : [],
+                        bytes: result.reclaim, ticks: line.canTick && group != .yourCall ? [model.tick(result)] : [],
                         forceExpanded: isSearching) {
                 ForEach(inside) { part in
                     Hairline()
@@ -405,15 +405,7 @@ struct CleanupView: View {
     }
 
     private func row(_ result: ScanResult, canTick: Bool) -> some View {
-        let path = result.target.path
-        let item = model.listItem(for: result)
-        return CleanupRow(name: result.target.name, path: path, bytes: result.bytes, reclaim: result.reclaim, item: item,
-                          tick: canTick && item?.safety.level != .blocked ? tick(result) : nil,
-                          covered: !model.isPlanned(path) && model.isPlannedOrCovered(path),
-                          explanation: explanations[path],
-                          newest: result.kind != nil || result.target.category == .stale ? result.newest : nil,
-                          command: result.target.hint,
-                          actions: CleanupRowActions(quit: { quit($0, for: [result]) }, explore: { explore(path) }))
+        SuggestionRow(model: model, result: result, canTick: canTick, explanation: explanations[result.id], explore: explore)
     }
 
     private func summary(_ rows: [ScanResult], kind: ArtifactKind?) -> String {
@@ -436,42 +428,13 @@ struct CleanupView: View {
         return apps.count == 1 ? apps.first : nil
     }
 
-    /// Quitting the app is asking for its caches to go: they're ticked, and
-    /// turn ready once it's closed.
-    private func quit(_ app: RunningApp, for rows: [ScanResult]) {
-        set(rows, true)
-        model.quit(app)
-    }
-
-    /// A row's checkbox: on the list, and looked at where that's needed.
-    /// Ticking a "check before cleaning" row is the look.
-    private func tick(_ result: ScanResult) -> Binding<Bool> {
-        let path = result.target.path
-        return Binding {
-            if let planned = model.plan.first(where: { $0.path == path }) {
-                return planned.safety.level != .caution || planned.included
-            }
-            return model.isPlannedOrCovered(path)
-        } set: { on in
-            let planned = model.plan.first { $0.path == path }
-            if on {
-                if planned == nil, !model.isPlannedOrCovered(path) { model.toggle(result) }
-                if let item = model.plan.first(where: { $0.path == path }), item.safety.level == .caution {
-                    model.setIncluded(item, true)
-                }
-            } else if let planned {
-                model.removeFromPlan(planned)
-            }
-        }
-    }
-
     // MARK: Working and result
 
     private var working: some View {
         let cannotStop = started == .putBack || started == .emptyTrash
         return CleaningProgress(
             progress: model.scanProgress,
-            items: cannotStop ? [] : confirmed.isEmpty ? model.readyItems : confirmed,
+            items: cannotStop ? [] : model.isCleaningObserved ? model.cleaningItems : confirmed,
             // Reopened mid-run: the run's own title says whether it's a cleanup.
             itemsFromTitle: started == nil,
             fallbackTitle: fallbackTitle,

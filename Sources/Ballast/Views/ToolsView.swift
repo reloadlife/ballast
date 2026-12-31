@@ -1,13 +1,16 @@
 import AppKit
 import SwiftUI
 
-// MARK: Homebrew
+// MARK: Tools
 
-/// Installed formulae and casks, with what brew can clean up. The saved
+/// What developer tools keep on this Mac: toolchains, simulators, models
+/// and agents first, then Homebrew's packages and what brew can clean up. The saved
 /// inventory shows at once; sizes, updates and descriptions arrive in the
 /// background under a quiet progress line, and nothing on screen waits
 /// for brew. Every long brew run can be cancelled.
-struct HomebrewView: View {
+struct ToolsView: View {
+    let model: AppModel
+    let explore: (String) -> Void
     @State private var tools = DeveloperToolsModel.shared
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -30,24 +33,22 @@ struct HomebrewView: View {
     private var prefix: String? { Homebrew.executable.map(Homebrew.prefix(for:)) }
 
     var body: some View {
-        Group {
+        ToolPage {
+            toolchains
             if Homebrew.executable == nil {
                 EmptyChart(symbol: "shippingbox", title: "Homebrew isn't installed",
                            message: "Ballast looks for brew in /opt/homebrew and /usr/local. Install it from brew.sh, then open this screen again.") {
                     Link("Open brew.sh", destination: URL(string: "https://brew.sh")!)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ToolPage {
-                    HomebrewExtrasPanel(figures: figures, state: extrasActivity,
-                                        refresh: { Task { await tools.loadExtras(force: true) } },
-                                        cancel: { tools.cancelExtras() },
-                                        cleanUp: { confirmingCleanup = true },
-                                        removeOrphans: { confirmingOrphans = true })
-                    ToolOutcomeLine(message: tools.extras.message, failure: tools.extras.failure,
-                                    command: tools.extras.command, dismiss: { tools.dismissExtrasFeedback() })
-                    packages
-                }
+                HomebrewExtrasPanel(figures: figures, state: extrasActivity,
+                                    refresh: { Task { await tools.loadExtras(force: true) } },
+                                    cancel: { tools.cancelExtras() },
+                                    cleanUp: { confirmingCleanup = true },
+                                    removeOrphans: { confirmingOrphans = true })
+                ToolOutcomeLine(message: tools.extras.message, failure: tools.extras.failure,
+                                command: tools.extras.command, dismiss: { tools.dismissExtrasFeedback() })
+                packages
             }
         }
         .searchable(text: $query, prompt: "Search Packages")
@@ -104,6 +105,31 @@ struct HomebrewView: View {
             Button("Uninstall", role: .destructive) { Task { await tools.removeOrphans() } }
         } message: {
             Text("\((tools.orphans ?? []).joined(separator: ", "))\n\nNothing installed needs them. brew autoremove uninstalls them; this doesn't use the Trash.")
+        }
+    }
+
+    // MARK: Toolchains
+
+    @ViewBuilder private var toolchains: some View {
+        let groups = ToolGroup.make(model.cleanup)
+        if !groups.isEmpty {
+            ChartSection(title: "Tools and models", note: "Tick what you don't need any more. It gathers in Cleanup, where nothing goes before you say so.",
+                         padded: false) {
+                VStack(spacing: 0) {
+                    ForEach(groups) { group in
+                        if group.id != groups.first?.id { Hairline(leading: 34) }
+                        CleanupFold(title: group.title, symbol: group.symbol,
+                                    summary: "\(group.rows.count) item\(group.rows.count == 1 ? "" : "s")",
+                                    bytes: .total(group.rows.map(\.reclaim))) {
+                            ForEach(group.rows) { result in
+                                Hairline()
+                                SuggestionRow(model: model, result: result, explore: explore)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Space.inset)
+            }
         }
     }
 
@@ -239,165 +265,31 @@ struct HomebrewView: View {
     }
 }
 
-// MARK: Git worktrees
+/// Everything one developer tool keeps, whatever kind of cleanup it is.
+struct ToolGroup: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    let rows: [ScanResult]
 
-/// A repository's worktrees, each checked with Git before it can be
-/// removed. The list shows as soon as Git lists it; checks run a few at a
-/// time and can be cancelled.
-struct WorktreesView: View {
-    @Bindable var model: AppModel
-    @State private var tools = DeveloperToolsModel.shared
-    @State private var pending: GitWorktree?
-    /// The running build-folder search, so it can be cancelled.
-    @State private var cleaning: (tree: GitWorktree, task: Task<Void, Never>)?
-
-    var body: some View {
-        ToolPage {
-            header
-            if cleaning != nil || tools.git.activity != nil || !tools.git.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let cleaning {
-                        ToolActivityLine(activity: "Finding build folders in \(cleaning.tree.label)…", canCancel: true) {
-                            cleaning.task.cancel()
-                        }
-                    } else if let activity = tools.git.activity {
-                        ToolActivityLine(activity: activity, canCancel: tools.git.canCancel, cancel: { tools.cancelGit() })
-                    }
-                    ToolOutcomeLine(message: tools.git.message, failure: tools.git.failure, dismiss: { tools.reportGit() })
-                }
-                .transition(.opacity)
-            }
-            content
-        }
-        .animation(Motion.animation(Motion.state), value: tools.git)
-        .task {
-            // The last repository lists at once; the index search runs alongside.
-            if !tools.repository.isEmpty && !tools.worktreesLoaded {
-                let path = tools.repository
-                Task { await tools.loadWorktrees(path) }
-            }
-            if !tools.discovered { await tools.discover() }
-        }
-        .confirmationDialog("Remove this worktree permanently?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                            titleVisibility: .visible, presenting: pending) { tree in
-            Button("Remove Worktree", role: .destructive) { tools.removeWorktree(tree) }
-        } message: { tree in
-            Text("\(Paths.display(tree.path))\n\nGit checks the working copy again just before removing it. Its branch \(tree.branch == nil ? "" : "(\(tree.label)) ")stays. This doesn't use the Trash.")
-        }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                if tools.repositories.isEmpty {
-                    Text(tools.repository.isEmpty ? "No repository chosen" : Paths.display(tools.repository))
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                } else {
-                    Picker("Repository", selection: Binding(get: { tools.repository },
-                                                            set: { path in Task { await tools.loadWorktrees(path) } })) {
-                        if tools.repository.isEmpty || !tools.repositories.contains(tools.repository) {
-                            Text(tools.repository.isEmpty ? "Choose a repository" : Paths.display(tools.repository)).tag(tools.repository)
-                        }
-                        ForEach(tools.repositories, id: \.self) { Text(Paths.display($0)).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 420)
-                    .accessibilityLabel("Repository")
-                }
-                Spacer(minLength: 8)
-                Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .help("Read the worktrees again and recheck them")
-                    .accessibilityLabel("Refresh Worktrees")
-                Button("Find Repositories", systemImage: "magnifyingglass") { Task { await tools.discover() } }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .help("Find repositories in the disk index")
-                    .accessibilityLabel("Find Repositories in the Disk Index")
-                Button("Add Repository…", systemImage: "folder.badge.plus", action: choose)
-                    .buttonStyle(.glass)
-            }
-            Text("Pick any repository or worktree on disk. Removal uses Git and is permanent; worktrees with changes, untracked or locked files, or ignored files that aren't build output, stay protected.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        if tools.worktrees.isEmpty {
-            if tools.isReadingWorktrees || (!tools.discovered && tools.repository.isEmpty) {
-                ChartSection(title: tools.repository.isEmpty ? "Finding repositories" : "Reading worktrees", padded: false) {
-                    SkeletonRows(count: 4).padding(.horizontal, Theme.Space.inset)
-                }
-            } else if tools.repository.isEmpty {
-                EmptyChart(symbol: "point.3.connected.trianglepath.dotted", title: "Choose a Git repository",
-                           message: "Add a folder, including one outside your home folder. Repositories in the disk index show up here on their own.") {
-                    Button("Add Repository…", action: choose).buttonStyle(.ink)
-                }
-            } else {
-                EmptyChart(symbol: "point.3.connected.trianglepath.dotted", title: "No worktrees to show",
-                           message: "Git didn't list any worktrees for this folder. Choose another repository, or refresh if it just changed.") {
-                    Button("Refresh", action: refresh).buttonStyle(.glass)
-                }
-            }
-        } else {
-            ChartSection(title: (tools.repository as NSString).lastPathComponent,
-                         note: "\(tools.worktrees.count) \(tools.worktrees.count == 1 ? "worktree" : "worktrees") · \(Paths.display(tools.repository))",
-                         padded: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(tools.worktrees) { tree in
-                        if tree.id != tools.worktrees.first?.id { ToolHairline().padding(.leading, Theme.Space.inset + 32) }
-                        WorktreeRow(tree: tree, state: tools.state(of: tree),
-                                    isFindingBuildFiles: cleaning != nil, isBusy: model.isBusyWithUserWork,
-                                    clean: { startCleaning(tree) }, remove: { pending = tree })
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)),
-                                                    removal: .opacity.animation(Motion.animation(Motion.exit))))
-                    }
-                }
-                .padding(.vertical, 4)
-                .animation(Motion.animation(Motion.layout), value: tools.worktrees.map(\.id))
+    /// Largest first; what belongs to no known tool comes together last.
+    /// Homebrew has its own part of the screen.
+    static func make(_ results: [ScanResult]) -> [ToolGroup] {
+        let tools: Set<String> = ["xcode-sim", "android", "docker", "ai-models", "claude", "codex", "cursor", "t3code", "grok", "agentharness"]
+        var groups: [String: (title: String, symbol: String, rows: [ScanResult])] = [:]
+        for result in results where !result.target.path.hasPrefix("/opt/homebrew") {
+            if let family = CleanerGroup.family(for: result), tools.contains(family.id) {
+                groups[family.id, default: (family.title, family.symbol, [])].rows.append(result)
+            } else if result.target.category == .developer {
+                groups["other", default: ("Languages and other tools", "wrench.and.screwdriver", [])].rows.append(result)
             }
         }
-    }
-
-    private func refresh() {
-        Task { if tools.repository.isEmpty { await tools.discover() } else { await tools.loadWorktrees(tools.repository) } }
-    }
-
-    private func startCleaning(_ tree: GitWorktree) {
-        guard cleaning == nil else { return }
-        let task = Task { await cleanBuildFiles(tree) }
-        cleaning = (tree, task)
-    }
-
-    private func cleanBuildFiles(_ tree: GitWorktree) async {
-        defer { cleaning = nil }
-        tools.reportGit()
-        do {
-            let folders = try await GitWorktrees.buildFoldersAsync(tree)
-            try Task.checkCancellation()
-            if folders.isEmpty {
-                tools.reportGit(message: "No ignored build folders Ballast recognizes in \(tree.label). Explorer shows everything else in it.")
-            } else {
-                await model.add(urls: folders)
-                tools.reportGit(message: "Added \(folders.count) build \(folders.count == 1 ? "folder" : "folders") to Cleanup. Review them, then press Clean Up. The worktree and its source files stay.")
-            }
-        } catch is CancellationError {
-            tools.reportGit(message: "Stopped looking for build folders. Nothing was added.")
-        } catch {
-            tools.reportGit(failure: "Couldn't look for build folders: \(error.localizedDescription)")
+        return groups.map { id, group in
+            ToolGroup(id: id, title: group.title, symbol: group.symbol, rows: group.rows.sorted { $0.bytes > $1.bytes })
+        }.sorted { a, b in
+            if (a.id == "other") != (b.id == "other") { return b.id == "other" }
+            let (x, y) = (Reclaim.total(a.rows.map(\.reclaim)).most, Reclaim.total(b.rows.map(\.reclaim)).most)
+            return x == y ? a.id < b.id : x > y
         }
-    }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.prompt = "Inspect Worktrees"
-        if panel.runModal() == .OK, let url = panel.url { Task { await tools.loadWorktrees(url.path, addedByUser: true) } }
     }
 }

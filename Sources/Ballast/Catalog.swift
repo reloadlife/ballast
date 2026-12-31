@@ -151,6 +151,10 @@ struct ScanResult: Identifiable, Sendable {
             ?? Reclaim(atLeast: nil, upTo: bytes)
     }
 
+    /// May be picked together with others in one press. Never the Trash:
+    /// emptying it can't be undone, so it always takes its own decision.
+    var isBulkSelectable: Bool { target.category.isReclaimable && target.action != .emptyTrash }
+
     /// Takes the latest measurement. A tool's own figure stays.
     mutating func takeMeasurement(from store: UnsharedStore = .shared) {
         guard let action = target.action, case .all = action.reach else { return }

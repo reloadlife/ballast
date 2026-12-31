@@ -195,6 +195,28 @@ struct CleanupRow: View {
     }
 }
 
+/// A `CleanupRow` for something Ballast found, wired to the plan.
+struct SuggestionRow: View {
+    let model: AppModel
+    let result: ScanResult
+    var canTick = true
+    var explanation: KnowledgeExplanation?
+    let explore: (String) -> Void
+
+    var body: some View {
+        let path = result.target.path
+        let item = model.listItem(for: result)
+        let ticks = canTick && item != nil && item?.safety.level != .blocked
+        CleanupRow(name: result.target.name, path: path, bytes: result.bytes, reclaim: result.reclaim, item: item,
+                   tick: ticks ? model.tick(result) : nil,
+                   covered: !model.isPlanned(path) && model.isPlannedOrCovered(path),
+                   explanation: explanation,
+                   newest: result.kind != nil || result.target.category == .stale ? result.newest : nil,
+                   command: result.target.hint,
+                   actions: CleanupRowActions(quit: { model.quit($0, toClean: [result]) }, explore: { explore(path) }))
+    }
+}
+
 /// Rows of one app, tool or kind folded into one, or a big folder over
 /// its parts. Opens in place.
 struct CleanupFold<Rows: View>: View {
@@ -284,34 +306,7 @@ struct CleanupFold<Rows: View>: View {
 /// Groups related multi-item cleaner suggestions (Telegram, Claude, T3 Code,
 /// Photos, Codex, Cursor, AgentHarness, Xcode, Android, AI Models, Docker)
 /// so the Cleanup page stays short.
-struct CleanerGroup: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let symbol: String
-    let rows: [ScanResult]
-    let bytes: Int64
-
-    /// One row in a category section: either a single suggestion or a
-    /// collapsible group of 2+ related suggestions.
-    enum Entry: Identifiable {
-        case single(ScanResult)
-        case group(CleanerGroup)
-
-        var id: String {
-            switch self {
-            case .single(let r): r.id
-            case .group(let g): "group:" + g.id
-            }
-        }
-
-        var bytes: Int64 {
-            switch self {
-            case .single(let r): r.reclaim.most
-            case .group(let g): g.bytes
-            }
-        }
-    }
-
+enum CleanerGroup {
     static func family(for result: ScanResult) -> (id: String, title: String, symbol: String)? {
         let name = result.target.name
         let path = result.target.path
@@ -344,7 +339,8 @@ struct CleanerGroup: Identifiable, Sendable {
             || name.hasPrefix("MLX model:") {
             return ("ai-models", "Local AI Models", "brain")
         }
-        if name.hasPrefix("Xcode archive:") || name.hasPrefix("Erase simulator:") || name.contains("Simulator") {
+        if name.hasPrefix("Xcode archive:") || name.hasPrefix("Erase simulator:") || name.contains("Simulator")
+            || path.contains("/Developer/Xcode/") {
             return ("xcode-sim", "Xcode & Simulators", "hammer")
         }
         if name.hasPrefix("Unused Android") || name.hasPrefix("Older Android") || name.hasPrefix("Android ") {
@@ -360,33 +356,6 @@ struct CleanerGroup: Identifiable, Sendable {
             return ("recordings", "Screen Recordings", "video")
         }
         return nil
-    }
-
-    /// Collapses families with 2+ items into expandable groups, sorted largest first.
-    static func entries(from rows: [ScanResult]) -> [Entry] {
-        var buckets: [String: (title: String, symbol: String, rows: [ScanResult])] = [:]
-        var singles: [ScanResult] = []
-        for row in rows {
-            if let fam = family(for: row) {
-                var bucket = buckets[fam.id] ?? (fam.title, fam.symbol, [])
-                bucket.rows.append(row)
-                buckets[fam.id] = bucket
-            } else {
-                singles.append(row)
-            }
-        }
-        var result: [Entry] = singles.map { .single($0) }
-        for (id, bucket) in buckets {
-            if bucket.rows.count >= 2 {
-                let sorted = bucket.rows.sorted { $0.reclaim.most > $1.reclaim.most }
-                let total = Reclaim.total(sorted.map(\.reclaim)).most
-                result.append(.group(CleanerGroup(id: id, title: bucket.title, symbol: bucket.symbol,
-                                                 rows: sorted, bytes: total)))
-            } else if let only = bucket.rows.first {
-                result.append(.single(only))
-            }
-        }
-        return result.sorted { $0.bytes > $1.bytes }
     }
 }
 
