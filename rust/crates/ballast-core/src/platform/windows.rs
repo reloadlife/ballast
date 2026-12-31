@@ -1,6 +1,7 @@
 use std::os::windows::ffi::OsStrExt;
 
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::TOKEN_QUERY;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
 };
@@ -10,9 +11,29 @@ use windows_sys::Win32::System::Ioctl::{
     StorageDeviceSeekPenaltyProperty,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass, SetThreadPriority,
-    THREAD_MODE_BACKGROUND_BEGIN,
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass,
+    SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
 };
+use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
+
+pub(super) fn home_from_user_database() -> Option<String> {
+    let mut token = std::ptr::null_mut();
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    // SAFETY: the token is closed right after its only use, and `length` is
+    // the buffer's. It counts the ending zero.
+    let found = unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let found = GetUserProfileDirectoryW(token, path.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(token);
+        found
+    };
+    let path = path.get(..(length as usize).checked_sub(1)?)?;
+    found.then(|| String::from_utf16(path).ok()).flatten().filter(|p| !p.is_empty())
+}
 
 fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
@@ -76,6 +97,28 @@ pub(super) fn rename_without_replacing(from: &std::path::Path, to: &std::path::P
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
+    }
+}
+
+pub(super) fn local_offset(time: i64) -> i64 {
+    // 100 ns steps since 1601.
+    const STEPS: i64 = 10_000_000;
+    let steps = (time + 11_644_473_600).max(0) * STEPS;
+    let utc = FILETIME { dwLowDateTime: steps as u32, dwHighDateTime: (steps >> 32) as u32 };
+    // SAFETY: all of them are plain data and outlive the calls; no time zone
+    // means the current one.
+    unsafe {
+        let (mut day, mut local_day, mut local) =
+            (std::mem::zeroed(), std::mem::zeroed(), std::mem::zeroed::<FILETIME>());
+        let ok = FileTimeToSystemTime(&utc, &mut day) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &day, &mut local_day) != 0
+            && SystemTimeToFileTime(&local_day, &mut local) != 0;
+        if !ok {
+            return 0;
+        }
+        let local = (local.dwHighDateTime as i64) << 32 | local.dwLowDateTime as i64;
+        // The day has whole milliseconds; `time` whole seconds.
+        (local - steps) / STEPS
     }
 }
 

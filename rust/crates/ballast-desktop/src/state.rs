@@ -6,23 +6,26 @@ use std::time::Duration;
 
 use ballast_core::catalog::Catalog;
 use ballast_core::cleaner::PlanItem;
+use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::format;
+use ballast_core::health;
 use ballast_core::preferences::Preferences;
 use ballast_core::scan::ScanStatus;
 use ballast_core::status::Status;
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
-use ballast_core::{Error, Result};
+use ballast_core::volumes::MountedVolume;
+use ballast_core::{Error, Result, paths};
 use futures_channel::mpsc;
-use gpui::{Context, EventEmitter};
+use gpui::{Context, EventEmitter, Task};
 
 use crate::logic::cleanup::{Filter, Ticks, View};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
-use crate::logic::findings::{self, Action, Finding};
+use crate::logic::findings;
 use crate::logic::saved::Saved;
 use crate::logic::text::{TRASH, plural};
-use crate::pages::{PageId, cleanup, explorer};
+use crate::pages::{PageId, cleanup, explorer, growth, health as health_page, pages, performance};
 
 /// Work a person started. Only one runs at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,36 @@ pub enum Work {
     Scan,
     Clean,
     PutBack,
+    /// Something long that only reads.
+    Read,
+    /// Something another tool changes, such as Homebrew.
+    Change,
 }
+
+/// What a piece of work says while it goes on.
+#[derive(Debug, Clone, Default)]
+pub struct Progress {
+    pub title: String,
+    pub detail: String,
+    pub fraction: Option<f32>,
+}
+
+impl Progress {
+    /// `used` is how much a scan of the whole disk will find, when known.
+    fn of(status: ScanStatus, used: Option<i64>) -> Self {
+        let Some(walk) = status.walk else { return Self { title: status.title, ..Self::default() } };
+        let folders = format::count(walk.dirs as i64);
+        Self {
+            title: status.title,
+            detail: format!("{folders} folders · {}", format::bytes(walk.bytes)),
+            // The disk holds more than a walk can see, so it never quite
+            // gets there by itself.
+            fraction: used.filter(|u| *u > 0).map(|u| (walk.bytes as f32 / u as f32).min(0.98)),
+        }
+    }
+}
+
+type Report<'a> = &'a (dyn Fn(Progress) + Sync);
 
 pub struct Job {
     pub work: Work,
@@ -91,8 +123,14 @@ pub struct Ballast {
     pub chosen: Arc<Vec<PlanItem>>,
     /// Worked out when the figures change, not on every redraw.
     pub findings: Vec<Finding>,
-    /// Added from the Explorer.
+    pub put_off: usize,
+    pub health: Option<Arc<health::Report>>,
+    /// Known vulnerabilities in installed packages, from the last check.
+    pub vulnerabilities: usize,
+    /// Added from the Explorer, a drive or Home.
     pub picked: Vec<PlanItem>,
+    /// The drives those were found on, as they were then.
+    picked_on: Vec<MountedVolume>,
     pub permanently: bool,
     pub report: Option<CleanReport>,
     pub put_back: Option<PutBack>,
@@ -103,6 +141,10 @@ pub struct Ballast {
     pub show_large_files: bool,
     /// The page whose search field should get the keyboard.
     pub find: Option<PageId>,
+    /// The open page, and whether the window is in front: what a page that
+    /// watches something goes by.
+    pub current: PageId,
+    pub is_active: bool,
     /// Shows a question over the page.
     pub on_question: Option<AskFn>,
 }
@@ -136,7 +178,11 @@ impl Ballast {
             ticks: Ticks::default(),
             chosen: Arc::default(),
             findings: Vec::new(),
+            put_off: 0,
+            health: None,
+            vulnerabilities: 0,
             picked: Vec::new(),
+            picked_on: Vec::new(),
             permanently: false,
             report: None,
             put_back: None,
@@ -144,12 +190,15 @@ impl Ballast {
             explore: None,
             show_large_files: false,
             find: None,
+            current: pages()[0].id,
+            is_active: true,
             on_question: None,
         };
         model.read_preferences();
         if model.has_index {
             model.reload(false, cx);
         }
+        model.check_health(cx);
         model
     }
 
@@ -203,12 +252,54 @@ impl Ballast {
         .detach();
     }
 
+    /// Starts something that takes a while, unless something else is going
+    /// on. `done` hears how it went, also when it was stopped.
+    pub fn begin<T: Send + 'static>(
+        &mut self,
+        work: Work,
+        title: &str,
+        cancel: Option<CancelFlag>,
+        cx: &mut Context<Self>,
+        task: impl FnOnce(Report) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        if self.job.is_some() {
+            return;
+        }
+        self.error = None;
+        self.job = Some(Job {
+            work,
+            title: title.to_owned(),
+            detail: String::new(),
+            fraction: None,
+            items: Arc::default(),
+            done: 0,
+            cancel,
+        });
+        self.run(
+            cx,
+            task,
+            |this, progress: Progress| {
+                let Some(job) = &mut this.job else { return };
+                (job.title, job.detail, job.fraction) = (progress.title, progress.detail, progress.fraction);
+            },
+            |this, result, cx| {
+                match result {
+                    Some(result) => done(this, result, cx),
+                    None => this.fail(None),
+                }
+                this.finish(cx);
+            },
+        );
+        cx.notify();
+    }
+
     fn finish(&mut self, cx: &mut Context<Self>) {
         self.job = None;
         cx.emit(Event::Idle);
     }
 
-    fn fail(&mut self, error: Option<Error>) {
+    pub fn fail(&mut self, error: Option<Error>) {
         match error {
             Some(Error::Cancelled) => {}
             Some(error) => self.error = Some(error.to_string()),
@@ -220,9 +311,9 @@ impl Ballast {
         }
     }
 
-    /// Cleaning and putting back: closing the window waits for these.
+    /// Closing the window waits for these.
     pub fn is_changing_files(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.work != Work::Scan)
+        self.job.as_ref().is_some_and(|j| !matches!(j.work, Work::Scan | Work::Read))
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -298,38 +389,115 @@ impl Ballast {
 
     fn find_what_to_do(&mut self) {
         let Some(loaded) = &self.loaded else { return };
-        self.findings = findings::all(&findings::Input {
-            free: loaded.status.free_bytes,
-            total: loaded.status.total_bytes,
-            low_space: self.preferences.low_space_alert.then(|| self.preferences.low_space_threshold()),
-            trash: loaded.trash,
-            scanned_at: loaded.status.scanned_at,
-            list: &loaded.list,
-            catalog: Catalog::current(),
-        });
+        let mut inputs = loaded.inputs.clone();
+        (inputs.free, inputs.total) = (loaded.status.free_bytes, loaded.status.total_bytes);
+        inputs.low_space = if self.preferences.low_space_alert { self.preferences.low_space_threshold() } else { 0 };
+        inputs.health = self.health.as_deref().cloned();
+        inputs.vulnerabilities = self.vulnerabilities;
+        (self.findings, self.put_off) = findings::shown(&inputs, &Dismissals::load(), unix_now());
     }
 
-    pub fn act(&mut self, action: Action, cx: &mut Context<Self>) {
+    /// Asks the system about its drives and its security, in the background.
+    pub fn check_health(&mut self, cx: &mut Context<Self>) {
+        let low_space = self.preferences.low_space_threshold();
+        let work = cx.background_executor().spawn(async move { health::local(low_space, &CancelFlag::new()) });
+        cx.spawn(async move |this, cx| {
+            let report = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.health = Some(Arc::new(report));
+                this.find_what_to_do();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn found_vulnerabilities(&mut self, count: usize) {
+        self.vulnerabilities = count;
+        self.find_what_to_do();
+    }
+
+    pub fn act(&mut self, action: &Action, cx: &mut Context<Self>) {
         match action {
-            Action::ReviewSafe => {
+            Action::ReviewReady => {
                 self.view = View { filter: Filter::Ready, ..View::default() };
                 self.tick_safe(cx);
                 cx.emit(Event::Go(cleanup::PAGE.id));
             }
-            Action::ReviewWaiting | Action::ReviewYourCall => {
-                let filter = if action == Action::ReviewWaiting { Filter::QuitFirst } else { Filter::YourCall };
-                self.view = View { filter, ..View::default() };
+            Action::ReviewWaiting => {
+                self.view = View { filter: Filter::QuitFirst, ..View::default() };
                 cx.emit(Event::Go(cleanup::PAGE.id));
             }
             Action::EmptyTrash => self.ask_to_empty_trash(cx),
-            Action::LargeFiles => {
+            Action::LargestFiles => {
                 self.show_large_files = true;
                 self.explore = Some((DiskId::Startup, Place::Top));
                 cx.emit(Event::Go(explorer::PAGE.id));
             }
-            Action::Scan => self.scan(DiskId::Startup, cx),
+            Action::Installers => self.look_through("Looking for installers", None, cx, engine::installers),
+            Action::Growth => cx.emit(Event::Go(growth::PAGE.id)),
+            Action::HealthChecks => cx.emit(Event::Go(health_page::PAGE.id)),
+            Action::Activity => cx.emit(Event::Go(performance::PAGE.id)),
+            Action::AdminScan => self.scan_locked(cx),
+            // Never offered here.
+            Action::StartApp(_) | Action::UnusedApps | Action::FullDiskAccess | Action::RescanLocked => {}
         }
         cx.notify();
+    }
+
+    /// Adds what `find` finds to Clean Up, unticked, for a person to look at.
+    pub fn look_through(
+        &mut self,
+        title: &str,
+        drive: Option<MountedVolume>,
+        cx: &mut Context<Self>,
+        find: impl FnOnce() -> Result<Vec<PlanItem>> + Send + 'static,
+    ) {
+        self.begin(
+            Work::Read,
+            title,
+            None,
+            cx,
+            move |_| find(),
+            move |this, found, cx| match found {
+                Ok(found) if found.is_empty() => {
+                    this.error = Some("There's nothing to clean there any more.".into());
+                }
+                Ok(found) => {
+                    drive.into_iter().for_each(|drive| this.pick_on(drive));
+                    for item in found {
+                        let is_listed =
+                            this.list().iter().map(|s| &s.item).chain(&this.picked).any(|i| i.path == item.path);
+                        if !is_listed {
+                            this.picked.push(item);
+                        }
+                    }
+                    this.view = View::default();
+                    (this.report, this.put_back) = (None, None);
+                    this.choose();
+                    cx.emit(Event::Go(cleanup::PAGE.id));
+                }
+                Err(error) => this.fail(Some(error)),
+            },
+        );
+    }
+
+    fn scan_locked(&mut self, cx: &mut Context<Self>) {
+        let cancel = CancelFlag::new();
+        self.begin(
+            Work::Scan,
+            "Waiting for the administrator's password",
+            Some(cancel.clone()),
+            cx,
+            move |report| engine::scan_locked(&|status| report(Progress::of(status, None)), cancel),
+            |this, result, cx| {
+                match result {
+                    Ok(loaded) => this.take(loaded),
+                    Err(error) => this.fail(Some(error)),
+                }
+                cx.emit(Event::IndexChanged);
+            },
+        );
     }
 
     pub fn explore(&mut self, disk: DiskId, place: Place, cx: &mut Context<Self>) {
@@ -340,8 +508,11 @@ impl Ballast {
     }
 
     pub fn dismiss(&mut self, finding: &Finding, cx: &mut Context<Self>) {
-        self.saved.dismissed.dismiss(finding, unix_now());
-        self.save(cx);
+        if let Err(error) = Dismissals::save(finding, unix_now()) {
+            self.error = Some(format!("This couldn't be saved: {error}"));
+        }
+        self.find_what_to_do();
+        cx.notify();
     }
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
@@ -351,26 +522,28 @@ impl Ballast {
         cx.notify();
     }
 
-    pub fn change_preferences(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
-        match engine::change_preferences(change) {
+    pub fn change_preferences(
+        &mut self,
+        change: impl FnOnce(&mut Preferences) -> Result<()>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let result = Preferences::change(change).and_then(|_| Preferences::load());
+        match result {
             Ok(preferences) => {
                 (self.preferences, self.settings_error) = (preferences, None);
                 self.find_what_to_do();
                 // Protecting a folder changes verdicts right away.
                 self.reload(false, cx);
+                cx.notify();
+                Ok(())
             }
-            Err(error) => self.error = Some(format!("The settings couldn't be saved: {error}")),
+            Err(error) => Err(error),
         }
-        cx.notify();
     }
 
     // MARK: Scanning
 
     pub fn scan(&mut self, disk: DiskId, cx: &mut Context<Self>) {
-        if self.job.is_some() {
-            return;
-        }
-        self.error = None;
         let used = match &disk {
             DiskId::Startup => ballast_core::status::capacity().map(|c| c.total - c.free),
             DiskId::Drive(id) => {
@@ -378,48 +551,25 @@ impl Ballast {
                 drives.filter(|d| d.id == *id).find_map(|d| Some(d.total - d.free?))
             }
         };
-        let cancel = CancelFlag::new();
-        self.job = Some(Job {
-            work: Work::Scan,
-            title: "Scanning".into(),
-            detail: String::new(),
-            fraction: None,
-            items: Arc::default(),
-            done: 0,
-            cancel: Some(cancel.clone()),
-        });
-        let on_drive = disk != DiskId::Startup;
-        self.run(
+        let (cancel, on_drive) = (CancelFlag::new(), disk != DiskId::Startup);
+        self.begin(
+            Work::Scan,
+            "Scanning",
+            Some(cancel.clone()),
             cx,
-            move |report: &(dyn Fn(ScanStatus) + Sync)| engine::scan(&disk, report, cancel),
-            move |this, status| {
-                let Some(job) = &mut this.job else { return };
-                job.title = status.title;
-                let Some(walk) = status.walk else {
-                    (job.detail, job.fraction) = (String::new(), None);
-                    return;
-                };
-                let folders = format::count(walk.dirs as i64);
-                job.detail = format!("{folders} folders · {}", format::bytes(walk.bytes));
-                // The disk holds more than a walk can see, so it never quite
-                // gets there by itself.
-                job.fraction = used.filter(|u| *u > 0).map(|u| (walk.bytes as f32 / u as f32).min(0.98));
-            },
+            move |report| engine::scan(&disk, &|status| report(Progress::of(status, used)), cancel),
             move |this, result, cx| {
                 match result {
-                    Some(Ok(Some(loaded))) => this.take(loaded),
-                    Some(Ok(None)) => {}
-                    Some(Err(error)) => this.fail(Some(error)),
-                    None => this.fail(None),
+                    Ok(Some(loaded)) => this.take(loaded),
+                    Ok(None) => {}
+                    Err(error) => this.fail(Some(error)),
                 }
                 if on_drive {
                     this.load_drives(cx);
                 }
                 cx.emit(Event::IndexChanged);
-                this.finish(cx);
             },
         );
-        cx.notify();
     }
 
     pub fn load_drives(&mut self, cx: &mut Context<Self>) {
@@ -469,14 +619,29 @@ impl Ballast {
 
     /// Adds something found in the Explorer to Clean Up, ticked: choosing it
     /// was the look it needed. What's on the list already is only ticked.
-    pub fn pick(&mut self, item: PlanItem, cx: &mut Context<Self>) {
+    pub fn pick(&mut self, item: PlanItem, disk: &DiskId, cx: &mut Context<Self>) {
         let listed = self.list().iter().any(|s| s.item.path == item.path);
         self.ticks.set(&item, true);
         if !listed && self.ticks.has(&item) && !self.picked.iter().any(|p| p.path == item.path) {
+            self.volume(disk).into_iter().for_each(|drive| self.pick_on(drive));
             self.picked.push(item);
         }
         self.choose();
         cx.notify();
+    }
+
+    fn pick_on(&mut self, drive: MountedVolume) {
+        if self.picked_on.iter().any(|d| d.path == drive.path && d.id != drive.id) {
+            // Those were on another drive that was connected there.
+            self.picked.retain(|item| !paths::is_inside(&item.path, &drive.path));
+        }
+        self.picked_on.retain(|d| d.path != drive.path);
+        self.picked_on.push(drive);
+    }
+
+    fn volume(&self, disk: &DiskId) -> Option<MountedVolume> {
+        let DiskId::Drive(id) = disk else { return None };
+        self.drives.as_ref()?.disks.iter().find(|d| d.id == *id)?.mounted.clone()
     }
 
     pub fn unpick(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -484,6 +649,12 @@ impl Ballast {
             let item = self.picked.remove(at);
             self.ticks.set(&item, false);
         }
+        self.choose();
+        cx.notify();
+    }
+
+    pub fn unpick_all(&mut self, cx: &mut Context<Self>) {
+        std::mem::take(&mut self.picked).iter().for_each(|item| self.ticks.set(item, false));
         self.choose();
         cx.notify();
     }
@@ -520,10 +691,7 @@ impl Ballast {
                 text,
                 confirm: consequences.confirm(),
                 is_irreversible: consequences.is_irreversible(),
-                action: Box::new(move |this, cx| {
-                    cx.emit(Event::Go(cleanup::PAGE.id));
-                    this.clean(items, permanently, cx);
-                }),
+                action: Box::new(move |this, cx| this.clean(items, permanently, cx)),
             },
             cx,
         );
@@ -536,57 +704,69 @@ impl Ballast {
     }
 
     fn clean(&mut self, items: Vec<PlanItem>, permanently: bool, cx: &mut Context<Self>) {
+        let (list, drives) = (items.clone(), self.picked_on.clone());
+        self.remove(items, cx, move |cancel, done| engine::clean(&list, drives, permanently, cancel, done));
+    }
+
+    /// Runs a removal a person has confirmed, on the Clean Up page.
+    pub fn remove(
+        &mut self,
+        items: Vec<PlanItem>,
+        cx: &mut Context<Self>,
+        task: impl FnOnce(CancelFlag, &(dyn Fn(usize) + Sync)) -> Result<CleanReport> + Send + 'static,
+    ) {
         if self.job.is_some() {
             return;
         }
         (self.report, self.put_back, self.error) = (None, None, None);
-        let (items, cancel) = (Arc::new(items), CancelFlag::new());
+        let (count, cancel) = (items.len(), CancelFlag::new());
         self.job = Some(Job {
             work: Work::Clean,
             title: "Cleaning".into(),
             detail: String::new(),
             fraction: Some(0.0),
-            items: items.clone(),
+            items: Arc::new(items),
             done: 0,
             cancel: Some(cancel.clone()),
         });
-        let count = items.len();
+        cx.emit(Event::Go(cleanup::PAGE.id));
         self.run(
             cx,
-            move |report| {
-                let result = engine::clean(&items, permanently, cancel, report);
-                (result, engine::reload())
-            },
-            move |this, done| {
-                let Some(job) = &mut this.job else { return };
-                (job.done, job.fraction) = (done, Some(done as f32 / count as f32));
-                if done == count {
-                    job.title = "Measuring the space freed".into();
-                    (job.fraction, job.cancel) = (None, None);
-                }
-            },
-            |this, result, cx| {
-                match result {
-                    Some((report, loaded)) => {
-                        match report {
-                            Ok(report) => this.took(report),
-                            Err(error) => this.fail(Some(error)),
-                        }
-                        // Without an index (only the Trash was emptied)
-                        // there's nothing to read again.
-                        if let Ok(loaded) = loaded {
-                            this.take(loaded);
-                        }
-                    }
-                    None => this.fail(None),
-                }
-                // Deleting for good is chosen anew each time.
-                this.permanently = false;
-                cx.emit(Event::IndexChanged);
-                this.finish(cx);
-            },
+            move |report| (task(cancel, report), engine::reload()),
+            move |this, done| this.advance(done, count),
+            |this, result, cx| this.cleaned(result, cx),
         );
         cx.notify();
+    }
+
+    fn advance(&mut self, done: usize, count: usize) {
+        let Some(job) = &mut self.job else { return };
+        (job.done, job.fraction) = (done, Some(done as f32 / count as f32));
+        if done == count {
+            job.title = "Measuring the space freed".into();
+            (job.fraction, job.cancel) = (None, None);
+        }
+    }
+
+    fn cleaned(&mut self, result: Option<(Result<CleanReport>, Result<Loaded>)>, cx: &mut Context<Self>) {
+        match result {
+            Some((report, loaded)) => {
+                match report {
+                    Ok(report) => self.took(report),
+                    Err(error) => self.fail(Some(error)),
+                }
+                // Without an index (only the Trash was emptied) there's
+                // nothing to read again.
+                if let Ok(loaded) = loaded {
+                    self.take(loaded);
+                }
+            }
+            None => self.fail(None),
+        }
+        // Deleting for good is chosen anew each time.
+        self.permanently = false;
+        cx.emit(Event::IndexChanged);
+        self.finish(cx);
     }
 
     fn took(&mut self, report: CleanReport) {
@@ -644,6 +824,19 @@ impl Ballast {
         (self.report, self.put_back) = (None, None);
         cx.notify();
     }
+}
+
+/// Reads something short for a page. Dropping the task forgets the answer.
+pub fn read<T: Send + 'static, V: 'static>(
+    cx: &mut Context<V>,
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+) -> Task<()> {
+    let work = cx.background_executor().spawn(async move { work() });
+    cx.spawn(async move |this, cx| {
+        let result = work.await;
+        let _ = this.update(cx, |this, cx| done(this, result, cx));
+    })
 }
 
 /// How Put Back went, in one line.

@@ -5,14 +5,18 @@ use crate::index;
 use crate::scan::{IndexTarget, Job, full_scan};
 
 /// A disk of its own: a home folder that's scanned for real.
-struct Disk {
+pub(crate) struct Disk {
     _dir: tempfile::TempDir,
-    root: String,
+    pub root: String,
 }
 
 impl Disk {
-    fn new(files: &[(&str, usize)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+    pub fn new(files: &[(&str, usize)]) -> Self {
+        // Not Linux's /tmp: macOS's rules read that as "/private/tmp".
+        let place = paths::from_native(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap() + "/../../target";
+        let place = if cfg!(target_os = "linux") { place.into() } else { std::env::temp_dir() };
+        std::fs::create_dir_all(&place).unwrap();
+        let dir = tempfile::Builder::new().prefix("ballast-test-").tempdir_in(place).unwrap();
         let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
         for (file, size) in files {
             let path = paths::join(&root, file);
@@ -22,7 +26,8 @@ impl Disk {
         Self { _dir: dir, root }
     }
 
-    fn reader(&self) -> Reader {
+    /// Scans it. Returns the index's path.
+    pub fn index(&self) -> String {
         let target = IndexTarget {
             index: paths::join(&self.root, "x.sqlite"),
             root: self.root.clone(),
@@ -31,8 +36,12 @@ impl Disk {
             excluded: Exclusions::default(),
         };
         full_scan(&target, &Job::default()).unwrap();
+        target.index
+    }
+
+    pub fn reader(&self) -> Reader {
         // Paths in it are real ones, whatever the system.
-        Reader::new(index::open_existing(&target.index).unwrap(), false)
+        Reader::new(index::open_existing(&self.index()).unwrap(), false)
     }
 
     fn list(&self, system: System) -> Vec<Suggestion> {
@@ -69,6 +78,23 @@ fn lists_known_places_and_build_folders_once() {
     let total: i64 = safe(&list, &Catalog::new(system, &disk.root)).iter().map(|s| s.item.bytes).sum();
     let expected = if row(".cache").is_some() { 8 } else { 6 } * MB as i64;
     assert!((expected..expected + MB as i64).contains(&total), "{total}");
+}
+
+/// Never "0 to clean" beside a list of safe things: unmeasured, it's the most
+/// they can give back.
+#[test]
+fn safe_items_always_add_up_to_something() {
+    let disk = Disk::new(&[("projects/app/package.json", 10), ("projects/app/node_modules/a", 3 * MB)]);
+    let mut list = disk.list(System::CURRENT);
+    let catalog = Catalog::new(System::CURRENT, &disk.root);
+    let build = paths::join(&disk.root, "projects/app/node_modules");
+    let safe = crate::status::safe_to_clean(&list, &catalog);
+    assert!(safe.certain() == 0 && safe.most() >= 3 * MB as i64, "{safe:?}");
+    assert!(safe.phrase().unwrap().starts_with("up to"));
+    let mut store = UnsharedStore::at(&paths::join(&disk.root, "unshared.json"));
+    store.set(2 * MB as i64, &build, &CleanAction::Remove, crate::sync::unix_now_f64());
+    store.attach(&mut list);
+    assert_eq!(crate::status::safe_to_clean(&list, &catalog).certain(), 2 * MB as i64);
 }
 
 #[test]

@@ -7,6 +7,8 @@
 #[cfg(not(target_os = "macos"))]
 mod app;
 #[cfg(not(target_os = "macos"))]
+mod background;
+#[cfg(not(target_os = "macos"))]
 mod logic;
 #[cfg(not(target_os = "macos"))]
 mod pages;
@@ -18,8 +20,12 @@ mod state;
 mod ui;
 
 #[cfg(not(target_os = "macos"))]
-fn main() {
+fn main() -> std::process::ExitCode {
+    if let Some(code) = background::run() {
+        return code.into();
+    }
     start::run();
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(target_os = "macos")]

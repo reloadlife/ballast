@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::Page;
-use crate::logic::engine::{DiskId, Place};
+use crate::logic::engine::{self, DiskId, Place};
 use crate::logic::text;
 use crate::state::{Ballast, Question};
 use crate::ui::{self, Button, hairline, icon, quiet, surface, theme};
@@ -57,6 +57,16 @@ impl Drives {
         let explore = Button::new(id("explore"), "Explore").on_click(cx.listener(move |this, _, _, cx| {
             this.model.update(cx, |model, cx| model.explore(opening.clone(), Place::Top, cx));
         }));
+        let (mounted, listed) = (disk.mounted.clone(), disk.id.clone());
+        let clean = Button::new(id("clean"), "Clean…")
+            .disabled(is_busy || !is_connected || disk.is_read_only)
+            .hint("Lists its build folders in Clean Up, with nothing ticked")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let id = listed.clone();
+                this.model.update(cx, |model, cx| {
+                    model.look_through("Looking for build folders", mounted.clone(), cx, move || engine::on_drive(&id));
+                });
+            }));
         let forget = Button::new(id("forget"), "Forget…")
             .disabled(is_busy)
             .hint("Deletes Ballast's index of this drive, and nothing on the drive")
@@ -98,7 +108,13 @@ impl Drives {
                             .child(div().h_full().rounded_full().bg(t.depth[3]).w(relative(used.clamp(0., 1.))))
                     })),
             )
-            .child(div().flex().gap_2().when(is_scanned, |this| this.child(forget).child(explore)).child(scan))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .when(is_scanned, |this| this.child(forget).child(clean).child(explore))
+                    .child(scan),
+            )
     }
 
     fn unsupported(&self, cx: &App) -> Option<impl IntoElement + use<>> {

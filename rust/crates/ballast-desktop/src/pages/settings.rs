@@ -1,7 +1,12 @@
 //! What's never cleaned, what isn't measured, and when to warn.
 
-use ballast_core::preferences::Preferences;
-use ballast_core::{format, paths};
+use std::collections::HashSet;
+
+use ballast_core::artifacts::ArtifactKind;
+use ballast_core::autoclean::{self, DAY_CHOICES, Rule, Run};
+use ballast_core::preferences::{FolderList, Preferences};
+use ballast_core::schedule::{self, Task};
+use ballast_core::{Result, dates, format, paths};
 use gpui::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement, PathPromptOptions,
     Render, ScrollHandle, Styled, Window, div, prelude::*, px,
@@ -10,9 +15,9 @@ use gpui::{
 use super::Page;
 use crate::logic::saved::Appearance;
 use crate::logic::text;
-use crate::state::Ballast;
+use crate::state::{Ballast, read};
 use crate::ui::input::{Field, FieldEvent};
-use crate::ui::{self, Button, Theme, hairline, icon, quiet, surface, switch, tabular, theme};
+use crate::ui::{self, Button, Theme, hairline, icon, quiet, section, surface, switch, tabular, theme};
 
 pub const PAGE: Page = Page {
     id: "settings",
@@ -24,21 +29,24 @@ pub const PAGE: Page = Page {
     open: |model, window, cx| AnyView::from(cx.new(|cx| Settings::new(model, window, cx))),
 };
 
-#[derive(Clone, Copy, PartialEq)]
-enum List {
-    Protected,
-    Excluded,
+fn key(list: FolderList) -> &'static str {
+    if list == FolderList::Protected { "protected" } else { "excluded" }
 }
 
-impl List {
-    fn of(self, preferences: &mut Preferences) -> &mut Vec<String> {
-        match self {
-            Self::Protected => &mut preferences.protected_folders,
-            Self::Excluded => &mut preferences.excluded_folders,
+/// The auto-clean rules, and what the system's scheduler runs.
+struct Background {
+    rules: std::result::Result<autoclean::Settings, String>,
+    checks_space: bool,
+    last: Option<Run>,
+}
+
+impl Background {
+    fn read() -> Self {
+        Self {
+            rules: autoclean::Settings::load().map_err(|e| e.to_string()),
+            checks_space: schedule::is_installed(Task::SpaceCheck),
+            last: Run::last(),
         }
-    }
-    fn key(self) -> &'static str {
-        if self == Self::Protected { "protected" } else { "excluded" }
     }
 }
 
@@ -47,14 +55,19 @@ struct Settings {
     protected: Entity<Field>,
     excluded: Entity<Field>,
     /// Why a typed folder wasn't added.
-    problem: Option<(List, String)>,
+    problem: Option<(FolderList, String)>,
+    /// None until it's read.
+    background: Option<Background>,
+    /// Rules for kinds of folders this disk doesn't have, too.
+    shows_all_kinds: bool,
+    reading: Option<gpui::Task<()>>,
     scroll: ScrollHandle,
 }
 
 impl Settings {
     fn new(model: Entity<Ballast>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        let field = |list: List, cx: &mut Context<Self>| {
+        let field = |list: FolderList, cx: &mut Context<Self>| {
             let field = cx.new(|cx| Field::new("Type or paste a folder", Some("folder"), cx));
             cx.subscribe(&field, move |this: &mut Self, _, event, cx| match event {
                 FieldEvent::Submitted => this.add_typed(list, cx),
@@ -63,15 +76,77 @@ impl Settings {
             .detach();
             field
         };
-        let (protected, excluded) = (field(List::Protected, cx), field(List::Excluded, cx));
-        Self { model, protected, excluded, problem: None, scroll: ScrollHandle::new() }
+        let (protected, excluded) = (field(FolderList::Protected, cx), field(FolderList::Excluded, cx));
+        let mut this = Self {
+            model,
+            protected,
+            excluded,
+            problem: None,
+            background: None,
+            shows_all_kinds: false,
+            reading: None,
+            scroll: ScrollHandle::new(),
+        };
+        this.read(cx);
+        this
     }
 
-    fn field(&self, list: List) -> &Entity<Field> {
-        if list == List::Protected { &self.protected } else { &self.excluded }
+    fn read(&mut self, cx: &mut Context<Self>) {
+        self.reading = Some(read(cx, Background::read, |this, background, cx| {
+            this.background = Some(background);
+            cx.notify();
+        }));
     }
 
-    fn add_typed(&mut self, list: List, cx: &mut Context<Self>) {
+    /// Tells the system's scheduler what was chosen, which can take a moment.
+    fn schedule(&mut self, task: Task, cx: &mut Context<Self>) {
+        let work = move || {
+            let result =
+                autoclean::Settings::load().and_then(|rules| schedule::sync(&rules, &Preferences::load()?, &[task]));
+            (result, Background::read())
+        };
+        self.reading = Some(read(cx, work, |this, (result, background), cx| {
+            this.background = Some(background);
+            if let Err(error) = result {
+                this.model.update(cx, |model, cx| {
+                    model.error = Some(format!("It's saved, but the system couldn't schedule it: {error}"));
+                    cx.notify();
+                });
+            }
+            cx.notify();
+        }));
+    }
+
+    fn change_rules(&mut self, change: impl FnOnce(&mut autoclean::Settings), cx: &mut Context<Self>) {
+        match autoclean::Settings::change(change) {
+            Ok(rules) => {
+                if let Some(background) = &mut self.background {
+                    background.rules = Ok(rules);
+                }
+                self.schedule(Task::AutoClean, cx);
+            }
+            Err(error) => self.model.update(cx, |model, cx| {
+                model.fail(Some(error));
+                cx.notify();
+            }),
+        }
+        cx.notify();
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Preferences) -> Result<()>, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            if let Err(error) = model.change_preferences(change, cx) {
+                model.fail(Some(error));
+                cx.notify();
+            }
+        });
+    }
+
+    fn field(&self, list: FolderList) -> &Entity<Field> {
+        if list == FolderList::Protected { &self.protected } else { &self.excluded }
+    }
+
+    fn add_typed(&mut self, list: FolderList, cx: &mut Context<Self>) {
         let typed = self.field(list).read(cx).text().trim().to_owned();
         if typed.is_empty() {
             return;
@@ -80,33 +155,23 @@ impl Settings {
             Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => format!("{}{rest}", paths::home()),
             _ => typed,
         };
-        // A name that isn't a folder would protect nothing without saying so.
-        if !paths::native(&paths::normalize_separators(&path)).is_dir() {
-            self.problem = Some((list, format!("There's no folder at {path}.")));
-            return cx.notify();
+        if self.add(list, vec![paths::normalize_separators(&path).into_owned()], cx) {
+            self.field(list).clone().update(cx, |field, cx| field.set_text("", cx));
         }
-        self.add(list, vec![path], cx);
-        self.field(list).clone().update(cx, |field, cx| field.set_text("", cx));
     }
 
-    fn add(&mut self, list: List, folders: Vec<String>, cx: &mut Context<Self>) {
-        self.model.update(cx, |model, cx| {
-            model.change_preferences(
-                |preferences| {
-                    let saved = list.of(preferences);
-                    for folder in folders {
-                        let folder = Preferences::normalized(&folder);
-                        if !saved.contains(&folder) {
-                            saved.push(folder);
-                        }
-                    }
-                },
-                cx,
-            );
+    /// A name that isn't a folder would protect nothing without saying so:
+    /// the core refuses those.
+    fn add(&mut self, list: FolderList, folders: Vec<String>, cx: &mut Context<Self>) -> bool {
+        let result = self.model.update(cx, |model, cx| {
+            model.change_preferences(|p| folders.iter().try_for_each(|folder| p.add_folder(list, folder)), cx)
         });
+        self.problem = result.err().map(|error| (list, error.to_string()));
+        cx.notify();
+        self.problem.is_none()
     }
 
-    fn browse(&mut self, list: List, cx: &mut Context<Self>) {
+    fn browse(&mut self, list: FolderList, cx: &mut Context<Self>) {
         let options =
             PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some("Choose".into()) };
         let chosen = cx.prompt_for_paths(options);
@@ -114,7 +179,8 @@ impl Settings {
             let result = chosen.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(Some(folders))) => {
-                    this.add(list, folders.iter().filter_map(|p| paths::from_native(p)).collect(), cx);
+                    let folders = folders.iter().filter_map(|p| paths::from_native(p)).collect();
+                    this.add(list, folders, cx);
                 }
                 // Desktops without a file dialog still have the text field.
                 Ok(Err(_)) => {
@@ -128,17 +194,21 @@ impl Settings {
         .detach();
     }
 
-    fn folders(&self, list: List, title: &'static str, note: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn folders(
+        &self,
+        list: FolderList,
+        title: &'static str,
+        note: &str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = theme(cx);
         let mut preferences = self.model.read(cx).preferences.clone();
-        let folders = std::mem::take(list.of(&mut preferences));
+        let folders = std::mem::take(preferences.folders(list));
         let mut rows = surface(cx).px_4().py_1();
         for folder in &folders {
             let removed = folder.clone();
             let remove = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.model.update(cx, |model, cx| {
-                    model.change_preferences(|p| list.of(p).retain(|f| *f != removed), cx);
-                });
+                this.change(|p| p.remove_folder(list, &removed), cx);
             });
             rows = rows
                 .child(
@@ -147,11 +217,11 @@ impl Settings {
                         .items_center()
                         .gap_3()
                         .py_1()
-                        .child(icon(if list == List::Protected { "lock" } else { "eye" }, 16., t.quiet))
+                        .child(icon(if list == FolderList::Protected { "lock" } else { "eye" }, 16., t.quiet))
                         .child(div().flex_1().min_w_0().truncate().child(text::path(folder)))
                         .child(
                             Button::new(
-                                gpui::ElementId::Name(format!("remove-{}-{folder}", list.key()).into()),
+                                gpui::ElementId::Name(format!("remove-{}-{folder}", key(list)).into()),
                                 "Remove from the List",
                             )
                             .icon_only("x")
@@ -169,11 +239,11 @@ impl Settings {
             .py_2()
             .child(div().flex_1().min_w(px(200.)).child(self.field(list).clone()))
             .child(
-                Button::new(gpui::ElementId::Name(format!("add-{}", list.key()).into()), "Add")
+                Button::new(gpui::ElementId::Name(format!("add-{}", key(list)).into()), "Add")
                     .on_click(cx.listener(move |this, _, _, cx| this.add_typed(list, cx))),
             )
             .child(
-                Button::new(gpui::ElementId::Name(format!("browse-{}", list.key()).into()), "Choose…")
+                Button::new(gpui::ElementId::Name(format!("browse-{}", key(list)).into()), "Choose…")
                     .on_click(cx.listener(move |this, _, _, cx| this.browse(list, cx))),
             );
         section(
@@ -195,7 +265,11 @@ impl Settings {
         let step = |up: bool, name: &str, icon: &'static str| {
             Button::new(gpui::ElementId::Name(format!("{id}-{name}").into()), name.to_owned()).icon_only(icon).on_click(
                 cx.listener(move |this, _, _, cx| {
-                    this.model.update(cx, |model, cx| model.change_preferences(|p| change(p, up), cx));
+                    let edit = |p: &mut Preferences| {
+                        change(p, up);
+                        Ok(())
+                    };
+                    this.change(edit, cx);
                 }),
             )
         };
@@ -208,6 +282,106 @@ impl Settings {
             .child(step(true, "More", "plus"))
     }
 
+    fn auto_clean(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let title = "Clean on its own";
+        let note =
+            "Build folders of projects nobody has touched for a while. Only kinds you turn on, and only to the Trash.";
+        let rules = match self.background.as_ref().map(|b| &b.rules) {
+            None => return section(title, note, surface(cx).p_4().child(quiet("Reading the rules…", cx)), cx),
+            Some(Err(error)) => return section(title, note, surface(cx).p_4().child(quiet(error.clone(), cx)), cx),
+            Some(Ok(rules)) => rules,
+        };
+        let model = self.model.read(cx);
+        let here: HashSet<ArtifactKind> = model.list().iter().filter_map(|s| s.found.kind).collect();
+        let is_shown = |rule: &&Rule| self.shows_all_kinds || rule.enabled || here.contains(&rule.kind);
+        let shown: Vec<Rule> = rules.rules.iter().filter(is_shown).cloned().collect();
+        let hidden = rules.rules.len() - shown.len();
+        let last = self.background.as_ref().and_then(|b| b.last.as_ref()).filter(|r| !r.dry_run).map(|run| {
+            let count = text::plural(run.cleaned().count(), "folder");
+            format!(" Last run {}: {count}, {}.", dates::ago(run.date), format::bytes(run.cleaned_bytes()))
+        });
+        let daily = format!(
+            "Around 12:30, started by the system's scheduler, with a notification when it cleaned something.{}",
+            last.unwrap_or_default()
+        );
+        let entity = cx.entity();
+        let run_daily = switch("auto-clean", "Run every day", rules.background, cx, move |on, _, cx| {
+            entity.update(cx, |this, cx| this.change_rules(|rules| rules.background = on, cx));
+        });
+        let any = rules.any_enabled();
+        let run_daily = if any || rules.background {
+            run_daily.into_any_element()
+        } else {
+            quiet("Turn on a kind first", cx).into_any_element()
+        };
+        let mut list = surface(cx).px_4().child(setting("Run every day", &daily, run_daily, cx));
+        for rule in &shown {
+            list = list.child(hairline(cx)).child(self.rule(rule, cx));
+        }
+        if hidden > 0 || self.shows_all_kinds {
+            let label =
+                if self.shows_all_kinds { "Show Fewer Kinds".into() } else { format!("Show {hidden} More Kinds") };
+            let toggle = Button::new("all-kinds", label).link().on_click(cx.listener(|this, _, _, cx| {
+                this.shows_all_kinds = !this.shows_all_kinds;
+                cx.notify();
+            }));
+            list = list.child(hairline(cx)).child(div().flex().py_2().child(toggle));
+        }
+        section(title, note, list, cx)
+    }
+
+    fn rule(&self, rule: &Rule, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let kind = rule.kind;
+        let entity = cx.entity();
+        let on = switch(kind.key(), kind.title(), rule.enabled, cx, move |on, _, cx| {
+            entity.update(cx, |this, cx| this.change_rules(|rules| rules.rule_mut(kind).enabled = on, cx));
+        });
+        let step = |up: bool, name: &str, icon: &'static str| {
+            let days = stepped(&DAY_CHOICES, rule.days, up);
+            Button::new(gpui::ElementId::Name(format!("{}-{name}", kind.key()).into()), name.to_owned())
+                .icon_only(icon)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_rules(|rules| rules.rule_mut(kind).days = days, cx);
+                }))
+        };
+        let after = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(step(false, "Sooner", "minus"))
+            .child(
+                tabular(quiet(format!("after {}", text::plural(rule.days as usize, "day")), cx))
+                    .w(px(96.))
+                    .text_center(),
+            )
+            .child(step(true, "Later", "plus"));
+        // Only set at a terminal, where it takes typing the kind's name.
+        let to_trash = rule.permanent.then(|| {
+            Button::new(gpui::ElementId::Name(format!("{}-trash", kind.key()).into()), "Use the Trash").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.change_rules(|rules| rules.rule_mut(kind).permanent = false, cx);
+                }),
+            )
+        });
+        let back = format!("Back with {}.{}", kind.rebuild(), if rule.permanent { " Deleted for good." } else { "" });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(kind.title()))
+                    .child(quiet(back, cx)),
+            )
+            .children(to_trash)
+            .when(rule.enabled, |this| this.child(after))
+            .child(on)
+    }
+
     fn choose(&mut self, appearance: Appearance, window: &Window, cx: &mut Context<Self>) {
         self.model.update(cx, |model, cx| {
             model.saved.appearance = appearance;
@@ -217,27 +391,14 @@ impl Settings {
     }
 }
 
-const MONTHS: [i64; 5] = [3, 6, 12, 24, 36];
-const GIGABYTES: [i64; 9] = [5, 10, 15, 20, 30, 50, 75, 100, 200];
+/// The numbers the command line takes too.
+const MONTHS: [i64; 4] = [3, 6, 12, 24];
+const GIGABYTES: [i64; 5] = [5, 10, 20, 50, 100];
 
 /// The next step up or down, from whatever was saved.
 fn stepped(steps: &[i64], value: i64, up: bool) -> i64 {
     let next = if up { steps.iter().find(|s| **s > value) } else { steps.iter().rev().find(|s| **s < value) };
     next.copied().unwrap_or(value)
-}
-
-fn section(title: &'static str, note: &str, content: impl IntoElement, cx: &App) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .px_1()
-                .child(ui::heading(title))
-                .when(!note.is_empty(), |this| this.child(quiet(note.to_owned(), cx))),
-        )
-        .child(content)
 }
 
 fn setting(title: &str, note: &str, control: AnyElement, cx: &App) -> impl IntoElement {
@@ -273,10 +434,22 @@ impl Render for Settings {
         let low = self.stepper("low-space", threshold, cx, |p, up| {
             p.low_space_threshold_gb = stepped(&GIGABYTES, p.low_space_threshold_gb, up);
         });
-        let entity = self.model.clone();
+        let entity = cx.entity();
         let warn = switch("warn", "Warn when space runs low", preferences.low_space_alert, cx, move |on, _, cx| {
-            entity.update(cx, |model, cx| model.change_preferences(|p| p.low_space_alert = on, cx));
+            entity.update(cx, |this, cx| {
+                let edit = |p: &mut Preferences| {
+                    p.low_space_alert = on;
+                    Ok(())
+                };
+                this.change(edit, cx);
+                this.schedule(Task::SpaceCheck, cx);
+            });
         });
+        let checks_space = self.background.as_ref().is_some_and(|b| b.checks_space);
+        let check_hourly = Button::new("check-hourly", "Turn On")
+            .on_click(cx.listener(|this, _, _, cx| this.schedule(Task::SpaceCheck, cx)))
+            .into_any_element();
+        let hourly = if checks_space { quiet("On", cx).into_any_element() } else { check_hourly };
         let about = format!(
             "Ballast {} · free software under the GNU AGPL 3.0 · its files are in {}",
             env!("CARGO_PKG_VERSION"),
@@ -287,13 +460,13 @@ impl Render for Settings {
             .flex_col()
             .gap_6()
             .child(self.folders(
-                List::Protected,
+                FolderList::Protected,
                 "Protected folders",
                 "Never cleaned, nor anything inside them, and a folder that holds one stays too. Checked again at the moment of cleaning.",
                 cx,
             ))
             .child(self.folders(
-                List::Excluded,
+                FolderList::Excluded,
                 "Excluded folders",
                 "Not measured, so their space isn't counted anywhere. Takes effect with the next scan.",
                 cx,
@@ -316,15 +489,23 @@ impl Render for Settings {
                     .px_4()
                     .child(setting(
                         "Warn when space runs low",
-                        "On Home, whenever Ballast is open. Nothing runs in the background.",
+                        "On Home, whenever Ballast is open.",
                         warn.into_any_element(),
                         cx,
                     ))
                     .when(preferences.low_space_alert, |this| {
-                        this.child(hairline(cx)).child(setting("Below", "", low.into_any_element(), cx))
+                        this.child(hairline(cx)).child(setting("Below", "", low.into_any_element(), cx)).child(hairline(cx)).child(
+                            setting(
+                                "Also while Ballast is closed",
+                                "The system's scheduler looks at free space once an hour and shows a notification. Nothing of Ballast stays running.",
+                                hourly,
+                                cx,
+                            ),
+                        )
                     }),
                 cx,
             ))
+            .child(self.auto_clean(cx))
             .child(section(
                 "Appearance",
                 "",
@@ -343,7 +524,7 @@ mod tests {
     #[test]
     fn steps_from_any_saved_value_and_stops_at_the_ends() {
         assert_eq!([stepped(&MONTHS, 6, true), stepped(&MONTHS, 6, false)], [12, 3]);
-        assert_eq!([stepped(&GIGABYTES, 37, true), stepped(&GIGABYTES, 37, false)], [50, 30]);
+        assert_eq!([stepped(&GIGABYTES, 37, true), stepped(&GIGABYTES, 37, false)], [50, 20]);
         assert_eq!([stepped(&MONTHS, 36, true), stepped(&MONTHS, 3, false)], [36, 3]);
     }
 }

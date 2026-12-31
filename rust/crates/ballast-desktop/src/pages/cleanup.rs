@@ -85,8 +85,8 @@ impl CleanUp {
                 self.shown.as_ref().is_some_and(|(l, v, p)| Arc::ptr_eq(l, &loaded) && *v == view && *p == picked);
             if !is_same {
                 self.lines = Arc::new(cleanup::lines(&loaded.list, &view));
-                // One more row for what was added by hand.
-                let count = self.lines.len() + usize::from(picked > 0);
+                // What was added by hand has a heading too.
+                let count = self.lines.len() + if picked > 0 { picked + 1 } else { 0 };
                 let keeps_place =
                     self.shown.as_ref().is_some_and(|(_, v, _)| (v.filter, &v.query) == (view.filter, &view.query));
                 let top = self.rows.logical_scroll_top();
@@ -256,11 +256,20 @@ impl CleanUp {
     }
 
     fn row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let picked = usize::from(self.shown.as_ref().is_some_and(|(_, _, picked)| *picked > 0));
-        let inner = if index < picked {
-            self.picked(cx)
+        // What was added by hand comes first, under a heading of its own.
+        let added = self.shown.as_ref().map_or(0, |(_, _, picked)| *picked);
+        let head = if added > 0 { added + 1 } else { 0 };
+        let inner = if index < head {
+            match index.checked_sub(1).map(|i| (i, self.model.read(cx).picked.get(i).cloned())) {
+                None => self.picked(cx),
+                Some((i, Some(item))) => {
+                    let row = self.item(&item, false, true, cx);
+                    on_surface(row, i == 0, i + 1 == added, cx)
+                }
+                Some((_, None)) => div().into_any_element(),
+            }
         } else {
-            let at = index - picked;
+            let at = index - head;
             let (Some(line), Some(loaded)) = (self.lines.get(at).cloned(), self.list().cloned()) else {
                 return div().into_any_element();
             };
@@ -444,31 +453,35 @@ impl CleanUp {
             .into_any_element()
     }
 
-    /// Added from the Explorer.
+    /// The heading over what was added by hand, and one box for all of it.
     fn picked(&self, cx: &mut Context<Self>) -> AnyElement {
-        let items = self.model.read(cx).picked.clone();
-        let count = items.len();
-        let mut rows = surface(cx).px_3();
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                rows = rows.child(hairline(cx));
-            }
-            rows = rows.child(self.item(item, false, true, cx));
-        }
+        let model = self.model.read(cx);
+        let items = model.picked.clone();
+        let (state, count) = (model.ticks.state(items.iter().filter(|i| cleanup::can_tick(i))), items.len());
+        let entity = self.model.clone();
         div()
+            .flex()
+            .items_end()
+            .gap_2()
             .pt_6()
+            .pb_2()
+            .px_1()
+            .child(tick_box("all-picked", "All of these", state, cx, move |on, _, cx| {
+                entity.update(cx, |model, cx| model.tick(&items, on, cx));
+            }))
             .child(
                 div()
-                    .flex()
-                    .items_end()
-                    .pb_2()
-                    .px_1()
-                    .child(
-                        div().flex_1().child(ui::heading("Picked by you")).child(quiet("Added from the Explorer.", cx)),
-                    )
-                    .child(quiet(plural(count, "item"), cx)),
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::heading("To look through"))
+                    .child(quiet("Added from the Explorer, a drive or Home. Tick what can go.", cx)),
             )
-            .child(rows)
+            .child(quiet(plural(count, "item"), cx))
+            .child(Button::new("drop-picked", "Take All off the List").icon_only("x").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.model.update(cx, Ballast::unpick_all);
+                },
+            )))
             .into_any_element()
     }
 
@@ -554,7 +567,7 @@ impl CleanUp {
 
     fn working(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = theme(cx);
-        let job = self.model.read(cx).job.as_ref().filter(|j| j.work != Work::Scan)?;
+        let job = self.model.read(cx).job.as_ref().filter(|j| matches!(j.work, Work::Clean | Work::PutBack))?;
         let (done, is_stopping, can_stop) = (job.done, job.is_stopping(), job.cancel.is_some());
         let mut rows = surface(cx).px_3();
         for (i, item) in job.items.iter().enumerate().skip(done.saturating_sub(3)).take(60) {
@@ -615,7 +628,8 @@ impl CleanUp {
         let done: Vec<&Outcome> = report.outcomes.iter().filter(|o| o.succeeded()).collect();
         let failed: Vec<&Outcome> = report.outcomes.iter().filter(|o| !o.succeeded()).collect();
         let trashed: i64 = done.iter().filter(|o| !o.moves.is_empty()).map(|o| o.item.bytes).sum();
-        let can_put_back = put_back.is_none() && report.outcomes.iter().any(|o| !o.moves.is_empty());
+        let can_put_back =
+            put_back.is_none() && report.record.is_some() && report.outcomes.iter().any(|o| !o.moves.is_empty());
         let has_problem = !failed.is_empty() || report.problem.is_some();
         let (mark, color) = if has_problem { ("triangle-alert", t.caution) } else { ("circle-check", t.safe) };
         let title = match (has_problem, done.is_empty()) {
@@ -648,7 +662,7 @@ impl CleanUp {
                 notes.push(note);
             }
         }
-        let record = report.record.id.clone();
+        let record = report.record.clone().unwrap_or_default();
         let mut failures = surface(cx).px_4();
         for (i, outcome) in failed.iter().take(100).enumerate() {
             if i > 0 {

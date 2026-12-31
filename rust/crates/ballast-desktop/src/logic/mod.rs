@@ -4,10 +4,13 @@
 pub mod block;
 pub mod cleanup;
 pub mod consequences;
+pub mod duplicates;
 pub mod editing;
 pub mod engine;
 pub mod explorer;
 pub mod findings;
+pub mod performance;
 pub mod saved;
 pub mod text;
+pub mod tools;
 pub mod treemap;

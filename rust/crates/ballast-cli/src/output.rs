@@ -1,5 +1,6 @@
 use std::io::{IsTerminal, Write};
 
+use ballast_core::index::DirRow;
 use ballast_core::scan::ScanStatus;
 use ballast_core::{dates, format};
 use serde::Serialize;
@@ -21,6 +22,13 @@ impl Output {
         } else {
             text(answer);
         }
+        Ok(())
+    }
+
+    /// One answer of many: JSON on a line of its own.
+    pub fn line<T: Serialize>(&self, answer: &T) -> ballast_core::Result<()> {
+        let value = serde_json::to_value(answer).map_err(|e| ballast_core::Error::other(e.to_string()))?;
+        println!("{value}");
         Ok(())
     }
 
@@ -63,4 +71,33 @@ pub fn date(seconds: i64) -> Option<String> {
 
 pub fn scanned(at: Option<i64>) -> String {
     at.map_or_else(|| "Not scanned yet.".into(), |at| format!("Scanned {}.", dates::ago(at)))
+}
+
+/// A folder in an answer.
+#[derive(Serialize)]
+pub struct Folder {
+    pub path: String,
+    pub bytes: i64,
+    pub size: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_changed: Option<String>,
+    /// It couldn't be read, so `bytes` isn't its real size.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+}
+
+impl Folder {
+    pub fn new(path: &str, row: &DirRow) -> Self {
+        Self {
+            path: path.to_owned(),
+            bytes: row.total,
+            size: format::bytes(row.total),
+            last_changed: date(row.newest),
+            locked: row.err != 0,
+        }
+    }
+
+    pub fn print(&self) {
+        println!("{}  {}{}", size(self.bytes), self.path, if self.locked { " (couldn't be read)" } else { "" });
+    }
 }

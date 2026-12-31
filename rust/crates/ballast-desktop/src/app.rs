@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::logic::cleanup::Tick;
 use crate::logic::engine::DiskId;
-use crate::pages::{PAGES, Page, PageId, cleanup, explorer, page, settings};
+use crate::pages::{Page, PageId, cleanup, explorer, page, pages, settings};
 use crate::state::{Ballast, Event, Question, Work};
 use crate::ui::{self, Button, Theme, frame, icon, theme, tick_box};
 
@@ -40,7 +40,7 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     let keys = ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"];
     cx.bind_keys(
-        keys.into_iter().take(PAGES.len()).enumerate().map(|(i, key)| KeyBinding::new(key, OpenPage(i), None)),
+        keys.into_iter().take(pages().len()).enumerate().map(|(i, key)| KeyBinding::new(key, OpenPage(i), None)),
     );
 }
 
@@ -76,9 +76,14 @@ impl Root {
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.model.update(cx, Ballast::refresh_free_space);
-            }
+            let is_active = window.is_window_active();
+            this.model.update(cx, |model, cx| {
+                model.is_active = is_active;
+                if is_active {
+                    model.refresh_free_space(cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
         // What had the keyboard is gone (a Stop button whose work ended):
@@ -92,7 +97,7 @@ impl Root {
         window.focus(&focus, cx);
         Self {
             model,
-            current: PAGES[0].id,
+            current: pages()[0].id,
             pages: HashMap::new(),
             focus,
             sidebar: cx.focus_handle().tab_stop(true),
@@ -121,6 +126,10 @@ impl Root {
     fn go(&mut self, id: PageId, window: &mut Window, cx: &mut Context<Self>) {
         if self.current != id {
             self.current = id;
+            self.model.update(cx, |model, cx| {
+                model.current = id;
+                cx.notify();
+            });
             // What had the keyboard isn't on screen any more.
             if !self.sidebar.is_focused(window) {
                 window.focus(&self.focus, cx);
@@ -176,9 +185,9 @@ impl Root {
     }
 
     fn move_page(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let at = PAGES.iter().position(|p| p.id == self.current);
-        if let Some(to) = crate::logic::explorer::step(at, by, PAGES.len()) {
-            self.go(PAGES[to].id, window, cx);
+        let at = pages().iter().position(|p| p.id == self.current);
+        if let Some(to) = crate::logic::explorer::step(at, by, pages().len()) {
+            self.go(pages()[to].id, window, cx);
         }
     }
 
@@ -201,7 +210,7 @@ impl Root {
         let has_keyboard = self.sidebar.is_focused(window) && window.last_input_was_keyboard();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut group = "";
-        for page in PAGES {
+        for page in pages() {
             if page.group != group {
                 group = page.group;
                 rows.push(if is_narrow {
@@ -304,7 +313,7 @@ impl Root {
             (Some((title, detail, fraction, can_stop, work)), false) => area
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
                 .child(ui::progress(fraction, cx))
-                .when(!detail.is_empty() && work == Work::Scan, |this| {
+                .when(!detail.is_empty() && matches!(work, Work::Scan | Work::Read), |this| {
                     this.child(ui::tabular(div().text_xs().text_color(t.quiet).child(detail)))
                 })
                 .when(can_stop, |this| this.child(stop)),
@@ -507,7 +516,7 @@ impl Render for Root {
             .on_action(cx.listener(|this, _: &NextFocus, window, cx| this.move_focus(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousFocus, window, cx| this.move_focus(false, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.answer(false, window, cx)))
-            .on_action(cx.listener(|this, page: &OpenPage, window, cx| this.go(PAGES[page.0].id, window, cx)))
+            .on_action(cx.listener(|this, page: &OpenPage, window, cx| this.go(pages()[page.0].id, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.go(settings::PAGE.id, window, cx)))
             .on_action(cx.listener(|this, _: &Find, window, cx| this.find(window, cx)))
             .on_action(cx.listener(|this, _: &ScanAgain, _, cx| {

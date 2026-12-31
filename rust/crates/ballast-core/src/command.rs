@@ -1,10 +1,11 @@
 //! Runs external tools without a shell: arguments are passed as given, stdin
-//! is closed (a password prompt fails instead of hanging), output is drained
+//! is closed (a password prompt fails instead of hanging) unless there's input
+//! to give, output is drained
 //! as it arrives, every run has a deadline, and stopping a run takes the
 //! tool's child processes with it.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -69,10 +70,12 @@ pub struct Run {
     arguments: Vec<String>,
     environment: Option<BTreeMap<String, String>>,
     directory: Option<String>,
+    input: Option<Vec<u8>>,
     timeout: Duration,
     limit: usize,
     cancel: CancelFlag,
     background: bool,
+    is_shell: bool,
 }
 
 impl Run {
@@ -82,21 +85,25 @@ impl Run {
             arguments: arguments.into_iter().map(Into::into).collect(),
             environment: None,
             directory: None,
+            input: None,
             timeout: Duration::from_secs(30),
             limit: 64 << 20,
             cancel: CancelFlag::new(),
             background: false,
+            is_shell: false,
         }
     }
 
     /// A whole command line, for the cleanup commands Ballast knows. Never
     /// for text that came from a file name or another program.
     pub fn shell(command: &str) -> Self {
-        if cfg!(windows) {
+        let mut run = if cfg!(windows) {
             Self::new("cmd", ["/D", "/S", "/C", command])
         } else {
             Self::new(if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" }, ["-c", command])
-        }
+        };
+        run.is_shell = true;
+        run
     }
 
     pub fn timeout(mut self, timeout: Duration) -> Self {
@@ -105,6 +112,11 @@ impl Run {
     }
     pub fn directory(mut self, directory: impl Into<String>) -> Self {
         self.directory = Some(directory.into());
+        self
+    }
+    /// What the tool reads on stdin.
+    pub fn input(mut self, bytes: Vec<u8>) -> Self {
+        self.input = Some(bytes);
         self
     }
     /// Replaces the whole environment. Without it, `environment::tools()`.
@@ -144,8 +156,10 @@ impl Run {
             || CommandError::Launch { tool: self.tool(), detail: "it isn't installed, or isn't on your PATH".into() };
         let program = environment::locate(&self.program, &path).ok_or_else(missing)?;
         let mut command = Command::new(paths::native(&program));
-        command.args(&self.arguments).env_clear().envs(&environment);
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        system::pass(&mut command, &self.arguments, self.is_shell);
+        command.env_clear().envs(&environment);
+        let stdin = if self.input.is_some() { Stdio::piped() } else { Stdio::null() };
+        command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(directory) = &self.directory {
             command.current_dir(paths::native(directory));
         }
@@ -153,6 +167,10 @@ impl Run {
         let mut child =
             command.spawn().map_err(|e| CommandError::Launch { tool: self.tool(), detail: e.to_string() })?;
 
+        if let (Some(mut pipe), Some(input)) = (child.stdin.take(), self.input.clone()) {
+            // Fails when the tool stops reading, which its status then says.
+            std::thread::spawn(move || pipe.write_all(&input));
+        }
         let room = Arc::new(Mutex::new((self.limit, false)));
         let stdout = drain(child.stdout.take(), &room);
         let stderr = drain(child.stderr.take(), &room);
@@ -241,6 +259,10 @@ mod system {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
 
+    pub fn pass(command: &mut Command, arguments: &[String], _is_shell: bool) {
+        command.args(arguments);
+    }
+
     pub fn prepare(command: &mut Command, background: bool) {
         // A group of its own, so a stop reaches what the tool started too.
         command.process_group(0);
@@ -269,6 +291,19 @@ mod system {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+    /// cmd takes the line between the outer quotes as it is; the usual
+    /// escaping would turn the quotes inside it into `\"`.
+    pub fn pass(command: &mut Command, arguments: &[String], is_shell: bool) {
+        match arguments.split_last() {
+            Some((line, options)) if is_shell => {
+                command.args(options).raw_arg(format!("\"{line}\""));
+            }
+            _ => {
+                command.args(arguments);
+            }
+        }
+    }
 
     pub fn prepare(command: &mut Command, background: bool) {
         command.creation_flags(CREATE_NO_WINDOW | if background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 });
@@ -492,6 +527,12 @@ mod tests {
     }
 
     #[test]
+    fn input_is_read_to_its_end_and_need_not_be() {
+        assert_eq!(sh("wc -c").input(vec![b'x'; 300_000]).output().unwrap().text().trim(), "300000");
+        assert!(sh("true").input(vec![b'x'; 300_000]).output().unwrap().succeeded());
+    }
+
+    #[test]
     fn a_chatty_tool_cannot_block_and_the_limit_holds() {
         let output = sh("head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2").limit(1_000_000).output().unwrap();
         assert!(output.succeeded() && output.truncated);
@@ -543,5 +584,15 @@ mod tests {
                 .keys()
                 .all(|k| !k.starts_with("GIT_") || k == "GIT_TERMINAL_PROMPT" || k == "GIT_OPTIONAL_LOCKS")
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn quotes_in_a_command_line_reach_the_tool() {
+        assert_eq!(Run::shell("echo \"a b\" c").output().unwrap().text().trim(), "\"a b\" c");
     }
 }

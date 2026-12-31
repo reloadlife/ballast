@@ -144,9 +144,14 @@ pub(super) fn trashes(table: &MountTable) -> Vec<String> {
         .mounts()
         .iter()
         .filter(|m| m.path != "/" && m.is_local && !m.is_read_only && REAL.contains(&m.format.as_str()));
+    let is_ours = |t: &String| crate::trash::is_real_folder(t) && crate::temporary::is_owned_by_user(t);
     mounts
-        .flat_map(|m| [join(&m.path, &format!(".Trash/{user}")), join(&m.path, &format!(".Trash-{user}"))])
-        .filter(|t| std::fs::symlink_metadata(t).is_ok_and(|m| m.is_dir()) && crate::temporary::is_owned_by_user(t))
+        .flat_map(|m| {
+            let shared = Some(join(&m.path, ".Trash")).filter(|t| crate::trash::is_real_folder(t));
+            let own = join(&m.path, &format!(".Trash-{user}"));
+            [shared.map(|t| join(&t, &user.to_string())), Some(own)].into_iter().flatten()
+        })
+        .filter(is_ours)
         .collect()
 }
 

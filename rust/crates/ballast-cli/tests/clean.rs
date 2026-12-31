@@ -58,3 +58,65 @@ fn scans_lists_cleans_and_puts_back() {
     assert!(Path::new(&build).join("a").exists());
     assert!(!home.run(&["undo"]).1, "only once");
 }
+
+#[test]
+fn looks_into_places_the_list_leaves_out() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let folder = home.write("Downloads/Tool_1.0_amd64.deb", 11 << 20);
+    home.write("Downloads/notes.deb", 10);
+    assert!(home.run(&["scan"]).1);
+
+    let (found, _) = home.run(&["installers"]);
+    let found = found["installers"].as_array().unwrap().clone();
+    assert_eq!((found.len(), &found[0]["path"]), (1, &format!("{folder}/Tool_1.0_amd64.deb").into()));
+    assert_eq!((&found[0]["verdict"], &found[0]["mounted"]), (&"safe".into(), &false.into()));
+
+    assert_eq!(home.run(&["media"]), (serde_json::json!({"places": []}), true));
+    let (system, ok) = home.run(&["system-data"]);
+    assert!(ok && system["total"].is_i64() && system["folders"].is_array(), "{system}");
+    assert!(home.run(&["open-deleted"]).0["programs"].is_array());
+}
+
+#[test]
+fn what_takes_a_person_is_refused_without_one() {
+    let home = Home(tempfile::tempdir().unwrap());
+    let folder = home.write("Downloads/Tool_1.0_amd64.deb", 11 << 20);
+    assert!(home.run(&["scan"]).1);
+    for line in [&["installers", "--review"][..], &["media", "--review"], &["clean", "--review", &folder]] {
+        let (answer, ok) = home.run(line);
+        assert!(!ok && answer["error"].as_str().unwrap().contains("person's decision"), "{line:?}: {answer}");
+    }
+    for line in [&["apps"][..], &["uninstall", "Slack"]] {
+        let (answer, ok) = home.run(line);
+        assert!(!ok && answer["error"].as_str().unwrap().contains("only works on macOS"), "{answer}");
+    }
+    assert!(Path::new(&folder).join("Tool_1.0_amd64.deb").exists());
+}
+
+/// Protected folders stay protected wherever the environment says Ballast's
+/// data is.
+#[test]
+fn moving_the_data_lifts_no_protection() {
+    let home = Home(tempfile::tempdir().unwrap());
+    home.write("projects/app/package.json", 2);
+    let build = home.write("projects/app/node_modules/a", 5_000_000);
+    let folder = home.0.path().join(".local/share/ballast");
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = serde_json::json!({"protectedFolders": [Path::new(&build).parent().unwrap()]});
+    std::fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
+    for elsewhere in [None, Some(home.0.path().join("elsewhere"))] {
+        let run = |line: &[&str]| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_ballast"));
+            command.arg("--json").args(line).env("HOME", home.0.path()).env_remove("BALLAST_DATA_DIR");
+            match &elsewhere {
+                Some(folder) => command.env("XDG_DATA_HOME", folder),
+                None => command.env_remove("XDG_DATA_HOME"),
+            };
+            String::from_utf8(command.output().unwrap().stdout).unwrap()
+        };
+        run(&["scan"]);
+        let answer = run(&["clean", "--yes", &build]);
+        assert!(answer.contains("protected"), "{answer}");
+        assert!(Path::new(&build).exists());
+    }
+}

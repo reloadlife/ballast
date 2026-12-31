@@ -2,10 +2,18 @@
 
 pub mod cleanup;
 pub mod drives;
+pub mod duplicates;
 pub mod explorer;
+pub mod growth;
+pub mod health;
 pub mod history;
 pub mod home;
+pub mod homebrew;
+pub mod performance;
+pub mod projects;
 pub mod settings;
+
+use std::sync::LazyLock;
 
 use gpui::{AnyView, App, Entity, Window};
 
@@ -28,10 +36,32 @@ pub struct Page {
 }
 
 /// In the sidebar's order.
-pub const PAGES: &[Page] = &[home::PAGE, cleanup::PAGE, explorer::PAGE, drives::PAGE, history::PAGE, settings::PAGE];
+const ALL: &[Page] = &[
+    home::PAGE,
+    cleanup::PAGE,
+    explorer::PAGE,
+    growth::PAGE,
+    duplicates::PAGE,
+    drives::PAGE,
+    history::PAGE,
+    projects::PAGE,
+    homebrew::PAGE,
+    performance::PAGE,
+    health::PAGE,
+    settings::PAGE,
+];
+
+/// Those with something to show on this computer.
+pub fn pages() -> &'static [&'static Page] {
+    static HERE: LazyLock<Vec<&Page>> = LazyLock::new(|| {
+        let has_homebrew = crate::logic::tools::has_homebrew();
+        ALL.iter().filter(|p| p.id != homebrew::PAGE.id || has_homebrew).collect()
+    });
+    &HERE
+}
 
 pub fn page(id: PageId) -> &'static Page {
-    PAGES.iter().find(|p| p.id == id).unwrap_or(&PAGES[0])
+    ALL.iter().find(|p| p.id == id).unwrap_or(&ALL[0])
 }
 
 #[cfg(test)]
@@ -40,10 +70,10 @@ mod tests {
 
     #[test]
     fn pages_have_their_own_ids_and_groups_stand_together() {
-        for (i, page) in PAGES.iter().enumerate() {
-            assert!(PAGES[..i].iter().all(|p| p.id != page.id));
-            let seen = PAGES[..i].iter().position(|p| p.group == page.group);
-            assert!(seen.is_none() || PAGES[i - 1].group == page.group, "{}", page.id);
+        for (i, page) in ALL.iter().enumerate() {
+            assert!(ALL[..i].iter().all(|p| p.id != page.id));
+            let seen = ALL[..i].iter().position(|p| p.group == page.group);
+            assert!(seen.is_none() || ALL[i - 1].group == page.group, "{}", page.id);
         }
     }
 }

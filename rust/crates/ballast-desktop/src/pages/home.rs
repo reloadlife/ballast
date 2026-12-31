@@ -1,8 +1,8 @@
 //! Free space, what fills the disk, and what's worth doing about it.
 
+use ballast_core::findings::{Finding, Rank};
 use ballast_core::platform;
 use ballast_core::status::{self, Kind};
-use ballast_core::sync::unix_now;
 use ballast_core::{format, paths};
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement, MouseMoveEvent,
@@ -12,8 +12,8 @@ use gpui::{
 use super::{Page, cleanup};
 use crate::logic::block::{self, Part, Scene};
 use crate::logic::cleanup::{Filter, View};
-use crate::logic::engine::{DiskId, Place};
-use crate::logic::findings::Finding;
+use crate::logic::engine::{CAN_SCAN_AS_ADMIN, DiskId, Place};
+use crate::logic::findings;
 use crate::logic::text::TRASH;
 use crate::state::{Ballast, Event};
 use crate::ui::{self, Button, HERO, Theme, hairline, icon, quiet, surface, tabular, theme, verdict_icon};
@@ -136,10 +136,8 @@ impl Home {
             let text = if model.is_loading { "Looking for what can go…" } else { "What can go isn't known yet." };
             return div().child(surface(cx).p_4().child(quiet(text, cx)));
         }
-        let (all, now) = (&model.findings, unix_now());
         let is_busy = model.job.is_some();
-        let open: Vec<Finding> = all.iter().filter(|f| !model.saved.dismissed.hides(f, now)).cloned().collect();
-        let hidden = all.len() - open.len();
+        let (open, hidden) = (model.findings.clone(), model.put_off);
         let count = if self.shows_all { open.len() } else { open.len().min(SHORT_LIST) };
         let list = if open.is_empty() {
             let text = format!("{} has room, and there's nothing worth cleaning.", platform::volume_name());
@@ -169,18 +167,7 @@ impl Home {
                         })))
                     })
                     .when(hidden > 0, |this| {
-                        let bring_back = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                            this.model.update(cx, |model, cx| {
-                                model.saved.dismissed.clear();
-                                model.save(cx);
-                            })
-                        });
-                        this.child(
-                            Button::new("bring-back", format!("Bring Back {hidden} Hidden"))
-                                .link()
-                                .hint("Show again what you put off with Not Now")
-                                .on_click(bring_back),
-                        )
+                        this.child(quiet(format!("{hidden} put off with Not Now, for up to 30 days."), cx).px_1())
                     }),
             )
         })
@@ -196,14 +183,14 @@ impl Home {
     ) -> impl IntoElement + use<> {
         let t = theme(cx);
         let mark = match finding.level {
-            _ if finding.is_urgent => icon("circle-alert", 20., t.hazard),
+            _ if finding.rank <= Rank::Hurting => icon("circle-alert", 20., t.hazard),
             Some(level) => verdict_icon(level, 20., cx),
-            None => icon(if finding.id == "trash" { "trash-2" } else { "info" }, 20., t.quiet),
+            None => icon(findings::icon(finding.kind), 20., t.quiet),
         };
-        let action = finding.action;
-        let act = Button::new(finding.id, action.title())
+        let (id, action) = (finding.id(), finding.action.clone());
+        let act = Button::new(gpui::ElementId::Name(id.clone().into()), findings::button(&action).unwrap_or_default())
             .disabled(is_busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.model.update(cx, |model, cx| model.act(action, cx))));
+            .on_click(cx.listener(move |this, _, _, cx| this.model.update(cx, |model, cx| model.act(&action, cx))));
         let act = if is_first { act.primary() } else { act };
         let text = div()
             .flex()
@@ -218,10 +205,10 @@ impl Home {
                     .child(finding.title.clone()),
             )
             .child(quiet(finding.why.clone(), cx));
-        let can_dismiss = !finding.is_urgent;
+        let can_dismiss = finding.can_dismiss();
         let controls = div().flex().flex_none().items_center().gap_1().child(act).when(can_dismiss, |this| {
             this.child(
-                Button::new(gpui::ElementId::Name(format!("{}-later", finding.id).into()), "Not Now")
+                Button::new(gpui::ElementId::Name(format!("{id}-later").into()), "Not Now")
                     .icon_only("x")
                     .hint("Not now: hides this for 30 days, or until it gets worse")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -238,7 +225,7 @@ impl Home {
 
     fn locked_note(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let locked = self.model.read(cx).loaded.as_ref()?.locked;
-        (locked > 0).then(|| {
+        (locked > 0 && !CAN_SCAN_AS_ADMIN).then(|| {
             quiet(
                 format!(
                     "{} belong to the system or another account and couldn't be measured. Their space is in System and other.",

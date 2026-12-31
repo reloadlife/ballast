@@ -1,10 +1,10 @@
 use ballast_core::catalog::Category;
-use ballast_core::reader::Reader;
 use ballast_core::suggestions::Suggestion;
 use ballast_core::{Result, dates, format};
 use serde::Serialize;
 
 use super::Session;
+use super::drive::{self, Which};
 use crate::output::{Output, date, scanned, size};
 
 #[derive(clap::Args)]
@@ -15,6 +15,8 @@ pub struct Options {
     /// How many to show
     #[arg(long, value_name = "N", default_value_t = 50)]
     limit: usize,
+    #[command(flatten)]
+    which: Which,
     /// Also ask Docker, Ollama and other tools that are running
     #[arg(long)]
     live: bool,
@@ -70,14 +72,20 @@ struct Answer {
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
-    let reader = Reader::startup()?;
-    let mut list = session.suggestions(&reader, options.live)?;
+    let (reader, disk) = options.which.open()?;
+    let mut list = drive::suggestions(&session, &reader, disk.as_ref(), options.live)?;
+    let is_connected = disk.as_ref().is_none_or(|d| d.mounted.is_some());
     list.retain(|s| s.item.bytes >= i64::from(options.min) * 1_000_000);
     let at = reader.scanned_at();
     let answer = Answer {
         scanned_at: at.map(dates::to_iso),
         found: list.len(),
-        items: list.iter().take(options.limit).map(Item::new).collect(),
+        items: list
+            .iter()
+            .take(options.limit)
+            // Nothing can go from a drive that isn't there.
+            .map(|s| Item { can_clean: is_connected && s.can_clean(), ..Item::new(s) })
+            .collect(),
     };
     output.show(&answer, |a| {
         for item in &a.items {
@@ -86,11 +94,11 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
                 println!("                  {}", if item.verdict == "safe" { &item.action } else { &item.reason });
             }
         }
-        println!(
-            "{} of {} shown. \"safe\" can go with `ballast clean`; \"you\" needs a person to decide. {}",
-            a.items.len(),
-            a.found,
-            scanned(at)
-        );
+        let how = match &disk {
+            Some(disk) if !is_connected => format!("{} isn't connected, so nothing on it can be cleaned.", disk.name),
+            Some(_) => "\"safe\" can go with `ballast clean --drive`; \"you\" needs a person to decide.".into(),
+            None => "\"safe\" can go with `ballast clean`; \"you\" needs a person to decide.".into(),
+        };
+        println!("{} of {} shown. {how} {}", a.items.len(), a.found, scanned(at));
     })
 }

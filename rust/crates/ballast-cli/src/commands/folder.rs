@@ -1,14 +1,15 @@
-use ballast_core::reader::Reader;
 use ballast_core::{Error, Result, dates, format, paths};
 use serde::Serialize;
 
-use super::absolute;
+use super::drive::{Which, path_on};
 use crate::output::{Output, date, scanned, size};
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// The folder; your home folder if left out
+    /// The folder; your home folder, or the whole drive, if left out
     path: Option<String>,
+    #[command(flatten)]
+    which: Which,
     /// How many folders and files to show
     #[arg(long, value_name = "N", default_value_t = 20)]
     limit: usize,
@@ -39,8 +40,11 @@ fn entry(folder: &str, name: &str, bytes: i64, changed: i64) -> Entry {
 }
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
-    let reader = Reader::startup()?;
-    let path = paths::display(&absolute(options.path.as_deref().unwrap_or("~"))?);
+    let (reader, disk) = options.which.open()?;
+    let path = match (&disk, options.path.as_deref()) {
+        (Some(disk), None) => disk.path.clone(),
+        (disk, path) => paths::display(&path_on(disk.as_ref(), path.unwrap_or("~"))?),
+    };
     let row = reader.folder(&path)?.ok_or_else(|| {
         Error::other(format!(
             "{path} isn't a folder in Ballast's index. It may be new, a file, or excluded in Settings."

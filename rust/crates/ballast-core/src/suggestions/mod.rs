@@ -1,21 +1,40 @@
 //! What could be cleaned: known places, build folders, and big folders
 //! nobody has touched for months.
 
+mod agents;
+mod android;
+mod archives;
+mod databases;
+mod docker;
+mod ides;
+mod lfs;
+mod models;
+mod photos;
+mod recordings;
+mod simulators;
 #[cfg(test)]
-mod tests;
+mod source_tests;
+mod telegram;
+mod temporary;
+#[cfg(test)]
+pub(crate) mod tests;
+mod worktrees;
 
 use std::collections::HashSet;
 
-use crate::Result;
 use crate::catalog::{Catalog, Category, CleanAction, Found, Target};
 use crate::cleaner::{PlanItem, can_remove};
+use crate::homebrew;
+use crate::index::DirRow;
 use crate::paths::{self, is_inside};
 use crate::preferences::Preferences;
 use crate::reader::Reader;
-use crate::reclaim::Reach;
+use crate::reclaim::{Reach, Reclaim};
 use crate::safety::{Level, Rules, library_bundle};
 use crate::sync::unix_now;
 use crate::system::System;
+use crate::unshared::UnsharedStore;
+use crate::{Result, platform, walker};
 
 /// Smaller build folders aren't worth a row.
 const ARTIFACT_FLOOR: i64 = 1 << 20;
@@ -32,29 +51,85 @@ pub struct Context<'a> {
     pub live_tools: bool,
 }
 
+impl Context<'_> {
+    /// `path` in the home folder.
+    fn at(&self, path: &str) -> String {
+        paths::join(self.home, path)
+    }
+
+    /// A row for the folder at `path`, if it holds at least `floor`.
+    fn folder(
+        &self,
+        name: impl Into<String>,
+        path: String,
+        category: Category,
+        action: CleanAction,
+        floor: i64,
+    ) -> Option<Found> {
+        let row = self.reader.readable(&path).filter(|r| r.total >= floor)?;
+        Some(found(name, path, category, action, &row))
+    }
+}
+
+fn found(
+    name: impl Into<String>,
+    path: impl Into<String>,
+    category: Category,
+    action: CleanAction,
+    row: &DirRow,
+) -> Found {
+    Found::new(Target::new(name, path, category, Some(action)), row.total).newest(row.newest)
+}
+
+/// The same for a single file, which the index only lists when it's big.
+fn file(name: impl Into<String>, path: String, category: Category, action: CleanAction, floor: i64) -> Option<Found> {
+    let info = std::fs::symlink_metadata(paths::native(&path)).ok().filter(|i| i.is_file())?;
+    let bytes = walker::measure(&path).filter(|b| *b >= floor)?;
+    Some(Found::new(Target::new(name, path, category, Some(action)).file(), bytes).newest(modified(&info)))
+}
+
+fn modified(info: &std::fs::Metadata) -> i64 {
+    let time = info.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    walker::plausible(time.map_or(0, |t| t.as_secs() as i64))
+}
+
 /// Finds suggestions the catalog's fixed places can't: one row for each
 /// model, archive, virtual device… Reads the index first and the disk only
 /// for what the index points to. Returns nothing on a system it doesn't
 /// apply to.
 type Source = fn(&Context) -> Vec<Found>;
 
-/// In order: of two rows for one path, the first stays.
-const SOURCES: &[Source] = &[];
+/// After the temporary folders', in order: of two rows for one path, the
+/// first stays.
+const SOURCES: &[Source] = &[
+    telegram::source,
+    photos::source,
+    agents::source,
+    ides::source,
+    databases::source,
+    archives::source,
+    models::source,
+    android::source,
+    simulators::source,
+    lfs::source,
+    docker::source,
+    recordings::source,
+    worktrees::source,
+];
 
 /// Everything worth listing in the startup disk's index.
 pub fn all(context: &Context, stale_months: i64, rules: &Rules) -> Result<Vec<Found>> {
     let reader = context.reader;
+    // Reading a file's first bytes mustn't download it.
+    let _stay = platform::CloudFilesStay::on_this_thread();
+    let mut dynamic = temporary::source(context);
+    // A build folder in one of these goes with it.
+    let temporary: Vec<String> = dynamic.iter().map(|f| f.target.path.clone()).collect();
+    dynamic.extend(SOURCES.iter().flat_map(|s| s(context)));
     let mut seen = HashSet::new();
-    let dynamic: Vec<Found> =
-        SOURCES.iter().flat_map(|s| s(context)).filter(|f| seen.insert(f.target.path.clone())).collect();
+    dynamic.retain(|f| seen.insert(f.target.path.clone()));
     let mut found = known(context, &dynamic)?;
-    let temporary: Vec<&str> =
-        dynamic.iter().filter(|f| f.target.category == Category::Caches).map(|f| f.target.path.as_str()).collect();
-    let builds = build_folders(reader, context.home)?;
-    let builds: Vec<Found> = builds
-        .into_iter()
-        .filter(|b| !temporary.iter().any(|t| b.target.path == *t || is_inside(&b.target.path, t)))
-        .collect();
+    let builds = outside(build_folders(reader, context.home)?, &temporary);
     found.extend(dynamic);
     found.extend(builds);
     let claimed: HashSet<String> = found.iter().map(|f| f.target.path.clone()).collect();
@@ -92,6 +167,15 @@ fn known(context: &Context, dynamic: &[Found]) -> Result<Vec<Found>> {
                 }
             }
         }
+        // Homebrew's own preview, once it has run, says what goes.
+        if target.name == "Homebrew"
+            && let Some(bytes) = homebrew::known_cleanup(&target.path)
+        {
+            if bytes < ARTIFACT_FLOOR {
+                continue;
+            }
+            result.measured = Some(Reclaim::new(None, Some(bytes)));
+        }
         if result.bytes > 0 {
             found.push(result);
         }
@@ -102,13 +186,13 @@ fn known(context: &Context, dynamic: &[Found]) -> Result<Vec<Found>> {
 /// Places whose contents are listed one by one instead, so the newest one
 /// can stay. One row for all of them would take it too.
 fn is_replaced(path: &str, home: &str, dynamic: &[Found]) -> bool {
-    let archives = paths::join(home, "Library/Developer/Xcode/Archives");
+    let archives = paths::join(home, archives::ROOT);
     path == archives && dynamic.iter().any(|f| is_inside(&f.target.path, &archives))
 }
 
 /// "app/node_modules" for projects in ~/projects, "~/…" elsewhere at home,
 /// the full path anywhere else.
-fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
+pub fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
     let projects = format!("{home}/projects/");
     let rows = reader.artifacts()?.iter().filter(|a| a.bytes >= ARTIFACT_FLOOR).map(|a| {
         let name = a.path.strip_prefix(&projects).map_or_else(|| short(&a.path, home), str::to_owned);
@@ -118,6 +202,12 @@ fn build_folders(reader: &Reader, home: &str) -> Result<Vec<Found>> {
         found
     });
     Ok(rows.collect())
+}
+
+/// Without those in one of `folders`.
+fn outside(mut builds: Vec<Found>, folders: &[String]) -> Vec<Found> {
+    builds.retain(|b| !folders.iter().any(|f| b.target.path == *f || is_inside(&b.target.path, f)));
+    builds
 }
 
 /// Build folders in another drive's index.
@@ -191,7 +281,7 @@ impl Suggestion {
 pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_tools: bool) -> Result<Vec<Suggestion>> {
     let context = Context { reader, home: &rules.home, system: rules.system, live_tools };
     let found = all(&context, preferences.stale_months, rules)?;
-    let mut list: Vec<Suggestion> = found
+    let list: Vec<Suggestion> = found
         .into_iter()
         .filter_map(|found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item }))
         // Build folders of installed software (/opt, /usr/lib) aren't a project's.
@@ -200,8 +290,20 @@ pub fn current(reader: &Reader, preferences: &Preferences, rules: &Rules, live_t
             !is_build || s.item.safety.level != Level::Blocked || is_inside(&s.item.path, &rules.home)
         })
         .collect();
+    Ok(finished(list))
+}
+
+/// Build folders on another drive, biggest first.
+pub fn current_on_drive(reader: &Reader, rules: &Rules) -> Result<Vec<Suggestion>> {
+    let judged = |found: Found| PlanItem::from_found(&found, rules).map(|item| Suggestion { found, item });
+    Ok(finished(on_drive(reader)?.into_iter().filter_map(judged).collect()))
+}
+
+/// In order, and with what was measured of them.
+fn finished(mut list: Vec<Suggestion>) -> Vec<Suggestion> {
+    UnsharedStore::load().attach(&mut list);
     list.sort_by_key(|s| std::cmp::Reverse(s.item.bytes));
-    Ok(list)
+    list
 }
 
 /// What cleaning everything safe at once would take: outermost first, so

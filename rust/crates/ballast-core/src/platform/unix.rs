@@ -13,6 +13,17 @@ pub(super) fn home_from_user_database() -> Option<String> {
     }
 }
 
+#[allow(clippy::useless_conversion)] // its width differs between systems
+pub(super) fn local_offset(time: i64) -> i64 {
+    let time = time as libc::time_t;
+    let mut local = MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: both outlive the call, and all zeros is a valid `tm`.
+    unsafe {
+        libc::localtime_r(&time, local.as_mut_ptr());
+        local.assume_init().tm_gmtoff.into()
+    }
+}
+
 /// What `df` shows as available and as the size.
 #[allow(clippy::unnecessary_cast)] // field types differ between systems
 pub(super) fn capacity(path: &str) -> Option<super::Capacity> {

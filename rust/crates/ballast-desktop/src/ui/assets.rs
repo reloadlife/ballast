@@ -12,10 +12,11 @@ macro_rules! icons {
 }
 
 icons! {
-    "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause" "copy"
-    "external-link" "eye" "file" "flame" "folder" "folder-open" "folder-tree" "hard-drive" "history" "house" "info"
-    "layout-grid" "lock" "minus" "plus" "refresh-cw" "search" "settings" "sparkles" "square" "terminal" "trash-2"
-    "triangle-alert" "undo-2" "usb" "x"
+    "activity" "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause"
+    "copy" "copy-check" "external-link" "eye" "file" "flame" "folder" "folder-open" "folder-tree" "git-branch"
+    "hard-drive" "heart-pulse" "history" "house" "info" "layout-grid" "lock" "minus" "package" "plus" "refresh-cw"
+    "search" "settings" "shield" "sparkles" "square" "terminal" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb"
+    "x"
 }
 
 pub struct Assets;

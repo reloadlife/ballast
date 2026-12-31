@@ -201,6 +201,16 @@ fn linux_verdicts() {
             ("~/.config/google-chrome/Default", Blocked),
             ("~/.mozilla/firefox/abc.default", Blocked),
             ("~/projects/app/.git", Blocked),
+            ("~/.cache/JetBrains", Caution),
+            ("~/.cache/JetBrains/PyCharm2025.1/caches", Safe),
+            ("~/.cache/JetBrains/PyCharm2025.1/LocalHistory", Blocked),
+            ("~/.cache/Google/AndroidStudio2024.1/index", Safe),
+            ("~/.cache/Google/AndroidStudio2024.1/LocalHistory", Blocked),
+            ("~/.cache/rclone", Blocked),
+            ("~/.cache/rclone/vfs/drive/new.txt", Blocked),
+            ("~/.config/hexchat/logs", Caution),
+            ("~/.purple/logs", Caution),
+            ("~/.local/share/weechat/logs", Caution),
             ("~/.config/google-chrome/Default/GPUCache", Safe),
             ("~/.cache/google-chrome", Safe),
             ("~/.cache/mozilla/firefox", Safe),
@@ -246,6 +256,11 @@ fn windows_verdicts() {
             ("~/NTUSER.DAT", Blocked),
             ("~/AppData/Local/Google/Chrome/User Data/Default", Blocked),
             ("~/AppData/Local/Google/Chrome/User Data/Default/Cache", Safe),
+            ("~/AppData/Local/JetBrains/PyCharm2025.1/LocalHistory", Blocked),
+            ("~/AppData/Local/Microsoft/Windows/INetCache/Content.Outlook/A1B2", Blocked),
+            ("~/AppData/Local/Microsoft/Office/16.0/OfficeFileCache", Blocked),
+            ("~/AppData/Local/Microsoft/OneNote/16.0/cache", Blocked),
+            ("~/AppData/Roaming/mIRC/logs", Caution),
             ("~/AppData/Roaming/Code/CachedData", Safe),
             ("~/AppData/Roaming/Code/User/History", Blocked),
             ("~/projects/app/node_modules", Safe),
@@ -462,4 +477,25 @@ fn tool_commands() {
     assert!(!crate::catalog::DOCKER_PRUNE.contains("--volumes"));
     assert_eq!(Rules::command("npm cache clean --force").level, Safe);
     assert_eq!(Rules::command("ollama rm llama3").level, Caution);
+}
+
+/// Taking a file out of an app breaks it, wherever the app is.
+#[test]
+fn files_inside_an_app_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = paths::canonical(&paths::from_native(dir.path()).unwrap());
+    let make = |path: &str| {
+        let path = format!("{root}/{path}");
+        std::fs::create_dir_all(paths::native(&path)).unwrap();
+        path
+    };
+    let resources = make("Applications/Foo.app/Contents/Resources");
+    let project = make("work/site.app/node_modules");
+    make("work/site.app/src");
+    std::fs::write(paths::native(&format!("{root}/work/site.app/package.json")), "{}").unwrap();
+    let rules = Rules::new(System::CURRENT, &root, Inventory::default(), &[]);
+    assert_eq!(rules.assess(&format!("{resources}/x.bin"), false).level, Blocked);
+    assert_eq!(rules.assess(&resources, true).level, Blocked);
+    assert_eq!(rules.assess(&format!("{root}/Applications/Foo.app"), true).level, Caution);
+    assert_eq!(rules.assess(&project, true).level, Safe, "a project with that name");
 }

@@ -4,8 +4,6 @@
 use ballast_core::{Error, Result, paths, storage};
 use serde::{Deserialize, Serialize};
 
-use super::findings::Dismissals;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Appearance {
@@ -31,7 +29,6 @@ impl Appearance {
 #[serde(rename_all = "camelCase", default)]
 pub struct Saved {
     pub appearance: Appearance,
-    pub dismissed: Dismissals,
     /// Width and height of the window, in logical pixels.
     pub window: Option<(f32, f32)>,
 }

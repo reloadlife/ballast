@@ -28,6 +28,11 @@ pub(super) fn put(path: &str) -> io::Result<String> {
 
 pub(super) fn forget(_: &str) {}
 
+/// The Trash doesn't say; `mark` tells.
+pub(super) fn is_from(_: &str, _: &str) -> bool {
+    true
+}
+
 pub(super) fn empty(drives: &[String]) -> io::Result<usize> {
     // Without Full Disk Access macOS hides what's in the Trash.
     let mut failed = delete_inside(&home()).map_err(|e| match e.raw_os_error() {

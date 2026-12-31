@@ -368,6 +368,21 @@ pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
     move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
 }
 
+/// The same column, for pages that scroll a list of their own.
+pub fn in_column(content: impl IntoElement) -> Div {
+    div().w_full().flex().flex_none().justify_center().px_6().child(div().w_full().max_w(COLUMN).child(content))
+}
+
+/// A heading, a line about it, and what it's about.
+pub fn section(title: impl Into<SharedString>, note: &str, content: impl IntoElement, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().px_1().child(heading(title)).when(!note.is_empty(), |this| this.child(quiet(note.to_owned(), cx))))
+        .child(content)
+}
+
 /// A page's own column: scrolls, centred, never too wide.
 pub fn page(id: &'static str, scroll: &gpui::ScrollHandle, content: impl IntoElement) -> Div {
     div()

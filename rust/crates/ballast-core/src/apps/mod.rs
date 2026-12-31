@@ -6,6 +6,9 @@ mod data;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(test)]
+mod tests;
+pub mod unused;
 #[cfg(windows)]
 mod windows;
 
@@ -20,6 +23,7 @@ use serde::Serialize;
 
 use crate::paths;
 
+pub(crate) use bundle::plist;
 pub use bundle::{AppBundle, Lock, bundles};
 pub use data::data_folders;
 #[cfg(target_os = "macos")]
@@ -133,36 +137,4 @@ fn matches(key: &str, name: &str, id: &str) -> bool {
     }
     // "google-chrome" and "Google Chrome" are one app.
     name == key || is_word(&key) || squashed(&key) == whole || id.ends_with(&format!(".{key}")) || id == key
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn folder_names_find_their_app() {
-        for (key, name, id, expected) in [
-            ("com.google.Chrome", "Google Chrome", "com.google.Chrome", true),
-            ("com.google.Chrome.helper", "Google Chrome", "com.google.Chrome", true),
-            ("Google", "Google Chrome", "com.google.Chrome", true),
-            ("HUAQ24HBR6.dev.orbstack", "OrbStack", "dev.kdrag0n.MacVirt", true),
-            ("group.com.apple.notes", "Mail", "com.apple.mail", false),
-            ("google-chrome", "Google Chrome", "google-chrome", true),
-            ("Code", "Visual Studio Code", "com.microsoft.VSCode", true),
-            ("firefox", "Firefox", "org.mozilla.firefox", true),
-            ("uv", "uv", "uv", false), // too short to mean anything
-            ("Slack", "Discord", "discord", false),
-            ("com.example.none", "", "", false),
-        ] {
-            let app = RunningApp { name: name.into(), id: id.into(), pid: 1, path: String::new() };
-            let apps = Inventory { running: vec![app], installed: vec![] };
-            assert_eq!(apps.running_owner(&[key]).is_some(), expected, "{key} {name}");
-        }
-    }
-
-    #[test]
-    fn this_computer_can_be_asked() {
-        let apps = Inventory::current();
-        assert!(apps.running.iter().all(|a| a.pid != std::process::id() && !a.name.is_empty()));
-    }
 }

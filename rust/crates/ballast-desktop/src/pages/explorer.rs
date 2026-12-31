@@ -747,13 +747,13 @@ impl Explorer {
         let is_added = verdict.is_some_and(|item| model.ticks.has(item));
         let native = paths::native(&row.path);
         let copied = text::path(&row.path);
-        let item = self.judged.clone();
+        let (item, disk) = (self.judged.clone(), self.disk.clone());
         let add = Button::new("add", if is_added { "Added to Clean Up" } else { "Add to Clean Up" })
             .icon(if is_added { "check" } else { "plus" })
             .disabled(!can_add || is_added)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(item) = item.clone() {
-                    this.model.update(cx, |model, cx| model.pick(item, cx));
+                    this.model.update(cx, |model, cx| model.pick(item, &disk, cx));
                 }
             }));
         let is_wide = window.viewport_size().width > px(980.);

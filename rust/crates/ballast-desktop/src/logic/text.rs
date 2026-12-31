@@ -4,18 +4,12 @@
 pub const TRASH: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
 
 pub fn plural(count: usize, one: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        _ => format!("{} {one}s", ballast_core::format::count(count as i64)),
-    }
-}
-
-/// "a", "a and b", "a, b and c".
-pub fn list(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    let number = ballast_core::format::count(count as i64);
+    match one.strip_suffix('y') {
+        _ if count == 1 => format!("1 {one}"),
+        // "copies", but "days".
+        Some(stem) if !stem.ends_with(['a', 'e', 'o', 'u']) => format!("{number} {stem}ies"),
+        _ => format!("{number} {one}s"),
     }
 }
 
@@ -47,8 +41,7 @@ mod tests {
     #[test]
     fn reads_like_a_sentence() {
         assert_eq!((plural(1, "item"), plural(1200, "item")), ("1 item".into(), "1,200 items".into()));
-        assert_eq!(list(&["Chrome", "Slack", "Code"]), "Chrome, Slack and Code");
-        assert_eq!((list(&["Chrome"]), list(&[])), ("Chrome".into(), String::new()));
+        assert_eq!((plural(2, "copy"), plural(2, "day")), ("2 copies".into(), "2 days".into()));
         assert_eq!([percent(0, 10), percent(1, 1000), percent(1, 3), percent(1, 0)], ["0%", "<1%", "33%", "0%"]);
         assert_eq!((changed(0), changed(315_532_801)), ("—".into(), "—".into()));
     }

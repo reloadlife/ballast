@@ -36,6 +36,7 @@ pub use links::HardLinks;
 
 use crate::exclusions::Exclusions;
 use crate::files::{LARGE_FILE_THRESHOLD, WalkFile};
+use crate::sharing::Identity;
 use crate::sync::{Throttle, unix_now};
 use crate::{Error, Result, paths, platform};
 
@@ -638,6 +639,62 @@ pub(crate) fn relist(path: &str, device: u64, options: &WalkOptions, links: &Har
     })
     .map_err(|_| platform::EIO)?;
     Ok(listing)
+}
+
+/// A file as [`files`] found it.
+pub(crate) struct FoundFile<'a> {
+    pub path: &'a Path,
+    /// Allocated on disk.
+    pub bytes: i64,
+    /// Set when it may have other names.
+    pub link: Option<(u64, u64)>,
+}
+
+/// Hands every regular file under `path` on its own volume to `each`, or the
+/// file at `path` itself. One thread, and nothing is kept: for questions the
+/// index can't answer. `skip` gets folders' paths. None when cancelled, else
+/// whether anything could be read.
+pub(crate) fn files(
+    path: &str,
+    skip: &dyn Fn(&str) -> bool,
+    cancelled: &(dyn Fn() -> bool + Sync),
+    each: &mut dyn FnMut(FoundFile),
+) -> Option<bool> {
+    let _cloud = platform::CloudFilesStay::on_this_thread();
+    let native = paths::native(path);
+    let Ok(info) = std::fs::symlink_metadata(&native) else { return Some(false) };
+    if info.is_file() {
+        let bytes = system::file_bytes(&native).unwrap_or(0);
+        let link = Identity::at(&native).map(|i| (i.device, i.inode));
+        each(FoundFile { path: &native, bytes, link });
+        return Some(true);
+    }
+    let Ok(Some(root)) = system::root(&native) else { return Some(false) };
+    let options = WalkOptions { cancelled, ..Default::default() };
+    let links = HardLinks::default();
+    let walk = Walk::new(&options, root.device, &links);
+    let mut pending = vec![native];
+    let mut read_any = false;
+    system::with_buffer(|buffer| {
+        while let Some(folder) = pending.pop() {
+            if cancelled() {
+                return None;
+            }
+            if paths::from_native(&folder).is_some_and(|p| skip(&p)) {
+                continue;
+            }
+            let outcome = system::list(&folder, None, &walk, buffer, &mut |entry| match entry.kind {
+                EntryKind::Folder { native, .. } => pending.push(folder.join(native)),
+                // A name that isn't text could be read as another file's.
+                EntryKind::File { bytes, link, regular: true, .. } if paths::is_exact(entry.name) => {
+                    each(FoundFile { path: &folder.join(entry.name), bytes, link });
+                }
+                EntryKind::File { .. } => {}
+            });
+            read_any |= outcome.err == 0;
+        }
+        Some(read_any)
+    })
 }
 
 /// What a listing came to: the folder's own allocated bytes and

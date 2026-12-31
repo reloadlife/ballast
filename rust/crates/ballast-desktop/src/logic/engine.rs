@@ -4,10 +4,11 @@
 //! and reads the settings itself, so a folder protected a moment ago is.
 
 use ballast_core::apps::Inventory;
-use ballast_core::catalog::CleanAction;
-use ballast_core::cleaner::{Outcome, PlanItem};
-use ballast_core::cleanup::{Cleanup, Report};
+use ballast_core::catalog::{Catalog, CleanAction};
+use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
+use ballast_core::findings::Inputs;
 use ballast_core::history::{CleanupRecord, Origin, TrashLog};
+use ballast_core::installers;
 use ballast_core::locks::FileLock;
 use ballast_core::preferences::Preferences;
 use ballast_core::reader::Reader;
@@ -16,8 +17,9 @@ use ballast_core::scan::{self, IndexTarget, Job, ScanStatus};
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::{self, Suggestion};
 use ballast_core::sync::CancelFlag;
-use ballast_core::volumes::{self, Disk, UnsupportedVolume};
-use ballast_core::{Error, Result, index, paths, platform, readings, trash};
+use ballast_core::system::System;
+use ballast_core::volumes::{self, Disk, MountedVolume, UnsupportedVolume};
+use ballast_core::{Error, Result, admin_scan, autoclean, growth, index, paths, platform, readings, trash};
 
 use super::explorer::{BigFile, Entry, FolderPage, Hit};
 
@@ -30,7 +32,7 @@ pub enum DiskId {
 }
 
 impl DiskId {
-    fn reader(&self) -> Result<Reader> {
+    pub fn reader(&self) -> Result<Reader> {
         match self {
             Self::Startup => Reader::startup(),
             Self::Drive(id) => {
@@ -47,6 +49,8 @@ pub struct Loaded {
     pub status: Status,
     pub list: Vec<Suggestion>,
     pub trash: i64,
+    /// What the findings are worked out from, but for free space and health.
+    pub inputs: Inputs,
     /// Folders the last scan couldn't read, which another account owns.
     pub locked: usize,
 }
@@ -62,9 +66,16 @@ pub fn load(live: bool) -> Result<Loaded> {
     let rules = Rules::current(Inventory::current(), &preferences);
     let list = suggestions::current(&reader, &preferences, &rules, live)?;
     let overview = reader.overview()?;
+    let inputs = Inputs::new(System::CURRENT).disk(&reader, &list, Catalog::current(), &rules.apps)?.left_behind(
+        &reader,
+        paths::home(),
+        preferences.stale_months,
+        &rules.apps,
+    );
     Ok(Loaded {
         status: status::measure(&overview, &list)?,
-        trash: reader.size(&trash::home()).unwrap_or(0),
+        trash: inputs.trash,
+        inputs,
         locked: overview.locked_by_permissions,
         list,
     })
@@ -79,6 +90,7 @@ pub fn reload() -> Result<Loaded> {
 
 /// Brings an index up to date. Only a complete scan replaces the last one.
 pub fn scan(disk: &DiskId, report: &(dyn Fn(ScanStatus) + Sync), cancel: CancelFlag) -> Result<Option<Loaded>> {
+    platform::check_account()?;
     let preferences = Preferences::load()?;
     let target = match disk {
         DiskId::Startup => IndexTarget::startup(&preferences)?,
@@ -94,43 +106,93 @@ pub fn scan(disk: &DiskId, report: &(dyn Fn(ScanStatus) + Sync), cancel: CancelF
         return Ok(None);
     }
     let loaded = reload()?;
+    // For "what grew" and the free-space chart; the scan stands without.
+    let _ = growth::record(&Reader::startup()?);
     let _ = readings::record(loaded.status.free_bytes, None);
     Ok(Some(loaded))
+}
+
+/// Whether this computer can ask for a password for one read.
+pub const CAN_SCAN_AS_ADMIN: bool = !cfg!(windows);
+
+/// Measures what only an administrator can read. The system asks for the
+/// password, not Ballast.
+pub fn scan_locked(report: &(dyn Fn(ScanStatus) + Sync), cancel: CancelFlag) -> Result<Loaded> {
+    platform::check_account()?;
+    let target = IndexTarget::startup(&Preferences::load()?)?;
+    admin_scan::measure_locked(&target, false, &Job { report, cancel, ..Job::default() })?;
+    reload()
 }
 
 #[derive(Debug, Clone)]
 pub struct CleanReport {
     pub outcomes: Vec<Outcome>,
-    pub record: CleanupRecord,
+    /// The log's record of it, to put it back.
+    pub record: Option<String>,
     /// Why it stopped early.
     pub problem: Option<String>,
     /// How much more is free than before, as measured.
     pub freed: i64,
 }
 
+/// Held while anything is cleaned or put back, by any Ballast.
+pub fn run_lock() -> Result<FileLock> {
+    platform::check_account()?;
+    autoclean::run_lock()?
+        .ok_or_else(|| Error::other("Ballast is already cleaning in the background. Try again in a moment."))
+}
+
 /// Cleans `items`, which a person has just confirmed, and nothing else.
+/// `drives` are the drives they were picked on.
 pub fn clean(
     items: &[PlanItem],
+    drives: Vec<MountedVolume>,
     permanently: bool,
     cancel: CancelFlag,
-    mut done: impl FnMut(usize),
+    done: impl FnMut(usize),
 ) -> Result<CleanReport> {
     let preferences = Preferences::load()?;
-    let before = free();
-    let mounted = volumes::mounted().0;
+    let mut cleaner = Cleaner::current(&preferences);
+    (cleaner.permanently, cleaner.cancel) = (permanently, cancel);
+    // The drive an item was listed on comes before what's connected now: one
+    // swapped for another meanwhile has other files at the same place.
+    let mounted = volumes::holding(&items.iter().map(|i| i.path.clone()).collect::<Vec<_>>());
+    cleaner.check = Some(Box::new(move |item: &PlanItem| {
+        let holds = |v: &&MountedVolume| paths::is_inside(&item.path, &v.path);
+        match drives.iter().find(holds).or_else(|| mounted.iter().find(holds)) {
+            Some(volume) => volumes::check_ready(volume, &item.path),
+            None => Ok(()),
+        }
+    }));
+    cleaned(&preferences, |log, each| cleaner.clean_logged(items, Origin::Person, log, each), done)
+}
+
+type Each<'a> = &'a mut dyn FnMut(&PlanItem, Option<&Outcome>);
+
+/// What goes around every removal: the lock, the log, and bringing the index
+/// up to date.
+pub fn cleaned(
+    preferences: &Preferences,
+    remove: impl FnOnce(&TrashLog, Each) -> (Vec<Outcome>, Option<String>),
+    mut done: impl FnMut(usize),
+) -> Result<CleanReport> {
+    let _lock = run_lock()?;
+    let log = TrashLog::default();
+    let (before, last) = (free(), log.load().pop().map(|r| r.id));
     let mut count = 0;
-    let cleanup = Cleanup { permanently, volumes: &mounted, cancel, ..Cleanup::new(Origin::Person, &preferences) };
-    let Report { outcomes, record, problem } = cleanup.run(items, |_, outcome| {
+    let (outcomes, problem) = remove(&log, &mut |_, outcome| {
         if outcome.is_some() {
             count += 1;
             done(count);
         }
-    })?;
+    });
+    scan::after_cleanup(&outcomes, preferences);
     let after = free();
     let freed = (after - before).max(0);
     if outcomes.iter().any(Outcome::succeeded) {
         let _ = readings::record(after, Some(freed));
     }
+    let record = log.load().pop().map(|r| r.id).filter(|id| Some(id) != last.as_ref());
     Ok(CleanReport { outcomes, record, problem, freed })
 }
 
@@ -152,20 +214,32 @@ pub struct PutBack {
 }
 
 pub fn put_back(id: &str) -> Result<PutBack> {
-    let preferences = Preferences::load()?;
+    let _lock = run_lock()?;
     let log = TrashLog::default();
     let record = log.load().into_iter().find(|r| r.id == id);
     let mut record = record.ok_or_else(|| Error::other("This cleanup is no longer in the history."))?;
     let (restored, problems) = record.put_back();
-    log.save(&record)?;
+    log.mark_restored(id, &restored)?;
     if !restored.is_empty() {
-        let mut touched: Vec<String> = restored.iter().map(|m| m.from.clone()).collect();
-        if platform::has_full_disk_access() {
-            touched.push(trash::home());
-        }
-        scan::remeasure(&touched, &volumes::mounted().0, &preferences, &Job::default());
+        scan::after_put_back(&restored, &Preferences::load()?);
     }
     Ok(PutBack { id: id.to_owned(), restored: restored.len(), problems })
+}
+
+/// Installers left in the folders downloads end up in, to look through.
+pub fn installers() -> Result<Vec<PlanItem>> {
+    let rules = Rules::current(Inventory::current(), &Preferences::load()?);
+    let apps: Vec<String> = rules.apps.installed.iter().map(|a| a.name.clone()).collect();
+    let folders = installers::folders(paths::home());
+    let found = installers::scan(&folders, &apps, System::CURRENT, Reader::startup().ok().as_ref());
+    Ok(found.iter().map(|i| i.item(&rules)).collect())
+}
+
+/// What can be cleaned on another drive, from its index.
+pub fn on_drive(id: &str) -> Result<Vec<PlanItem>> {
+    let rules = Rules::current(Inventory::current(), &Preferences::load()?);
+    let list = suggestions::current_on_drive(&DiskId::Drive(id.to_owned()).reader()?, &rules)?;
+    Ok(list.into_iter().map(|s| s.item).collect())
 }
 
 /// A cleanup, and how much of it is still in the Trash.
@@ -259,36 +333,4 @@ pub fn drives() -> Result<Drives> {
 
 pub fn forget(id: &str) -> Result<()> {
     volumes::forget(id, &paths::volumes_dir())
-}
-
-/// Changes one setting without losing what another Ballast saved meanwhile.
-pub fn change_preferences(change: impl FnOnce(&mut Preferences)) -> Result<Preferences> {
-    change_preferences_at(&Preferences::path(), change)
-}
-
-fn change_preferences_at(path: &str, change: impl FnOnce(&mut Preferences)) -> Result<Preferences> {
-    let _lock = FileLock::acquire(path)?;
-    let mut preferences = Preferences::load_from(path)?;
-    change(&mut preferences);
-    preferences.save_to(path)?;
-    Ok(preferences)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_setting_changes_and_the_rest_stays() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = paths::from_native(&dir.path().join("settings.json")).unwrap();
-        std::fs::write(&path, r#"{"menuBarShowsCPU": false, "protectedFolders": ["/x"]}"#).unwrap();
-        change_preferences_at(&path, |p| p.stale_months = 12).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("menuBarShowsCPU") && text.contains(r#""staleMonths": 12"#) && text.contains("/x"));
-        // Unreadable settings are never written over with the defaults.
-        std::fs::write(&path, "{").unwrap();
-        assert!(change_preferences_at(&path, |p| p.stale_months = 3).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
-    }
 }

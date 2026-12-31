@@ -3,6 +3,7 @@
 //! What reaches the disk: a full scan writes one new index, in order, once.
 //! An update writes only the rows that changed.
 
+mod after;
 mod lock;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ mod update;
 
 use std::collections::BTreeSet;
 
+pub use after::{after_cleanup, after_put_back};
 pub use lock::IndexLock;
 pub use update::{MAX_CHANGES, REPLAY_LIMIT, Replay};
 
@@ -301,6 +303,14 @@ pub enum Refreshed {
     Updated(usize),
     /// Folders measured, and why the log wasn't enough.
     Scanned(usize, FullScanReason),
+}
+
+/// Whether an app that stays open should update its index now, given the
+/// seconds since the last time and how far free space has moved. An update
+/// is cheap but wakes the disk, so a quiet one is left alone for longer.
+pub fn is_update_due(age: i64, free_change: i64) -> bool {
+    const BIG_CHANGE: u64 = 1 << 30;
+    age >= 5 * 60 && (free_change.unsigned_abs() >= BIG_CHANGE || age >= 30 * 60)
 }
 
 /// `update`, or a full scan when that isn't possible.

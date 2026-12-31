@@ -652,5 +652,18 @@ fn shared_developer_tools() -> Vec<Entry> {
             ".vscode-server/bin",
             "Installed again the next time you connect to this computer from VS Code.",
         ),
+        review(
+            "lmstudio.cache-models",
+            "LM Studio models",
+            ".cache/lm-studio/models",
+            Model,
+            "Models you downloaded in LM Studio.",
+        )
+        .owners(&["lm-studio", "LM Studio"]),
+        review("mlx.models", "MLX models", ".cache/mlx", Model, "Models you downloaded for MLX."),
+        cache("t3code.logs", "T3 Code logs", ".t3/userdata/logs", "T3 Code writes new ones as it runs.")
+            .action(CleanAction::Contents)
+            .owners(&["t3code", "T3 Code"])
+            .quit_first(),
     ]
 }

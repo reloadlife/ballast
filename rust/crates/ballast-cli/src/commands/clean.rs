@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 
-use ballast_core::catalog::Catalog;
-use ballast_core::cleaner::{Outcome, PlanItem};
-use ballast_core::cleanup::Cleanup;
-use ballast_core::history::Origin;
-use ballast_core::reader::Reader;
+use ballast_core::catalog::{Catalog, CleanAction};
+use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
+use ballast_core::history::{Origin, TrashLog};
 use ballast_core::safety::Level;
+use ballast_core::scan;
 use ballast_core::suggestions::{self, Suggestion};
-use ballast_core::{Error, Result, format, readings, status};
+use ballast_core::volumes::{self, MountedVolume};
+use ballast_core::{Error, Result, autoclean, format, paths, platform, readings, status};
 use serde::Serialize;
 
-use super::{Session, absolute, person, scan::refresh_status};
+use super::drive::{self, Which, path_on};
+use super::{Session, person, scan::refresh_status};
 use crate::output::{Output, size};
 
 #[derive(clap::Args)]
@@ -21,6 +22,8 @@ pub struct Options {
     /// Everything on the list that's safe
     #[arg(long)]
     safe: bool,
+    #[command(flatten)]
+    which: Which,
     /// Do it, rather than show what would happen
     #[arg(long)]
     yes: bool,
@@ -93,19 +96,35 @@ fn pick(asked: &[String], list: &[Suggestion], catalog: &Catalog) -> (Vec<PlanIt
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
-    let list = session.suggestions(&Reader::startup()?, false)?;
+    let (reader, disk) = options.which.open()?;
+    let volume = match &disk {
+        Some(disk) => {
+            Some(disk.mounted.as_ref().ok_or_else(|| Error::other(format!("{} isn't connected.", disk.name)))?)
+        }
+        None => None,
+    };
+    let list = drive::suggestions(&session, &reader, disk.as_ref(), false)?;
+    // Not kept open: the index is written afterwards.
+    drop(reader);
     let asked: Vec<String> = if options.safe {
         list.iter().filter(|s| s.can_clean()).map(|s| s.item.path.clone()).collect()
     } else {
-        options.paths.iter().map(|p| absolute(p)).collect::<Result<_>>()?
+        options.paths.iter().map(|p| path_on(disk.as_ref(), p)).collect::<Result<_>>()?
     };
     let (items, mut refused) = pick(&asked, &list, Catalog::current());
     if options.review {
-        return review(&asked, &list, options.permanently, &session);
+        return review(&asked, &list, options.permanently, &session, volume);
     }
     let (lines, next) = if options.yes {
-        let outcomes = clean(&items, false, Origin::Agent, &session)?;
-        refresh_status(&session)?;
+        // Never beside an auto-clean, or another of these.
+        let lock = autoclean::run_lock()?;
+        let Some(_lock) = lock else {
+            return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
+        };
+        let outcomes = clean(&items, false, Origin::Agent, &session, volume)?;
+        if volume.is_none() {
+            refresh_status(&session)?;
+        }
         refused
             .extend(outcomes.iter().filter(|o| !o.succeeded()).map(|o| Line::new(&o.item.path, None, o.error.clone())));
         let done: Vec<Line> = outcomes
@@ -141,25 +160,49 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     })
 }
 
-/// A person at a terminal decides about each item: what needs a look, a
-/// tool's own command, the Trash itself. What's blocked or in use still can't
-/// go, and everything is checked again right before it does.
-fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Session) -> Result<()> {
+/// What was asked for, from the list: what needs a look, a tool's own
+/// command, the Trash itself.
+fn review(
+    asked: &[String],
+    list: &[Suggestion],
+    permanently: bool,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<()> {
     person::required()?;
     let mut items: Vec<PlanItem> = Vec::new();
     for path in asked {
-        let Some(suggestion) = list.iter().find(|s| s.item.path == *path) else {
-            println!("Not on Ballast's list: {path}");
-            continue;
-        };
-        let mut item = suggestion.item.clone();
+        match list.iter().find(|s| s.item.path == *path) {
+            Some(suggestion) => items.push(suggestion.item.clone()),
+            None => println!("Not on Ballast's list: {path}"),
+        }
+    }
+    decide(items, permanently, session, volume)
+}
+
+/// A person at a terminal decides about each item. What's blocked or in use
+/// still can't go, and everything is checked again right before it does.
+/// `volume` is the drive they're on, when that isn't the startup disk.
+pub(super) fn decide(
+    candidates: Vec<PlanItem>,
+    permanently: bool,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<()> {
+    person::required()?;
+    let mut items: Vec<PlanItem> = Vec::new();
+    for mut item in candidates {
         println!("\n{}  {}\n{}\n{}", format::bytes(item.bytes), item.path, item.safety.reason, item.action.summary());
         if item.safety.stops() || items.iter().any(|i| i.path == item.path) {
             continue;
         }
+        if let CleanAction::Uninstall { data, .. } = &item.action {
+            data.iter().for_each(|path| println!("  with {path}"));
+        }
         let forever = item.action.is_always_permanent() || (permanently && !item.action.is_always_trashed());
-        let question = if forever { "This can't be undone. Do it?" } else { "Move it to the Trash?" };
-        if person::agrees(question)? {
+        let agreed =
+            if forever { person::types(paths::name(&item.path))? } else { person::agrees("Move it to the Trash?")? };
+        if agreed {
             item.included = true;
             items.push(item);
         }
@@ -168,28 +211,50 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
         println!("Nothing was changed.");
         return Ok(());
     }
-    let before = status::capacity().map(|c| c.free);
-    for outcome in clean(&items, permanently, Origin::Person, session)? {
+    let Some(_lock) = autoclean::run_lock()? else {
+        return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
+    };
+    let free = || volume.map_or_else(status::capacity, |v| platform::capacity(&v.path)).map(|c| c.free);
+    let before = free();
+    for outcome in clean(&items, permanently, Origin::Person, session, volume)? {
         let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
         println!("{}: {result}", outcome.item.path);
     }
-    refresh_status(session)?;
-    if let (Some(before), Some(after)) = (before, status::capacity().map(|c| c.free)) {
+    // An app or an installer can go before the first scan.
+    if volume.is_none() && paths::exists(&paths::index()) {
+        refresh_status(session)?;
+    }
+    if let (Some(before), Some(after)) = (before, free()) {
         let freed = (after - before).max(0);
-        readings::record(after, Some(freed))?;
+        if volume.is_none() {
+            readings::record(after, Some(freed))?;
+        }
         println!("{} freed. {} free now.", format::bytes(freed), format::bytes(after));
     }
     Ok(())
 }
 
-fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
-    let report = Cleanup { permanently, ..Cleanup::new(origin, &session.preferences) }.run(items, |_, _| {})?;
-    report.problem.map_or(Ok(report.outcomes), |p| Err(Error::other(p)))
+fn clean(
+    items: &[PlanItem],
+    permanently: bool,
+    origin: Origin,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<Vec<Outcome>> {
+    platform::check_account()?;
+    let mut cleaner = Cleaner::current(&session.preferences);
+    cleaner.permanently = permanently;
+    if let Some(volume) = volume {
+        cleaner.check = Some(Box::new(|item| volumes::check_ready(volume, &item.path)));
+    }
+    let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
+    scan::after_cleanup(&outcomes, &session.preferences);
+    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
 }
 
 #[cfg(test)]
 mod tests {
-    use ballast_core::catalog::{Category, CleanAction, Found, Target};
+    use ballast_core::catalog::{Category, Found, Target};
     use ballast_core::reclaim::Reclaim;
     use ballast_core::safety::Safety;
     use ballast_core::system::System;
