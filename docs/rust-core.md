@@ -92,7 +92,7 @@ The app also drops keys and rules it doesn't know when it saves. `trash-log.json
 - **Settings that can't be read are an error**, not the defaults: the defaults would forget which folders are protected.
 - **Names that aren't valid Unicode** are shown with `�` and never acted on.
 - **The monitor's history is written every two minutes**, not every 15 seconds, and a sample the app saved in the same 15 seconds isn't saved twice. Drive temperatures are read once a minute at most, so drives can sleep.
-- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, or the processor reaches 92 °C.
+- **Holding a fan lasts only as long as the command.** Swift leaves it held. Here the fans go back to automatic when the command ends, is killed, something else changes them, the processor reaches 92 °C, or any part gets near its own limit. Only one hold runs at a time, and a graphics card keeps its own fan.
 - **The system's own processes can't be quit**, even those of this account, such as Finder.
 - **Screen recordings and big databases come from the index's list of big files**, so they're missing until a full scan has made one.
 - **An Android virtual device whose settings can't be read** keeps every system image: any of them may be in use.

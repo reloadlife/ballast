@@ -115,6 +115,43 @@ pub fn act(process: &Process, action: Action) -> Result<()> {
     os::signal(process.pid, process.started, action)
 }
 
+/// The same for all of an app's processes. Those that end meanwhile don't
+/// matter while any is left, and a pause works for all of them or for none.
+pub fn act_all(processes: &[&Process], action: Action) -> Result<()> {
+    each(processes, action, act, is_running)
+}
+
+fn each(
+    processes: &[&Process],
+    action: Action,
+    mut act: impl FnMut(&Process, Action) -> Result<()>,
+    is_running: impl Fn(&Process) -> bool,
+) -> Result<()> {
+    let mut done: Vec<&Process> = Vec::new();
+    let (mut ended, mut failed) = (None, None);
+    for process in processes {
+        match act(process, action) {
+            Ok(()) => done.push(process),
+            Err(error) if !is_running(process) => ended = Some(error),
+            Err(error) => {
+                failed.get_or_insert(error);
+                if action == Action::Pause {
+                    break;
+                }
+            }
+        }
+    }
+    if failed.is_some() && action == Action::Pause {
+        for process in &done {
+            let _ = act(process, Action::Resume);
+        }
+    }
+    match failed.or(ended.filter(|_| done.is_empty())) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Whether this very process still runs, not a later one with its number.
 pub fn is_running(process: &Process) -> bool {
     os::started(process.pid) == Some(process.started)
@@ -174,6 +211,35 @@ mod tests {
         let of = |pid, parent| process(System::CURRENT, pid, parent, path, 1.0, 1);
         let groups = group(System::CURRENT, &[of(900_002, 900_001), of(900_001, 5), of(900_003, 900_002)]);
         assert_eq!(targets(&groups[0]).iter().map(|p| p.pid).collect::<Vec<_>>(), [900_001]);
+    }
+
+    #[test]
+    fn an_app_is_never_left_half_paused() {
+        let app: Vec<Process> = (1..=3).map(|pid| Process { pid, ..Process::default() }).collect();
+        let app: Vec<&Process> = app.iter().collect();
+        let run = |ended: &[u32], refused: &[u32], action| {
+            let mut paused = Vec::new();
+            let result = each(
+                &app,
+                action,
+                |p, action| {
+                    if ended.contains(&p.pid) || refused.contains(&p.pid) {
+                        return Err(Error::other("no"));
+                    }
+                    match action {
+                        Action::Resume => paused.retain(|pid| *pid != p.pid),
+                        _ => paused.push(p.pid),
+                    }
+                    Ok(())
+                },
+                |p| !ended.contains(&p.pid),
+            );
+            (result.is_ok(), paused)
+        };
+        assert_eq!(run(&[2], &[], Action::Pause), (true, vec![1, 3]), "one that ended doesn't matter");
+        assert_eq!(run(&[], &[3], Action::Pause), (false, vec![]), "what was paused runs again");
+        assert_eq!(run(&[], &[1], Action::Quit), (false, vec![2, 3]), "the rest is still asked");
+        assert!(!run(&[1, 2, 3], &[], Action::Quit).0);
     }
 
     #[test]

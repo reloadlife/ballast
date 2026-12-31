@@ -589,8 +589,14 @@ impl FanControl for Zones {
     fn hold(&mut self, _index: usize, _speed: super::thermal::Speed) -> Result<()> {
         Err(Error::other(NO_DRIVER))
     }
-    fn release(&mut self) -> Result<()> {
+    fn release(&mut self, _only: Option<&[usize]>) -> Result<()> {
         Ok(())
+    }
+    fn note(&self, _index: usize) -> String {
+        String::new()
+    }
+    fn recall(&mut self, _note: &str) -> Option<usize> {
+        None
     }
 }
 
