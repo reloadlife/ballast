@@ -1,8 +1,8 @@
 use ballast_core::catalog::CleanAction;
-use ballast_core::cleaner::PlanItem;
-use ballast_core::duplicates::{self, Group, Progress, Report, Stage};
+use ballast_core::cleaner::{Cleaner, PlanItem};
+use ballast_core::duplicates::{self, Choice, Group, Progress, Report, Stage};
 use ballast_core::files::LARGE_FILE_THRESHOLD;
-use ballast_core::history::Origin;
+use ballast_core::history::TrashLog;
 use ballast_core::locks::FileLock;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
@@ -162,7 +162,8 @@ fn find(options: &Options, session: &Session, output: &Output) -> Result<Report>
 /// A person picks the copy to keep in each set, then says yes to each of the
 /// others. All of it goes to the Trash.
 fn review(report: &Report, limit: usize, session: &Session) -> Result<()> {
-    let mut chosen: Vec<(&Group, &str, Vec<PlanItem>)> = Vec::new();
+    platform::check_account()?;
+    let mut chosen: Vec<Choice> = Vec::new();
     for group in report.groups.iter().take(limit) {
         println!("\n{} copies of {}:", group.copies.len(), format::bytes(group.size));
         for (i, copy) in group.copies.iter().enumerate() {
@@ -187,7 +188,7 @@ fn review(report: &Report, limit: usize, session: &Session) -> Result<()> {
             }
         }
         if !items.is_empty() {
-            chosen.push((group, &keep.path, items));
+            chosen.push(Choice { group, kept: &keep.path, remove: items });
         }
     }
     if chosen.is_empty() {
@@ -197,17 +198,16 @@ fn review(report: &Report, limit: usize, session: &Session) -> Result<()> {
     let Some(_lock) = FileLock::try_acquire(&paths::join(paths::support_dir(), "autoclean-run"))? else {
         return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
     };
-    let outcomes = clean::logged(false, Origin::Person, session, |cleaner, each| {
-        let mut outcomes = Vec::new();
-        for (group, kept, items) in &chosen {
-            outcomes.extend(group.remove(kept, items, cleaner, &mut *each)?);
-        }
-        Ok(outcomes)
-    })?;
+    let cleaner = Cleaner::current(&session.preferences);
+    let (outcomes, problem) = duplicates::remove(&chosen, cleaner, &TrashLog::default(), |_, _| {});
+    clean::index_catches_up(&outcomes, session);
     for outcome in &outcomes {
         println!("{}: {}", outcome.item.path, outcome.error.as_deref().unwrap_or("in the Trash"));
     }
     refresh_status(session)?;
+    if let Some(problem) = problem {
+        return Err(Error::other(problem));
+    }
     println!("The space comes back once the Trash is emptied.");
     Ok(())
 }

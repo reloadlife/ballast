@@ -28,6 +28,9 @@ pub struct Stamp {
     pub identity: Identity,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// When the system last saw anything about it change. Programs can set
+    /// `modified` back, but not this.
+    pub changed: Option<i128>,
 }
 
 impl Stamp {
@@ -39,11 +42,15 @@ impl Stamp {
 
     fn of_open(file: &File) -> Option<Self> {
         let info = file.metadata().ok().filter(|i| i.is_file() && !platform::is_in_the_cloud(i))?;
-        Some(Self { identity: Identity::of(file)?, size: info.len(), modified: info.modified().ok() })
+        Some(Self {
+            identity: Identity::of(file)?,
+            size: info.len(),
+            modified: info.modified().ok(),
+            changed: changed(file),
+        })
     }
 
-    /// Whether the file at `path` is still that one, unchanged. Another name
-    /// for it may have come or gone.
+    /// Whether the file at `path` is still that one, untouched.
     pub fn still_describes(&self, path: &str) -> bool {
         Self::of(path).is_some_and(|now| self.matches(&now))
     }
@@ -53,6 +60,28 @@ impl Stamp {
             && self.size == other.size
             && self.modified.is_some()
             && self.modified == other.modified
+            && self.changed == other.changed
+    }
+}
+
+#[cfg(unix)]
+fn changed(file: &File) -> Option<i128> {
+    use std::os::unix::fs::MetadataExt;
+    let info = file.metadata().ok()?;
+    Some(i128::from(info.ctime()) * 1_000_000_000 + i128::from(info.ctime_nsec()))
+}
+
+#[cfg(windows)]
+fn changed(file: &File) -> Option<i128> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx};
+    // SAFETY: an open handle; the size passed is the struct's, which is plain
+    // data.
+    unsafe {
+        let mut info: FILE_BASIC_INFO = std::mem::zeroed();
+        let size = size_of::<FILE_BASIC_INFO>() as u32;
+        (GetFileInformationByHandleEx(file.as_raw_handle(), FileBasicInfo, (&raw mut info).cast(), size) != 0)
+            .then_some(info.ChangeTime.into())
     }
 }
 

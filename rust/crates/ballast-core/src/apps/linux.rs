@@ -60,6 +60,13 @@ pub(super) fn running() -> Vec<RunningApp> {
         if name.is_empty() || PLUMBING.contains(&name) {
             continue;
         }
+        // Started from its own script, an IDE is only "java".
+        if file == "java"
+            && let Some((name, id)) = std::fs::read(folder.join("cmdline")).ok().and_then(|line| ide(&line))
+        {
+            found.push(RunningApp { name, id, pid, path: program });
+            continue;
+        }
         let flatpak = flatpak_id(&folder);
         let known = flatpak
             .as_deref()
@@ -78,6 +85,15 @@ pub(super) fn running() -> Vec<RunningApp> {
         }
     }
     found
+}
+
+/// "JetBrains PyCharm2025.1" and the name of the folders that version uses,
+/// from the options its launcher passes to Java.
+fn ide(command_line: &[u8]) -> Option<(String, String)> {
+    let options = command_line.split(|b| *b == 0).filter_map(|o| std::str::from_utf8(o).ok());
+    let folder = options.filter_map(|o| o.strip_prefix("-Didea.paths.selector=")).next()?;
+    let vendor = if folder.starts_with("AndroidStudio") { "Android Studio" } else { "JetBrains" };
+    Some((format!("{vendor} {folder}"), folder.to_owned()))
 }
 
 fn flatpak_id(process: &Path) -> Option<String> {
@@ -154,5 +170,8 @@ mod tests {
         let text = "[Desktop Entry]\nName=Firefox\nName[de]=Feuerfuchs\nExec=env A=1 /usr/lib/firefox/firefox %u\n[Desktop Action new]\nName=New\nExec=x\n";
         assert_eq!(parse_desktop(text), Some(("Firefox".into(), Some("firefox".into()))));
         assert_eq!(parse_desktop("[Desktop Entry]\nName=X\nHidden=true\n"), None);
+        let line = b"java\0-Xmx2g\0-Didea.paths.selector=PyCharm2025.1\0com.intellij.idea.Main\0";
+        assert_eq!(ide(line), Some(("JetBrains PyCharm2025.1".into(), "PyCharm2025.1".into())));
+        assert_eq!(ide(b"java\0-jar\0x.jar\0"), None);
     }
 }

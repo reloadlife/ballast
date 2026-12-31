@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use rustc_hash::FxHashMap;
 
+use crate::catalog::CleanAction;
 use crate::cleaner::{Cleaner, Outcome, PlanItem};
+use crate::history::{Origin, TrashLog};
 use crate::reader::BigFile;
 use crate::sharing::{Sharing, Volume};
 use crate::sync::CancelFlag;
@@ -135,55 +137,59 @@ impl Group {
         self.freed(kept).values().sum()
     }
 
-    /// Moves chosen copies to the Trash, keeping `kept`. Right before each
-    /// one goes, both it and the kept copy have to be the very files whose
-    /// contents were compared, untouched since: so there's always one left.
-    /// `each` is called as [`Cleaner::clean`] calls it.
-    pub fn remove(
-        &self,
-        kept: &str,
-        chosen: &[PlanItem],
-        cleaner: &mut Cleaner,
-        mut each: impl FnMut(&PlanItem, Option<&Outcome>),
-    ) -> Result<Vec<Outcome>> {
+    /// Why `path` can't go while `kept` stays, looking at both files now.
+    fn check(&self, kept: &str, path: &str) -> std::result::Result<(), String> {
         let find = |path: &str| self.copies.iter().find(|c| c.path == path);
-        let keep = find(kept).ok_or_else(|| Error::other(format!("{kept} isn't one of these copies.")))?;
-        if keep.is_in_trash() {
-            return Err(Error::other("The copy to keep is in the Trash, and would go with it. Keep another one."));
-        }
-        // A copy is someone's own file, not a cache: always with a way back.
-        cleaner.permanently = false;
-        let mut outcomes = Vec::new();
-        for item in chosen {
-            if cleaner.cancel.is_set() {
-                break;
+        let problem = match (find(kept), find(path)) {
+            (Some(keep), _) if keep.is_in_trash() => "The copy to keep is in the Trash, and would go with it.",
+            (None, _) | (_, None) => "It isn't one of these copies.",
+            (Some(keep), Some(copy))
+                if copy.path == keep.path || copy.stamp.identity.is_same_file(&keep.stamp.identity) =>
+            {
+                "That's the copy to keep."
             }
-            let problem = match find(&item.path) {
-                None => Some("It isn't one of these copies."),
-                Some(copy) if copy.path == keep.path || copy.stamp.identity.is_same_file(&keep.stamp.identity) => {
-                    Some("That's the copy to keep.")
-                }
-                Some(copy) if copy.is_in_trash() => Some("It's already in the Trash."),
-                Some(copy) if !copy.stamp.still_describes(&copy.path) => {
-                    Some("It changed since it was compared. Look for duplicates again.")
-                }
-                Some(_) if !keep.stamp.still_describes(&keep.path) => {
-                    Some("The copy to keep changed or is gone, so this one stays. Look for duplicates again.")
-                }
-                Some(_) => None,
-            };
-            match problem {
-                Some(problem) => {
-                    let error = Some(problem.to_owned());
-                    let outcome = Outcome { item: item.clone(), error, note: None, moves: Vec::new() };
-                    each(item, Some(&outcome));
-                    outcomes.push(outcome);
-                }
-                None => outcomes.extend(cleaner.clean(std::slice::from_ref(item), &mut each)),
+            (_, Some(copy)) if copy.is_in_trash() => "It's already in the Trash.",
+            (_, Some(copy)) if !copy.stamp.still_describes(&copy.path) => {
+                "It changed since it was compared. Look for duplicates again."
             }
-        }
-        Ok(outcomes)
+            (Some(keep), _) if !keep.stamp.still_describes(&keep.path) => {
+                "The copy to keep changed or is gone, so this one stays. Look for duplicates again."
+            }
+            _ => return Ok(()),
+        };
+        Err(problem.to_owned())
     }
+}
+
+/// What someone decided about one group.
+pub struct Choice<'a> {
+    pub group: &'a Group,
+    pub kept: &'a str,
+    pub remove: Vec<PlanItem>,
+}
+
+/// Moves chosen copies to the Trash. Right before each one goes, both it and
+/// the kept copy have to be the very files whose contents were compared,
+/// untouched since: so there's always one left. Also says why when it had to
+/// stop because the log couldn't be written.
+pub fn remove<'a>(
+    choices: &'a [Choice<'a>],
+    mut cleaner: Cleaner<'a>,
+    log: &TrashLog,
+    each: impl FnMut(&PlanItem, Option<&Outcome>),
+) -> (Vec<Outcome>, Option<String>) {
+    // A copy is someone's own file, not a cache: always with a way back.
+    cleaner.permanently = false;
+    cleaner.check = Some(Box::new(move |item| {
+        // Every group that has it must agree, and one has to.
+        let mut groups = choices.iter().filter(|c| c.remove.iter().any(|i| i.path == item.path)).peekable();
+        if item.action != CleanAction::Remove || groups.peek().is_none() {
+            return Err("It isn't one of these copies.".into());
+        }
+        groups.try_for_each(|c| c.group.check(c.kept, &item.path))
+    }));
+    let items: Vec<PlanItem> = choices.iter().flat_map(|c| c.remove.iter().cloned()).collect();
+    cleaner.clean_logged(&items, Origin::Person, log, each)
 }
 
 #[derive(Debug, Default)]

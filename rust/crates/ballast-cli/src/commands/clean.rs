@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use ballast_core::catalog::Catalog;
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
-use ballast_core::history::{CleanupRecord, Origin, TrashLog};
+use ballast_core::history::{Origin, TrashLog};
 use ballast_core::locks::FileLock;
 use ballast_core::reader::Reader;
 use ballast_core::safety::Level;
@@ -164,8 +164,9 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
             continue;
         }
         let forever = item.action.is_always_permanent() || (permanently && !item.action.is_always_trashed());
-        let question = if forever { "This can't be undone. Do it?" } else { "Move it to the Trash?" };
-        if person::agrees(question)? {
+        let agreed =
+            if forever { person::types(paths::name(&item.path))? } else { person::agrees("Move it to the Trash?")? };
+        if agreed {
             item.included = true;
             items.push(item);
         }
@@ -192,37 +193,16 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
 }
 
 fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
-    logged(permanently, origin, session, |cleaner, each| Ok(cleaner.clean(items, each)))
-}
-
-/// Called for an item with None before it's cleaned, and with how it went.
-pub(super) type Each<'a> = dyn FnMut(&PlanItem, Option<&Outcome>) + 'a;
-
-/// Runs a cleanup so that it can be undone, and brings the index up to date.
-pub(super) fn logged(
-    permanently: bool,
-    origin: Origin,
-    session: &Session,
-    run: impl FnOnce(&mut Cleaner, &mut Each) -> Result<Vec<Outcome>>,
-) -> Result<Vec<Outcome>> {
+    platform::check_account()?;
     let mut cleaner = Cleaner::current(&session.preferences);
     cleaner.permanently = permanently;
-    let cancel = cleaner.cancel.clone();
-    let log = TrashLog::default();
-    let mut record = CleanupRecord::new(permanently, origin);
-    let mut problem = None;
-    let outcomes = run(&mut cleaner, &mut |item, outcome| {
-        // Logged after every item, so a run stopped halfway can be undone.
-        if outcome.is_some_and(|o| record.add(o))
-            && let Err(error) = log.save(&record)
-        {
-            problem = Some(format!(
-                "{} was moved to the Trash, but that couldn't be logged ({error}), so undo won't know about it. Stopped there; put it back from the Trash if you need it.",
-                item.path
-            ));
-            cancel.set();
-        }
-    })?;
+    let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
+    index_catches_up(&outcomes, session);
+    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
+}
+
+/// Measures again what a cleanup touched.
+pub(super) fn index_catches_up(outcomes: &[Outcome], session: &Session) {
     // What macOS hid in a partly emptied folder would be indexed as gone.
     let full = platform::has_full_disk_access();
     let mut touched: Vec<String> = outcomes
@@ -235,7 +215,6 @@ pub(super) fn logged(
     }
     // The index catches up later when this fails; the cleanup still stands.
     scan::remeasure(&touched, &[], &session.preferences, &Job::default());
-    problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
 }
 
 #[cfg(test)]

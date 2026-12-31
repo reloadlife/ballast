@@ -31,6 +31,7 @@ struct Answer {
 }
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
+    platform::check_account()?;
     // Run from a terminal, macOS checks the terminal's access, not Ballast's:
     // every protected folder would read as empty and replace good sizes.
     if !platform::has_full_disk_access() {

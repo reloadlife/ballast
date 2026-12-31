@@ -29,11 +29,14 @@ impl Folder {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
-    /// Other contents of the same size, later than the clock's last tick.
+    /// Other contents of the same size, with the date set back.
     fn edit(&self, name: &str) {
+        let path = paths::native(&self.at(name));
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        // Later than the clock's last tick.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         self.write(name, &random(100_000));
-        let file = std::fs::OpenOptions::new().write(true).open(paths::native(&self.at(name))).unwrap();
-        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(before).unwrap();
     }
     fn has(&self, name: &str) -> bool {
         paths::exists(&self.at(name))
@@ -158,7 +161,13 @@ fn clones_are_detected_and_free_nothing() {
 
 fn copy(path: &str, modified: i64, sharing: Option<Sharing>) -> Copy {
     let identity = Identity { device: 1, inode: 1, links: 1 };
-    Copy { path: path.into(), bytes: 100, modified, sharing, stamp: Stamp { identity, size: 90, modified: None } }
+    Copy {
+        path: path.into(),
+        bytes: 100,
+        modified,
+        sharing,
+        stamp: Stamp { identity, size: 90, modified: None, changed: None },
+    }
 }
 
 #[test]
@@ -204,19 +213,21 @@ fn item(path: &str) -> PlanItem {
     }
 }
 
-fn remove(folder: &Folder, group: &Group, kept: &str, chosen: &[&str]) -> Result<Vec<Option<String>>> {
-    let mut cleaner = Cleaner::new(Rules::new(System::CURRENT, &folder.root, Inventory::default(), &[]));
-    let chosen: Vec<PlanItem> = chosen.iter().map(|n| item(&folder.at(n))).collect();
-    let mut seen = 0;
-    let outcomes = group.remove(&folder.at(kept), &chosen, &mut cleaner, |_, outcome| {
-        seen += usize::from(outcome.is_some());
-    })?;
-    assert_eq!(seen, outcomes.len());
+fn remove(folder: &Folder, group: &Group, kept: &str, chosen: &[&str]) -> Vec<Option<String>> {
+    let cleaner = Cleaner::new(Rules::new(System::CURRENT, &folder.root, Inventory::default(), &[]));
+    let log = TrashLog::at(&paths::join(&folder.root, "trash-log.json"));
+    let before = log.load().len();
+    let remove = chosen.iter().map(|n| item(&folder.at(n))).collect();
+    let choices = [Choice { group, kept: &folder.at(kept), remove }];
+    let (outcomes, problem) = super::remove(&choices, cleaner, &log, |_, _| {});
+    assert_eq!((outcomes.len(), problem), (chosen.len(), None));
+    let moved = outcomes.iter().any(|o| !o.moves.is_empty());
+    assert_eq!(log.load().len(), before + usize::from(moved), "one entry however many went");
     // Nothing this leaves in the real Trash.
     for moved in outcomes.iter().flat_map(|o| &o.moves) {
         trash::restore(&moved.to, &format!("{}.trashed", moved.from)).unwrap();
     }
-    Ok(outcomes.into_iter().map(|o| o.error).collect())
+    outcomes.into_iter().map(|o| o.error).collect()
 }
 
 #[test]
@@ -231,19 +242,19 @@ fn removing_never_takes_the_last_copy() {
     let group = &folder.find(&all).groups[0];
     // Every one of them asked for: the one to keep stays, and nothing that
     // wasn't compared goes.
-    let errors = remove(&folder, group, "a", &["b", "a", "other"]).unwrap();
+    let errors = remove(&folder, group, "a", &["b", "a", "other"]);
     assert!(errors[0].is_none(), "{errors:?}");
     assert!(errors[1].as_ref().unwrap().contains("to keep") && errors[2].as_ref().unwrap().contains("isn't one"));
     assert!(folder.has("a") && !folder.has("b") && folder.has("other"));
-    assert!(remove(&folder, group, "other", &["c"]).is_err() && folder.has("c"));
+    assert!(remove(&folder, group, "other", &["c"])[0].is_some() && folder.has("c"));
 
     // The copy to remove was edited since, or the kept one was.
     folder.edit("c");
-    assert!(remove(&folder, group, "a", &["c"]).unwrap()[0].as_ref().unwrap().contains("changed"));
+    assert!(remove(&folder, group, "a", &["c"])[0].as_ref().unwrap().contains("changed"));
     folder.edit("a");
-    assert!(remove(&folder, group, "a", &["d"]).unwrap()[0].as_ref().unwrap().contains("to keep changed"));
+    assert!(remove(&folder, group, "a", &["d"])[0].as_ref().unwrap().contains("to keep changed"));
     std::fs::remove_file(paths::native(&folder.at("a"))).unwrap();
-    assert!(remove(&folder, group, "a", &["d"]).unwrap()[0].is_some());
+    assert!(remove(&folder, group, "a", &["d"])[0].is_some());
     assert!(folder.has("c") && folder.has("d"));
 }
 
@@ -256,7 +267,7 @@ fn a_copy_in_the_trash_is_not_a_copy_to_keep() {
     }
     let group = &folder.find(&["a", ".Trash/a"]).groups[0];
     assert_eq!(group.suggested_keep(), folder.at("a"));
-    assert!(remove(&folder, group, ".Trash/a", &["a"]).is_err() && folder.has("a"));
-    let errors = remove(&folder, group, "a", &[".Trash/a"]).unwrap();
+    assert!(remove(&folder, group, ".Trash/a", &["a"])[0].is_some() && folder.has("a"));
+    let errors = remove(&folder, group, "a", &[".Trash/a"]);
     assert!(errors[0].as_ref().unwrap().contains("already in the Trash"));
 }

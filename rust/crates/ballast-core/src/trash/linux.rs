@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
-use super::{delete_inside, remove};
+use super::{delete_inside, is_real_folder, remove};
 use crate::paths::{self, join};
 use crate::platform;
 use crate::volumes::MountTable;
@@ -136,6 +136,42 @@ fn local_time() -> String {
     )
 }
 
+fn decoded(text: &str) -> Option<String> {
+    let (mut out, mut rest) = (Vec::with_capacity(text.len()), text.as_bytes());
+    while let [byte, after @ ..] = rest {
+        rest = after;
+        if *byte != b'%' {
+            out.push(*byte);
+            continue;
+        }
+        let digits = std::str::from_utf8(rest.get(..2)?).ok()?;
+        out.push(u8::from_str_radix(digits, 16).ok()?);
+        rest = &rest[2..];
+    }
+    String::from_utf8(out).ok()
+}
+
+/// By the Trash's own record: absolute in the home folder's, relative to
+/// the drive on others.
+pub(super) fn is_from(trashed: &str, original: &str) -> bool {
+    let Some(trash) = paths::parent(trashed).filter(|f| paths::name(f) == "files").and_then(paths::parent) else {
+        return false;
+    };
+    let record = std::fs::read_to_string(format!("{trash}/info/{}.trashinfo", paths::name(trashed)));
+    let path = record.ok().and_then(|r| r.lines().find_map(|l| l.strip_prefix("Path=")).and_then(decoded));
+    let Some(path) = path else { return false };
+    let path = if path.starts_with('/') {
+        path
+    } else {
+        // "$top/.Trash-1000" or "$top/.Trash/1000".
+        let folder = paths::parent(trash).unwrap_or("/");
+        let top = if paths::name(folder) == ".Trash" { paths::parent(folder).unwrap_or("/") } else { folder };
+        join(top, &path)
+    };
+    let folder = paths::parent(original).map(paths::canonical).unwrap_or_default();
+    path == original || path == join(&folder, paths::name(original))
+}
+
 /// Drops the record of something that left `files/`.
 pub(super) fn forget(trashed: &str) {
     let Some(files) = paths::parent(trashed).filter(|f| paths::name(f) == "files") else { return };
@@ -145,26 +181,31 @@ pub(super) fn forget(trashed: &str) {
 }
 
 pub(super) fn empty(drives: &[String]) -> io::Result<usize> {
+    Ok(empty_one(&home()) + drives.iter().map(|d| empty_one(d)).sum::<usize>())
+}
+
+/// Returns how much couldn't be removed.
+fn empty_one(trash: &str) -> usize {
     let mut failed = 0;
-    for trash in std::iter::once(home()).chain(drives.iter().cloned()) {
-        let files = join(&trash, "files");
-        match delete_inside(&files) {
-            Ok(count) => failed += count,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        // Records only of what's really gone.
-        for record in paths::names_in(&join(&trash, "info")) {
-            let name = record.strip_suffix(".trashinfo").unwrap_or(&record);
-            if std::fs::symlink_metadata(join(&files, name)).is_err() {
-                let _ = std::fs::remove_file(format!("{trash}/info/{record}"));
-            }
-        }
-        for rest in ["expunged", "directorysizes"] {
-            let _ = remove(join(&trash, rest).as_ref());
+    let (files, info) = (join(trash, "files"), join(trash, "info"));
+    match delete_inside(&files) {
+        Ok(count) => failed += count,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        // One drive's trouble doesn't keep the others full.
+        Err(_) => failed += 1,
+    }
+    // Records only, and only of what's really gone.
+    let records = if is_real_folder(&info) { paths::names_in(&info) } else { Vec::new() };
+    for record in records {
+        let Some(name) = record.strip_suffix(".trashinfo") else { continue };
+        if std::fs::symlink_metadata(join(&files, name)).is_err() {
+            let _ = std::fs::remove_file(join(&info, &record));
         }
     }
-    Ok(failed)
+    for rest in ["expunged", "directorysizes"] {
+        let _ = remove(join(trash, rest).as_ref());
+    }
+    failed
 }
 
 #[cfg(test)]
@@ -178,6 +219,8 @@ mod tests {
             ("a.2.jpg", ".env.3", "dir.2")
         );
         assert_eq!(encoded("/home/me/a b%ü"), "/home/me/a%20b%25%C3%BC");
+        assert_eq!(decoded("/home/me/a%20b%25%C3%BC").as_deref(), Some("/home/me/a b%ü"));
+        assert_eq!((decoded("a%2"), decoded("a%zz"), decoded("%FF")), (None, None, None));
         assert_eq!(local_time().len(), 19);
     }
 
@@ -206,5 +249,54 @@ mod tests {
         // Something is there now: nothing moves.
         assert!(super::super::restore(&put[0], &file).is_err());
         assert_eq!(std::fs::read_to_string(&put[0]).unwrap(), "one");
+    }
+
+    /// A drive someone hands you can hold links where its Trash should be.
+    #[test]
+    fn emptying_never_follows_a_link_out_of_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::canonical(dir.path().to_str().unwrap());
+        let mine = join(&root, "Documents");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(join(&mine, "letter"), "x").unwrap();
+        std::fs::write(join(&mine, "gone.trashinfo"), "x").unwrap();
+        let trash = join(&root, "drive/.Trash-1");
+        std::fs::create_dir_all(&trash).unwrap();
+        for name in ["files", "info"] {
+            std::os::unix::fs::symlink(&mine, join(&trash, name)).unwrap();
+        }
+        assert_eq!(empty_one(&trash), 1);
+        assert_eq!(paths::names_in(&mine).len(), 2);
+        // A real one empties, and keeps what isn't a record.
+        std::fs::remove_file(join(&trash, "files")).unwrap();
+        std::fs::remove_file(join(&trash, "info")).unwrap();
+        for file in ["files/a/b", "info/a.trashinfo", "info/notes"] {
+            let file = join(&trash, file);
+            std::fs::create_dir_all(paths::parent(&file).unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        assert_eq!(empty_one(&trash), 0);
+        assert_eq!(
+            (paths::names_in(&join(&trash, "files")).len(), paths::names_in(&join(&trash, "info"))),
+            (0, vec!["notes".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_reused_name_is_not_what_was_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = paths::canonical(dir.path().to_str().unwrap());
+        let (a, b) = (join(&root, "a/dist"), join(&root, "b/dist"));
+        for folder in [&a, &b] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        // On a drive, records are relative to its top.
+        let trash = join(&root, ".Trash-1");
+        let to = put_in(&trash, &a, "a/dist").unwrap();
+        assert!(is_from(&to, &a) && !is_from(&to, &b));
+        empty_one(&trash);
+        assert!(!is_from(&to, &a));
+        assert_eq!(put_in(&trash, &b, "b/dist").unwrap(), to);
+        assert!(is_from(&to, &b) && !is_from(&to, &a));
     }
 }

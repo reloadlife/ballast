@@ -53,15 +53,20 @@ pub fn support_dir() -> &'static str {
         if let Some(dir) = std::env::var("BALLAST_DATA_DIR").ok().filter(|d| !d.is_empty()) {
             return normalize_separators(&dir).into_owned();
         }
-        if cfg!(target_os = "macos") {
-            return format!("{}/Library/Application Support/Ballast", home());
-        }
-        let (variable, fallback) =
-            if cfg!(windows) { ("LOCALAPPDATA", "AppData/Local") } else { ("XDG_DATA_HOME", ".local/share") };
-        let base = std::env::var(variable).ok().filter(|d| Path::new(d).is_absolute());
-        let base = base.map(|b| normalize_separators(&b).into_owned()).unwrap_or_else(|| join(home(), fallback));
-        join(&base, if cfg!(windows) { "Ballast" } else { "ballast" })
+        default_support_dir()
     })
+}
+
+/// Where it is unless `BALLAST_DATA_DIR` moves it.
+pub(crate) fn default_support_dir() -> String {
+    if cfg!(target_os = "macos") {
+        return format!("{}/Library/Application Support/Ballast", home());
+    }
+    let (variable, fallback) =
+        if cfg!(windows) { ("LOCALAPPDATA", "AppData/Local") } else { ("XDG_DATA_HOME", ".local/share") };
+    let base = std::env::var(variable).ok().filter(|d| Path::new(d).is_absolute());
+    let base = base.map(|b| normalize_separators(&b).into_owned()).unwrap_or_else(|| join(home(), fallback));
+    join(&base, if cfg!(windows) { "Ballast" } else { "ballast" })
 }
 
 pub fn index() -> String {
