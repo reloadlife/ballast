@@ -1,4 +1,4 @@
-use ballast_core::catalog::CleanAction;
+use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, PlanItem};
 use ballast_core::duplicates::{self, Choice, Group, Progress, Report, Stage};
 use ballast_core::files::LARGE_FILE_THRESHOLD;
@@ -57,7 +57,8 @@ struct Set {
 #[derive(Serialize)]
 struct Line {
     path: String,
-    /// The one to keep unless a person picks another.
+    /// The one to keep unless a person picks another. None is when all of
+    /// them are where a cleanup may take them.
     keep: bool,
     /// What removing this one gives back once the others are gone.
     frees_bytes: i64,
@@ -70,13 +71,13 @@ struct Line {
 impl Set {
     fn new(group: &Group, session: &Session) -> Self {
         let kept = group.suggested_keep();
-        let freed = group.freed(kept);
-        let total = group.reclaimable(kept);
+        let freed = kept.map(|kept| group.freed(kept)).unwrap_or_default();
+        let total = group.suggested_saving();
         let copies = group.copies.iter().map(|copy| {
             let safety = session.rules.assess(&copy.path, false);
             Line {
                 path: copy.path.clone(),
-                keep: copy.path == kept,
+                keep: kept == Some(copy.path.as_str()),
                 frees_bytes: freed.get(copy.path.as_str()).copied().unwrap_or(0),
                 verdict: safety.level.word(),
                 reason: safety.reason,
@@ -120,6 +121,9 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             for copy in &set.copies {
                 println!("    {}  {}", if copy.keep { "keep" } else { "    " }, copy.path);
             }
+            if !set.copies.iter().any(|c| c.keep) {
+                println!("    All of these are where a cleanup may take them, so none is suggested.");
+            }
         }
         println!(
             "{} of {} sets shown, {} to gain in all, among {} files of {} or more.",
@@ -137,7 +141,8 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
 }
 
 fn find(options: &Options, session: &Session, output: &Output) -> Result<Report> {
-    let mut files = Reader::startup()?.large_files(usize::MAX)?.ok_or_else(large::not_listed)?;
+    let reader = Reader::startup()?;
+    let mut files = reader.large_files(usize::MAX)?.ok_or_else(large::not_listed)?;
     files.retain(|f| f.row.file.bytes >= i64::from(options.min) * 1_000_000);
     let throttle = Throttle::default();
     let show = |progress: Progress| {
@@ -154,9 +159,19 @@ fn find(options: &Options, session: &Session, output: &Output) -> Result<Report>
     };
     // What can't be cleaned isn't worth reading.
     let is_protected = |path: &str| session.rules.assess(path, false).level == Level::Blocked;
-    let report = duplicates::find(&files, is_protected, paths::home(), &CancelFlag::new(), show);
+    let list = session.suggestions(&reader, false)?;
+    let may_be_cleaned = duplicates::cleaned_places(&session.rules, Catalog::current(), &list);
+    let report = duplicates::find(&files, is_protected, may_be_cleaned, paths::home(), &CancelFlag::new(), show);
     output.end_progress();
     report
+}
+
+fn where_it_is(copy: &duplicates::Copy) -> &'static str {
+    match copy {
+        _ if copy.is_in_trash() => " (in the Trash)",
+        _ if copy.may_be_cleaned => " (where a cleanup may take it)",
+        _ => "",
+    }
 }
 
 /// A person picks the copy to keep in each set, then says yes to each of the
@@ -167,12 +182,16 @@ fn review(report: &Report, limit: usize, session: &Session) -> Result<()> {
     for group in report.groups.iter().take(limit) {
         println!("\n{} copies of {}:", group.copies.len(), format::bytes(group.size));
         for (i, copy) in group.copies.iter().enumerate() {
-            println!("  {}  {}{}", i + 1, copy.path, if copy.is_in_trash() { " (in the Trash)" } else { "" });
+            println!("  {}  {}{}", i + 1, copy.path, where_it_is(copy));
         }
         let Some(number) = person::number("Keep which one, to remove others?", group.copies.len())? else { continue };
         let keep = &group.copies[number - 1];
         if keep.is_in_trash() {
             println!("That one is in the Trash, and would go with it. Put it back first, or keep another.");
+            continue;
+        }
+        if keep.may_be_cleaned && group.suggested_keep().is_some() {
+            println!("A cleanup may take that one, and it would be the last. Keep another.");
             continue;
         }
         let freed = group.freed(&keep.path);

@@ -73,6 +73,7 @@ Rules for changing it:
 - **Installers include Linux's and Windows' own kinds** (`.deb`, `.rpm`, `.msi`, `.msix`, "setup" programs). Ejecting a mounted image and thinning Time Machine's snapshots are left to the app.
 - **Clones on Linux.** Btrfs and XFS say that a block is shared, not by how many files, and ReFS and ZFS don't say which are. What isn't known counts as shared, so "at least" is never too much, but two clones cleaned together aren't promised either.
 - **A copy to remove is checked again.** Duplicates only go while the kept copy and the one leaving are the very files that were compared. A copy in the Trash can't be the one to keep.
+- **Never keep a copy that cleaning would take.** One in a cache, a build folder, a temporary folder or anything else on the list isn't kept by default, and is refused while another copy is somewhere lasting. If all of them are in such places, nothing is suggested. Swift only avoids Downloads, the Desktop and the Trash, so the kept copy can go with the next cleanup there; this is stricter on purpose.
 - **Growth writes only sizes that changed**, not the whole day's list again.
 - **Safe to clean has two ends.** What's certain, as in the app, and the most it can be, so items nobody has measured yet don't read as 0. status.json has the second as `safeToCleanUpTo`.
 - **A drive is checked again before each item**: still connected, still the one its index is for, and writable.

@@ -104,3 +104,31 @@ fn measures_and_exports() {
     assert_eq!(saved[0]["name"], "app");
     assert!(home.run(&line).0["error"].as_str().unwrap().contains("exists already"));
 }
+
+/// Kept in a cache, the last copy would go with the next cleanup.
+#[test]
+fn a_copy_that_cleaning_would_take_is_never_the_one_to_keep() {
+    let home = Home(tempfile::tempdir().unwrap());
+    home.write("projects/app/Cargo.toml", 2, b'x');
+    let cached = home.write(".cache/foo/film.mov", 53_000_000, 5);
+    let built = home.write("projects/app/target/release/bundle/film.mov", 53_000_000, 5);
+    let only_cached = [home.write(".cache/foo/a.bin", 54_000_000, 6), home.write(".cache/bar/a.bin", 54_000_000, 6)];
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let download = home.write("Downloads/film.mov", 53_000_000, 5);
+    assert!(home.run(&["scan"]).1);
+    let (duplicates, _) = home.run(&["duplicates"]);
+    let set = |path: &str| {
+        let sets = duplicates["sets"].as_array().unwrap();
+        let set = sets.iter().find(|s| s.to_string().contains(path)).unwrap_or_else(|| panic!("{path}: {duplicates}"));
+        let kept: Vec<&str> = set["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["keep"] == true)
+            .map(|c| c["path"].as_str().unwrap())
+            .collect();
+        (kept, set["copies"].as_array().unwrap().len())
+    };
+    assert_eq!(set(&cached), (vec![download.as_str()], 3), "not {built} either");
+    assert_eq!(set(&only_cached[0]), (vec![], 2), "nothing is offered when every copy is in such a place");
+}
