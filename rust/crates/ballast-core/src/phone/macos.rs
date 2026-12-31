@@ -4,7 +4,7 @@
 //! The framework answers through the main thread's run loop, so everything
 //! here runs on the main thread and turns that loop while it waits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -27,7 +27,7 @@ use objc2_image_capture_core::{
     ICOverwrite, ICSaveAsFilename, ICTransportTypeUSB,
 };
 
-use super::{Device, Item, Reading, file_name};
+use super::{Deletion, Device, Item, Reading, file_name};
 use crate::sync::CancelFlag;
 use crate::{Error, Result};
 
@@ -420,11 +420,40 @@ impl Device for CablePhone {
         Ok(if saved.is_empty() { folder.to_owned() } else { crate::paths::join(folder, &saved) })
     }
 
-    fn delete(&mut self, ids: &[String]) -> Result<HashSet<String>> {
+    fn delete(&mut self, ids: &[String]) -> Result<Deletion> {
+        // When the phone is unplugged, nobody knows how far it got with these.
+        const AT_ONCE: usize = 20;
         let main = main_thread()?;
         if !self.can_delete() {
             return Err(Error::other(format!("{} doesn't let this Mac delete photos", self.name())));
         }
+        let mut deletion = Deletion::default();
+        for some in ids.chunks(AT_ONCE) {
+            if let Err(error) = self.gone() {
+                deletion.problem.get_or_insert(error.to_string());
+                break;
+            }
+            match self.delete_some(main, some) {
+                Ok((gone, problem)) => {
+                    deletion.gone.extend(gone);
+                    deletion.problem = deletion.problem.or(problem);
+                }
+                Err(error) => {
+                    deletion.unknown.extend(some.iter().filter(|id| self.files.contains_key(*id)).cloned());
+                    deletion.problem = Some(format!("{error}. Look on it for what's gone."));
+                    break;
+                }
+            }
+        }
+        self.files.retain(|id, _| !deletion.gone.contains(id));
+        Ok(deletion)
+    }
+}
+
+impl CablePhone {
+    /// The ones that are gone, and why others aren't. An error means that no
+    /// answer came.
+    fn delete_some(&self, main: MainThreadMarker, ids: &[String]) -> Result<(Vec<String>, Option<String>)> {
         let targets: Vec<(&String, &Retained<ICCameraFile>)> =
             ids.iter().filter_map(|id| Some((id, self.files.get(id)?))).collect();
         let items: Vec<&ICCameraItem> = targets.iter().map(|(_, file)| &****file).collect();
@@ -436,19 +465,14 @@ impl Device for CablePhone {
             let (gone, error) = unsafe { (results.as_ref().objectForKey(ICDeleteSuccessful), error.as_ref()) };
             // Told apart by which object they are: only addresses leave here.
             let gone: Vec<usize> = gone.map(|g| g.iter().map(|i| address(&i)).collect()).unwrap_or_default();
-            let _ = sender.send(match error {
-                Some(error) if gone.is_empty() => Err(error.localizedDescription().to_string()),
-                _ => Ok(gone),
-            });
+            let _ = sender.send(Ok((gone, error.map(|e| e.localizedDescription().to_string()))));
         });
         let failed = RcBlock::new(|_: NonNull<NSDictionary<ICDeleteError, ICCameraItem>>| {});
         // SAFETY: the blocks may run on any thread: one sends, one is empty.
         unsafe { self.camera.requestDeleteFiles_deleteFailed_completion(&items, &failed, &done) };
-        let gone = self.wait(main, &answer)?;
-        let gone: HashSet<String> =
-            targets.iter().filter(|(_, f)| gone.contains(&address(f))).map(|(id, _)| (*id).clone()).collect();
-        self.files.retain(|id, _| !gone.contains(id));
-        Ok(gone)
+        let (gone, problem) = self.wait(main, &answer)?;
+        let gone = targets.iter().filter(|(_, f)| gone.contains(&address(f))).map(|(id, _)| (*id).clone()).collect();
+        Ok((gone, problem))
     }
 }
 

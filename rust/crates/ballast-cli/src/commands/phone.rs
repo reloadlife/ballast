@@ -119,14 +119,12 @@ struct Done {
     deleted: usize,
     freed_bytes: i64,
     kept: usize,
+    /// Whether these are gone, the phone didn't say.
+    unknown: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<String>,
-}
-
-impl From<Outcome> for Done {
-    fn from(o: Outcome) -> Self {
-        Self { copied: o.copied, deleted: o.deleted, freed_bytes: o.freed, kept: o.kept, problem: o.problem }
-    }
+    /// Someone stopped it before the end.
+    stopped: bool,
 }
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
@@ -157,7 +155,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
                 return Ok(());
             }
             stop_with_interrupt(&stop);
-            finish(phone::delete(&items, &mut phone), output)
+            finish(phone::delete(&items, &mut phone), &stop, output)
         }
     }
 }
@@ -335,11 +333,16 @@ fn copy(
         say(&format!("Copying {} of {count}", index + 1), output);
     });
     output.end_progress();
-    finish(outcome, output)
+    finish(outcome, stop, output)
 }
 
-fn finish(outcome: Outcome, output: &Output) -> Result<()> {
-    output.show(&Done::from(outcome), |d| {
+/// Says how it went. Anything but all of it is a failure for whoever goes by
+/// the exit status.
+fn finish(outcome: Outcome, stop: &CancelFlag, output: &Output) -> Result<()> {
+    let Outcome { copied, deleted, freed: freed_bytes, kept, unknown, problem } = outcome;
+    let is_all = kept == 0 && unknown == 0;
+    let stopped = stop.is_set() && !is_all;
+    output.show(&Done { copied, deleted, freed_bytes, kept, unknown, problem, stopped }, |d| {
         if d.copied > 0 {
             println!("Copied {}.", d.copied);
         }
@@ -347,7 +350,17 @@ fn finish(outcome: Outcome, output: &Output) -> Result<()> {
             println!("Deleted {} from the phone, {} freed there.", d.deleted, format::bytes(d.freed_bytes));
         }
         if d.kept > 0 {
-            println!("{} stayed on the phone. {}", d.kept, plain(d.problem.as_deref().unwrap_or("")));
+            println!("{} stayed on the phone.", d.kept);
         }
-    })
+        if d.unknown > 0 {
+            println!("{} may be gone from the phone or not.", d.unknown);
+        }
+        if let Some(problem) = &d.problem {
+            println!("{}", plain(problem));
+        }
+        if d.stopped {
+            println!("It was stopped before the end.");
+        }
+    })?;
+    if is_all { Ok(()) } else { Err(Error::other("")) }
 }

@@ -32,8 +32,10 @@ impl Output {
         Ok(())
     }
 
+    /// Without a message the answer has said it already.
     pub fn fail(&self, message: &str) {
-        if self.json {
+        if message.is_empty() {
+        } else if self.json {
             println!("{}", serde_json::json!({ "error": message }));
         } else {
             eprintln!("{message}");

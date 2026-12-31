@@ -263,6 +263,11 @@ impl Source for Phone {
         top.ok_or(Closed::Known(Error::Cancelled))
     }
 
+    /// Whether Windows' own driver forgets what it knew is written nowhere.
+    fn reopen(&mut self, cancel: &CancelFlag) -> std::result::Result<Vec<Entry>, Closed> {
+        self.open(cancel)
+    }
+
     fn list(&mut self, folder: &str, cancel: &CancelFlag) -> Result<Vec<Entry>> {
         let open = self.opened()?;
         open.list(folder, cancel).map_err(|e| self.failed("couldn't be read", &e))?.ok_or(Error::Cancelled)
@@ -302,7 +307,7 @@ impl Source for Phone {
         self.opened()?.entry(&entry.id).map_err(|e| self.failed("didn't answer", &e))
     }
 
-    fn remove(&mut self, entry: &Entry) -> Result<()> {
+    fn remove(&mut self, entry: &Entry) -> Result<bool> {
         let open = self.opened()?;
         let ids = only(&entry.id)?;
         // SAFETY: two live objects, and no results asked for. Called by hand:
@@ -316,7 +321,7 @@ impl Source for Phone {
                 null_mut(),
             )
         };
-        is_gone(answer).map_err(|e| match e {
+        is_gone(answer).map(|()| true).map_err(|e| match e {
             Some(error) => self.failed("didn't delete a file", &error),
             None => Error::other(format!("{} didn't delete {}", self.name, entry.name)),
         })
@@ -403,6 +408,7 @@ impl Open {
                 date: date(WPD_OBJECT_DATE_MODIFIED).or_else(|| date(WPD_OBJECT_DATE_CREATED)),
                 can_delete: can_delete && self.can_write,
                 mark: None,
+                path: String::new(),
             };
             Ok((entry, content == WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT && !is_storage))
         }

@@ -157,6 +157,7 @@ fn entries(text: &str) -> Vec<Entry> {
             date: value("time::modified").and_then(|d| d.parse().ok()).filter(|d| *d > 0),
             can_delete: value("access::can-delete") == Some("TRUE"),
             mark: value("id::file").map(str::to_owned),
+            path: String::new(),
         })
     };
     text.lines().filter_map(entry).collect()
@@ -175,13 +176,20 @@ fn decoded(name: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+fn gio(arguments: &[&str], timeout: Duration, cancel: &CancelFlag) -> Result<Output> {
+    understood(run(arguments, timeout, cancel))
+}
+
 /// Runs it in English, which only `gio` itself follows: what GVfs answers
 /// is in the desktop's language, so nothing depends on those words.
-fn gio(arguments: &[&str], timeout: Duration, cancel: &CancelFlag) -> Result<Output> {
+fn run(arguments: &[&str], timeout: Duration, cancel: &CancelFlag) -> std::result::Result<Output, CommandError> {
     let mut environment = environment::tools();
     environment.insert("LC_ALL".into(), "C".into());
-    let run = Run::new("gio", arguments.iter().copied()).environment(environment).timeout(timeout).cancel(cancel);
-    match run.output() {
+    Run::new("gio", arguments.iter().copied()).environment(environment).timeout(timeout).cancel(cancel).output()
+}
+
+fn understood(answer: std::result::Result<Output, CommandError>) -> Result<Output> {
+    match answer {
         Ok(output) if output.truncated => Err(Error::other("The phone lists more than Ballast can read")),
         Ok(output) if output.succeeded() => Ok(output),
         Ok(output) => Err(Error::Other(complaint(&output.errors()))),
@@ -267,6 +275,17 @@ impl Source for Mount {
         top
     }
 
+    /// GVfs and the libraries under it remember sizes and dates for as long as
+    /// a phone is mounted, and miss it when a photo is edited meanwhile.
+    fn reopen(&mut self, cancel: &CancelFlag) -> std::result::Result<Vec<Entry>, Closed> {
+        if self.is_mounted && !self.unmount() {
+            let text = format!("Another program is using {}. Close it and try again.", self.name);
+            return Err(Closed::Known(Error::other(text)));
+        }
+        self.mount(cancel)?;
+        self.top(cancel)
+    }
+
     fn list(&mut self, folder: &str, cancel: &CancelFlag) -> Result<Vec<Entry>> {
         let output = gio(&["list", "-u", "-a", ATTRIBUTES, folder], LISTING, cancel);
         let output = output.map_err(|e| self.explained(e, "couldn't be read"))?;
@@ -292,12 +311,16 @@ impl Source for Mount {
         })
     }
 
-    fn remove(&mut self, entry: &Entry) -> Result<()> {
+    fn remove(&mut self, entry: &Entry) -> Result<bool> {
         // Succeeds only once the phone has answered that it's deleted, and
         // can't be cancelled half-way: then nobody could say.
-        gio(&["remove", &entry.id], MOMENT, &CancelFlag::new())
-            .map_err(|e| self.explained(e, "didn't delete a file"))?;
-        Ok(())
+        let answer = run(&["remove", &entry.id], MOMENT, &CancelFlag::new());
+        if matches!(answer, Err(CommandError::TimedOut { .. })) {
+            // GVfs goes on with it.
+            return Ok(false);
+        }
+        understood(answer).map_err(|e| self.explained(e, "didn't delete a file"))?;
+        Ok(true)
     }
 }
 

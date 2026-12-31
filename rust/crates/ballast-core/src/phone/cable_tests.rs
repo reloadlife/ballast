@@ -11,8 +11,14 @@ struct Inside {
     folders: BTreeMap<&'static str, Vec<Entry>>,
     /// Contents, when not as many zeros as the phone says.
     contents: BTreeMap<&'static str, Vec<u8>>,
+    /// Edited since the phone was opened: it only says so once it's opened
+    /// again, as GVfs remembers sizes.
+    edited: Vec<&'static str>,
     changed: Vec<&'static str>,
+    /// What it holds from the next opening on.
+    later: Option<BTreeMap<&'static str, Vec<Entry>>>,
     refuses: Vec<&'static str>,
+    says_nothing: Vec<&'static str>,
     closed: Option<&'static str>,
     listed: Vec<String>,
     removed: Vec<String>,
@@ -28,10 +34,22 @@ impl Source for Fake {
         }
         self.list("", cancel).map_err(Closed::Known)
     }
+    fn reopen(&mut self, cancel: &CancelFlag) -> std::result::Result<Vec<Entry>, Closed> {
+        let mut inside = self.0.borrow_mut();
+        let edited = std::mem::take(&mut inside.edited);
+        inside.changed.extend(edited);
+        if let Some(later) = inside.later.take() {
+            inside.folders = later;
+        }
+        drop(inside);
+        self.open(cancel)
+    }
     fn list(&mut self, folder: &str, _: &CancelFlag) -> Result<Vec<Entry>> {
         let mut inside = self.0.borrow_mut();
         inside.listed.push(folder.into());
-        Ok(inside.folders.get(folder).cloned().unwrap_or_default())
+        let mut entries = inside.folders.get(folder).cloned().unwrap_or_default();
+        entries.retain(|e| !inside.removed.contains(&e.id));
+        Ok(entries.into_iter().map(|e| inside.now(&e)).collect())
     }
     fn fetch(&mut self, entry: &Entry, to: &str, _: &CancelFlag) -> Result<()> {
         let zeros = vec![0; entry.bytes as usize];
@@ -43,15 +61,25 @@ impl Source for Fake {
         if inside.removed.contains(&entry.id) {
             return Err(Error::other("not found"));
         }
-        let bytes = entry.bytes + i64::from(inside.changed.contains(&entry.id.as_str()));
-        Ok(Entry { bytes, ..entry.clone() })
+        let listed = inside.folders.values().flatten().find(|e| e.id == entry.id).unwrap();
+        Ok(inside.now(listed))
     }
-    fn remove(&mut self, entry: &Entry) -> Result<()> {
+    fn remove(&mut self, entry: &Entry) -> Result<bool> {
+        if self.0.borrow().says_nothing.contains(&entry.id.as_str()) {
+            return Ok(false);
+        }
         if self.0.borrow().refuses.contains(&entry.id.as_str()) {
             return Err(Error::other("refused"));
         }
         self.0.borrow_mut().removed.push(entry.id.clone());
-        Ok(())
+        Ok(true)
+    }
+}
+
+impl Inside {
+    fn now(&self, entry: &Entry) -> Entry {
+        let date = entry.date.map(|d| d + i64::from(self.changed.contains(&entry.id.as_str())));
+        Entry { date, ..entry.clone() }
     }
 }
 
@@ -188,7 +216,7 @@ fn what_changed_or_is_protected_or_unclear_stays() {
     let twins = [file("5", "5.jpg"), file("5", "5.jpg")];
     let (mut phone, fake) =
         android([vec![file("1", "1.jpg"), file("2", "2.jpg"), file("3", "3.jpg"), protected], twins.to_vec()].concat());
-    (fake.0.borrow_mut().changed, fake.0.borrow_mut().refuses) = (vec!["2"], vec!["3"]);
+    (fake.0.borrow_mut().edited, fake.0.borrow_mut().refuses) = (vec!["2"], vec!["3"]);
     let items = read(&mut phone).unwrap();
     assert!(phone.can_delete());
     let outcome = super::super::delete(&items, &mut phone);
@@ -198,6 +226,75 @@ fn what_changed_or_is_protected_or_unclear_stays() {
     let (_dir, to) = here();
     assert!(phone.copy("5", &to).unwrap_err().to_string().contains("same name"));
     assert!(phone.copy("1", &to).unwrap_err().to_string().contains("no longer"));
+}
+
+/// Someone crops a photo on the phone while the rest is copied.
+#[test]
+fn a_photo_edited_after_its_copy_stays() {
+    let (mut phone, fake) = android(vec![file("1", "a.jpg"), file("2", "b.jpg")]);
+    let items = read(&mut phone).unwrap();
+    let (_dir, to) = here();
+    let outcome = transfer(&items, &mut phone, &to, true, &CancelFlag::new(), |index| {
+        if index == 1 {
+            fake.0.borrow_mut().edited = vec!["1"];
+        }
+    });
+    assert_eq!((outcome.copied, outcome.deleted, outcome.kept), (2, 1, 1));
+    assert!(outcome.problem.unwrap().contains("a.jpg changed"));
+    assert_eq!(fake.0.borrow().removed, ["2"]);
+}
+
+#[test]
+fn a_phone_that_cannot_be_asked_again_loses_nothing() {
+    for (closed, later, reason) in [(Some("busy"), None, "busy"), (None, Some(BTreeMap::new()), "is locked")] {
+        let (mut phone, fake) = android(vec![file("1", "a.jpg")]);
+        let items = read(&mut phone).unwrap();
+        (fake.0.borrow_mut().closed, fake.0.borrow_mut().later) = (closed, later);
+        let outcome = super::super::delete(&items, &mut phone);
+        let problem = outcome.problem.unwrap();
+        assert!(problem.contains("Nothing was deleted") && problem.contains(reason), "{problem}");
+        assert_eq!((outcome.deleted, outcome.kept, fake.0.borrow().removed.len()), (0, 1, 0));
+        assert!(phone.is_outdated());
+    }
+}
+
+/// Only what's to go is looked for again, and by its place: Windows may give
+/// other ids once a phone is opened anew.
+#[test]
+fn ids_given_anew_point_at_the_same_photos() {
+    let inside = |one: &str, two: &str| {
+        [
+            ("", vec![folder("s", "Internal")]),
+            ("s", vec![folder("d", "DCIM"), folder("p", "Pictures")]),
+            ("d", vec![file(one, "a.jpg"), file(two, "b.jpg")]),
+            ("p", vec![file("3", "a.jpg")]),
+        ]
+    };
+    let (mut phone, fake) = phone(Kind::Android, &inside("1", "2"));
+    let items = read(&mut phone).unwrap();
+    assert!(!phone.is_outdated());
+    fake.0.borrow_mut().later = Some(inside("2", "1").into());
+    fake.0.borrow_mut().listed.clear();
+    let a = items.iter().find(|i| i.id == "1").unwrap();
+    let outcome = super::super::delete(std::slice::from_ref(a), &mut phone);
+    assert_eq!((outcome.deleted, outcome.problem), (1, None));
+    assert_eq!(
+        (&fake.0.borrow().removed[..], &fake.0.borrow().listed[..]),
+        (&["2".into()][..], &["", "s", "d"].map(String::from)[..])
+    );
+    // The rest of the folder is known by its new id, other folders no more.
+    assert_eq!(phone.file("2").unwrap().id, "1");
+    assert!(phone.file("3").is_err());
+}
+
+#[test]
+fn a_phone_that_says_nothing_leaves_it_open() {
+    let (mut phone, fake) = android(vec![file("1", "a.jpg"), file("2", "b.jpg"), file("3", "c.jpg")]);
+    (fake.0.borrow_mut().refuses, fake.0.borrow_mut().says_nothing) = (vec!["1"], vec!["2"]);
+    let items = read(&mut phone).unwrap();
+    let outcome = super::super::delete(&items, &mut phone);
+    assert_eq!((outcome.deleted, outcome.kept, outcome.unknown), (1, 1, 1));
+    assert!(outcome.problem.unwrap().contains("didn't say whether b.jpg is gone"));
 }
 
 #[test]
@@ -213,7 +310,9 @@ fn stopping_deletes_no_more() {
     let cancel = CancelFlag::new();
     let items = phone.read(Duration::ZERO, &cancel, |_| {}).unwrap();
     cancel.set();
-    assert_eq!(super::super::delete(&items, &mut phone).kept, 1);
+    let outcome = super::super::delete(&items, &mut phone);
+    assert_eq!((outcome.kept, outcome.problem), (1, None));
+    assert!(!phone.is_outdated(), "it was left alone");
     assert!(fake.0.borrow().removed.is_empty());
 }
 

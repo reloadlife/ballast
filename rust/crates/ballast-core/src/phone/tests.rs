@@ -7,6 +7,7 @@ struct FakePhone {
     truncated: Vec<&'static str>,
     failing: Vec<&'static str>,
     refuses_delete: Vec<&'static str>,
+    says_nothing: Vec<&'static str>,
     elsewhere: Option<String>,
     /// Names the copies get, when not their own.
     lands: BTreeMap<&'static str, &'static str>,
@@ -29,9 +30,13 @@ impl Device for FakePhone {
         std::fs::write(paths::native(&path), vec![0; size as usize])?;
         Ok(path)
     }
-    fn delete(&mut self, ids: &[String]) -> Result<HashSet<String>> {
+    fn delete(&mut self, ids: &[String]) -> Result<Deletion> {
         self.deletes.push(ids.to_vec());
-        Ok(ids.iter().filter(|i| !self.refuses_delete.contains(&i.as_str())).cloned().collect())
+        let is_one = |list: &[&str], id: &String| list.contains(&id.as_str());
+        let unknown: HashSet<String> = ids.iter().filter(|i| is_one(&self.says_nothing, i)).cloned().collect();
+        let gone = ids.iter().filter(|i| !is_one(&self.refuses_delete, i) && !unknown.contains(*i)).cloned().collect();
+        let problem = (!unknown.is_empty()).then(|| "didn't say".to_owned());
+        Ok(Deletion { gone, unknown, problem })
     }
 }
 
@@ -56,6 +61,35 @@ fn deletes_only_what_was_copied_in_full() {
     assert_eq!(phone.deletes, [["good", "stuck"]]);
     assert_eq!((outcome.copied, outcome.deleted, outcome.freed, outcome.kept), (2, 1, 1000, 3));
     assert!(outcome.problem.unwrap().contains("cut"));
+}
+
+/// What nobody knows is neither gone nor there, and matters most.
+#[test]
+fn an_unknown_end_is_counted_apart_and_said_first() {
+    let (_dir, folder) = folder();
+    let items = ["good", "cut", "quiet"].map(item);
+    let mut phone = FakePhone::new(&items);
+    (phone.truncated, phone.says_nothing) = (vec!["cut"], vec!["quiet"]);
+    let outcome = transfer(&items, &mut phone, &folder, true, &CancelFlag::new(), |_| {});
+    assert_eq!((outcome.copied, outcome.deleted, outcome.kept, outcome.unknown), (2, 1, 1, 1));
+    assert_eq!(outcome.problem.as_deref(), Some("didn't say"));
+}
+
+/// Whoever stops it hears of what it never got to.
+#[test]
+fn what_was_not_reached_counts_as_kept() {
+    let items = ["a", "b", "c", "d"].map(item);
+    for (then_delete, kept) in [(false, 2), (true, 4)] {
+        let (_dir, folder) = folder();
+        let cancel = CancelFlag::new();
+        let stop = |index| {
+            if index == 1 {
+                cancel.set();
+            }
+        };
+        let outcome = transfer(&items, &mut FakePhone::new(&items), &folder, then_delete, &cancel, stop);
+        assert_eq!((outcome.copied, outcome.deleted, outcome.kept, outcome.problem), (2, 0, kept, None));
+    }
 }
 
 #[test]

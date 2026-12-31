@@ -4,7 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Answers as GVfs 1.54 did for a phone that's a folder here, and writes
-/// down what it was asked. Its phone is mounted once someone mounts it.
+/// down what it was asked. Its phone is mounted once someone mounts it, and
+/// as with GVfs, sizes and dates are remembered until it's let go.
 const GIO: &str = r#"#!/bin/sh
 cd "$(dirname "$0")/.." || exit 1
 echo "$*" >> asked
@@ -13,23 +14,31 @@ root=mtp://Google_Pixel_9_123/
 path="phone/${last#"$root"}"
 fail() { echo "gio: $last: $1" >&2; exit 2; }
 needs_mount() { [ -e mounted ] || fail "The specified location is not mounted"; }
-row() { printf '%s%s\t%s\t(%s)\ttime::modified=%s access::can-delete=TRUE id::file=%s\n' \
-    "$root" "${1#phone/}" "$(stat -c %s "$1")" "$2" "$(stat -c %Y "$1")" "$(stat -c %i "$1")"; }
+remembered() {
+    memory="remembered/$(echo "$1" | tr / _)"
+    [ -e "$memory" ] || { mkdir -p remembered; stat -c '%s %Y %i' "$1" > "$memory"; }
+    cat "$memory"
+}
+row() { set -- "$1" "$2" $(remembered "$1")
+    printf '%s%s\t%s\t(%s)\ttime::modified=%s access::can-delete=TRUE id::file=%s\n' \
+    "$root" "${1#phone/}" "$3" "$2" "$4" "$5"; }
 case "$1 $2" in
 "mount -li")
     printf "Volume(0): Pixel 9\n  Type: GProxyVolume (GProxyVolumeMonitorMTP)\n  ids:\n"
     printf "   unix-device: '/dev/bus/usb/001/024'\n  activation_root=%s\n" "$root"
     [ -e mounted ] && printf "Mount(1): Pixel 9 -> %s\n  default_location=%s\n" "$root" "$root" ;;
-"mount -u") rm mounted ;;
+"mount -u") [ -e in-use ] && fail "Mount is busy"; rm -rf mounted remembered ;;
 mount*) [ -e refuses ] && fail "Unable to open MTP device"; touch mounted ;;
 list*) needs_mount; path="${path%/}"
     for f in "$path"/*; do
         if [ -d "$f" ]; then row "$f" directory; elif [ -e "$f" ]; then row "$f" regular; fi
     done ;;
 info*) needs_mount; [ -e "$path" ] || fail "File not found"
-    printf 'attributes:\n  standard::size: %s\n  time::modified: %s\n  id::file: %s\n' \
-        "$(stat -c %s "$path")" "$(stat -c %Y "$path")" "$(stat -c %i "$path")" ;;
-copy*) needs_mount; cp "phone/${2#"$root"}" "$last" ;;
+    printf 'attributes:\n  standard::size: %s\n  time::modified: %s\n  id::file: %s\n' $(remembered "$path") ;;
+copy*) needs_mount; cp "phone/${2#"$root"}" "$last"
+    [ -e cuts ] && printf x > "$last"
+    # While this one is copied, someone crops another on the phone.
+    case "$2" in *PXL_2*) [ -e crops ] && printf cropped > phone/Internal/DCIM/Camera/PXL_1.jpg ;; esac ;;
 remove*) needs_mount; rm "$path" || fail "refused" ;;
 esac
 exit 0

@@ -220,8 +220,20 @@ impl PhonePage {
     }
 
     fn run(&mut self, errand: Errand, items: Vec<Item>, cx: &mut Context<Self>) {
+        let model = self.model.clone();
+        let refuse = |text: &str, cx: &mut Context<Self>| {
+            model.update(cx, |model, cx| {
+                model.error = Some(text.into());
+                cx.notify();
+            })
+        };
         // Without photos it was let go or looked for again since.
-        let (Some(cable), Some(_), Some(phone)) = (self.cable.clone(), &self.photos, self.phone()) else { return };
+        let (Some(cable), Some(_), Some(phone)) = (self.cable.clone(), &self.photos, self.phone()) else {
+            return refuse("Nothing was changed: the phone has to be listed again first.", cx);
+        };
+        if model.read(cx).job.is_some() {
+            return refuse("Nothing was changed: something else is under way. Try again when it's done.", cx);
+        }
         let (index, count, this, stop) = (self.current, items.len(), cx.weak_entity(), CancelFlag::new());
         let title = match errand {
             Errand::Delete => format!("Deleting from {}", phone.name),
@@ -231,19 +243,16 @@ impl PhonePage {
         let task = move |report: &(dyn Fn(Progress) + Sync)| {
             phone::run(&cable, index, items, errand, flag, |step| report(progress(&name, &step, count)))
         };
-        self.model.clone().update(cx, |model, cx| {
-            if model.job.is_some() {
-                return;
-            }
+        model.update(cx, |model, cx| {
             self.stop = Some((Work::Change, stop.clone()));
-            model.begin(Work::Change, &title, Some(stop.clone()), cx, task, move |model, result, cx| {
+            model.begin(Work::Change, &title, Some(stop), cx, task, move |model, result, cx| {
                 let left = match result {
-                    Ok((outcome, left)) => {
-                        match phone::outcome(&outcome, stop.is_set()) {
+                    Ok(done) => {
+                        match phone::outcome(&done.outcome, done.was_stopped) {
                             Ok(text) => model.notice = Some(text),
                             Err(text) => model.error = Some(text),
                         }
-                        left
+                        done.left
                     }
                     Err(error) => {
                         model.fail(Some(error));

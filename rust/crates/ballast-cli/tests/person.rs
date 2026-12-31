@@ -152,9 +152,29 @@ fn photos_leave_a_phone_only_after_the_word_and_a_whole_copy() {
     let removed = asked.iter().position(|a| a.starts_with("remove")).unwrap();
     assert!(asked[removed - 1].starts_with("info"), "{asked:#?}");
 
+    // Mounted by a file manager, so it's mounted again after.
+    std::fs::write(phone.dir.path().join("mounted"), "").unwrap();
+    std::fs::write(phone.dir.path().join("in-use"), "").unwrap();
     assert!(run(&["delete", "--name", "PXL_2.mp4"], "y").contains("Nothing was changed.") && phone.has(video));
     let shown = run(&["delete", "--name", "PXL_2.mp4"], "delete");
-    assert!(shown.contains("Deleted 1") && !phone.has(video), "{shown}");
+    assert!(shown.contains("Nothing was deleted") && shown.contains("Another program"), "{shown}");
+    assert!(phone.has(video));
+    std::fs::remove_file(phone.dir.path().join("in-use")).unwrap();
+    let shown = run(&["delete", "--name", "PXL_2.mp4"], "delete");
+    assert!(shown.contains("Deleted 1") && !phone.has(video) && phone.has("mounted"), "{shown}");
+}
+
+/// GVfs still says what the photo was before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_photo_cropped_while_the_rest_is_copied_stays() {
+    let (home, phone) = (Home::new(), phone::Phone::new());
+    std::fs::write(phone.dir.path().join("crops"), "").unwrap();
+    let out = phone.dir.path().join("out");
+    let line = ["phone", "copy", out.to_str().unwrap(), "--group", "all", "--then-delete"];
+    let shown = home.answer_to(home.command(&line).envs(phone.environment()), "delete");
+    assert!(shown.contains("Copied 2") && shown.contains("PXL_1.jpg changed"), "{shown}");
+    assert!(phone.has("phone/Internal/DCIM/Camera/PXL_1.jpg") && !phone.has("phone/Internal/DCIM/Camera/PXL_2.mp4"));
 }
 
 #[cfg(target_os = "macos")]

@@ -155,10 +155,13 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 - **Not through GVfs's mounted folder.** Opening a file there loads all of it into memory when the phone is read over PTP. `gio copy` streams it to the disk.
 - **An iPhone's originals aren't deleted** on Linux and Windows. It can convert photos on the way, and there nothing says whether it did, so no copy is known to stand for its original.
 - **A copy arrives under a name of its own**, `.ballast-copying-…`, and gets the photo's name once it has the size the phone listed. An HEIC photo also has to start like one. Nothing that failed is left.
-- **Before each deletion** its size and date are asked again. It counts as gone only when the phone said so for that one file, and only after the copy, and on Linux its name in the folder, are on the disk itself.
+- **Right before the first deletion** the phone is opened anew, and the folders with those photos are listed again. A photo whose size or date isn't what was read stays: someone edited it since. GVfs and the libraries under it remember both for as long as a phone is mounted, so on Linux it's unmounted and mounted again. If that fails, as while another program has a file open there, nothing is deleted. Windows opens the phone anew too; whether its own driver then forgets what it knew isn't documented, and wasn't tried with a real phone. Photos edited while the deletion itself runs aren't noticed.
+- **It counts as gone** only when the phone said so for that one file, and only after the copy, and on Linux its name in the folder, are on the disk itself. When the phone says nothing, because it was unplugged or took too long, that's counted apart as unknown.
+- **Anything but all of it is a failure.** `ballast phone copy` and `delete` end with an error status when something stayed, failed, is unknown or was stopped, so a script doesn't go on.
 - **A locked phone is an error that says what to tap.** Only macOS says when a phone is unlocked; elsewhere waiting for it would be polling.
-- **A phone Ballast mounted is let go** when the command ends, and one a file manager mounted stays. A copy that's stopped with Control-C can leave it mounted, as GVfs finishes that file first.
+- **A phone Ballast mounted is let go** when the command ends, and one a file manager mounted stays, or is mounted again after a deletion. A copy that's stopped with Control-C can leave it mounted, as GVfs finishes that file first.
 - **Agents can only look**: `connected_phones` gives the totals.
+- **On a Mac** photos aren't asked about again before they're deleted. Untested: whether deleting a photo there takes its RAW, edits or Live Photo video along, and whether those were copied whole. Only the photo's own copy is checked.
 
 `BALLAST_USB_DEVICES` names another folder than `/sys/bus/usb/devices`, for trials on Linux.
 

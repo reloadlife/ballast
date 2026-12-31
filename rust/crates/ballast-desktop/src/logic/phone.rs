@@ -131,9 +131,15 @@ pub enum Errand {
     Delete,
 }
 
-/// How an errand went, and what's on the phone now: nothing when that didn't
-/// change, an error when it has to be read again.
-pub type Done = (Outcome, Option<Result<Vec<Item>>>);
+/// How an errand went.
+pub struct Done {
+    pub outcome: Outcome,
+    /// Before it was done, not while the phone was read again after.
+    pub was_stopped: bool,
+    /// What's on the phone now: nothing when that didn't change, an error
+    /// when it has to be read again.
+    pub left: Option<Result<Vec<Item>>>,
+}
 
 pub fn run(
     cable: &Cable<CablePhone>,
@@ -159,8 +165,9 @@ pub fn run(
             Errand::CopyThenDelete(folder) => phone::transfer(&items, phone, folder, true, &stop, copying),
             Errand::Delete => phone::delete(&items, phone),
         };
-        let left = (outcome.deleted > 0).then(|| phone.read(PATIENCE, &stop, |r| report(Step::Reading(r))));
-        Ok((outcome, left))
+        let was_stopped = stop.is_set();
+        let left = phone.is_outdated().then(|| phone.read(PATIENCE, &stop, |r| report(Step::Reading(r))));
+        Ok(Done { outcome, was_stopped, left })
     };
     cable.ask(run, progress)
 }
@@ -176,7 +183,8 @@ pub fn told(step: &Step, count: usize) -> (String, Option<f32>) {
     }
 }
 
-/// How it went. The error is for when something stayed that shouldn't have.
+/// How it went. The error is for when something stayed that shouldn't have,
+/// or may have gone, also when it was stopped then.
 pub fn outcome(outcome: &Outcome, was_stopped: bool) -> std::result::Result<String, String> {
     let mut lines = Vec::new();
     lines.extend((outcome.copied > 0).then(|| format!("Copied {}.", plural(outcome.copied, "item"))));
@@ -184,16 +192,19 @@ pub fn outcome(outcome: &Outcome, was_stopped: bool) -> std::result::Result<Stri
         let (count, freed) = (plural(outcome.deleted, "item"), format::bytes(outcome.freed));
         format!("Deleted {count} from the phone, {freed} freed there.")
     }));
-    if was_stopped {
-        lines.push(if lines.is_empty() { "Stopped before anything was done." } else { "Then it was stopped." }.into());
-        return Ok(lines.join(" "));
+    let is_well = outcome.unknown == 0 && outcome.problem.is_none();
+    if was_stopped && is_well && lines.is_empty() {
+        return Ok("Stopped before anything was done.".into());
     }
-    if outcome.kept == 0 {
-        return Ok(lines.join(" "));
-    }
-    lines.push(format!("{} stayed on the phone.", plural(outcome.kept, "item")));
+    lines.extend((outcome.kept > 0).then(|| format!("{} stayed on the phone.", plural(outcome.kept, "item"))));
+    lines.extend(
+        (outcome.unknown > 0).then(|| format!("{} may be gone from it or not.", plural(outcome.unknown, "item"))),
+    );
+    let is_all = outcome.kept == 0 && outcome.unknown == 0;
+    lines.extend((was_stopped && !is_all).then(|| "Then it was stopped.".into()));
     lines.extend(outcome.problem.as_deref().map(plain));
-    Err(lines.join(" "))
+    let text = lines.join(" ");
+    if is_all || (was_stopped && is_well) { Ok(text) } else { Err(text) }
 }
 
 pub struct Pile {
@@ -363,13 +374,23 @@ mod tests {
 
     #[test]
     fn what_stayed_is_said_with_its_reason() {
-        let went = Outcome { copied: 2, deleted: 1, freed: 2_000_000, kept: 1, problem: Some("It\u{1b} moved".into()) };
-        assert_eq!(
-            outcome(&went, false).unwrap_err(),
-            "Copied 2 items. Deleted 1 item from the phone, 2 MB freed there. 1 item stayed on the phone. It\u{FFFD} moved"
-        );
-        assert_eq!(outcome(&went, true).unwrap().rsplit_once(". ").unwrap().1, "Then it was stopped.");
+        let problem = Some("It\u{1b} moved".into());
+        let went = Outcome { copied: 2, deleted: 1, freed: 2_000_000, kept: 1, unknown: 0, problem };
+        let said = "Copied 2 items. Deleted 1 item from the phone, 2 MB freed there. 1 item stayed on the phone. It\u{FFFD} moved";
+        assert_eq!(outcome(&went, false).unwrap_err(), said);
+        // Stopping it hides nothing.
+        assert_eq!(outcome(&went, true).unwrap_err().replace("Then it was stopped. ", ""), said);
+        let only_stopped = Outcome { problem: None, ..went };
+        assert!(outcome(&only_stopped, true).unwrap().ends_with("1 item stayed on the phone. Then it was stopped."));
+        assert_eq!(outcome(&Outcome { copied: 1, ..Outcome::default() }, true).unwrap(), "Copied 1 item.");
         assert_eq!(outcome(&Outcome::default(), true).unwrap(), "Stopped before anything was done.");
+        let kept = Outcome { kept: 3, ..Outcome::default() };
+        assert_eq!(outcome(&kept, true).unwrap(), "Stopped before anything was done.");
+        let quiet = Outcome { unknown: 1, problem: Some("Look for it.".into()), ..Outcome::default() };
+        for was_stopped in [false, true] {
+            assert!(outcome(&quiet, was_stopped).unwrap_err().contains("1 item may be gone from it or not."));
+            assert!(outcome(&quiet, was_stopped).unwrap_err().ends_with("Look for it."));
+        }
         assert_eq!(told(&Step::Copying(1), 4), ("Copying 2 of 4".into(), Some(0.25)));
     }
 }

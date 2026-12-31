@@ -69,6 +69,18 @@ mod with_a_phone {
         assert!(phone.has("mounted") && phone.has("phone/Internal/DCIM/Camera/PXL_1.jpg"));
     }
 
+    /// A script that goes on to wipe the phone has to hear of it.
+    #[test]
+    fn a_copy_that_is_not_whole_fails_with_one_answer() {
+        let phone = Phone::new();
+        std::fs::write(phone.dir.path().join("cuts"), "").unwrap();
+        let out = phone.dir.path().join("out");
+        let (answer, succeeded) =
+            answer(&mut command(&phone), &["phone", "copy", out.to_str().unwrap(), "--group", "all"]);
+        assert_eq!((&answer["copied"], &answer["kept"], succeeded), (&0.into(), &2.into(), false));
+        assert!(answer["problem"].as_str().unwrap().contains("isn't complete"), "{answer}");
+    }
+
     #[test]
     fn a_phone_that_does_not_open_says_what_to_tap() {
         let phone = Phone::new();

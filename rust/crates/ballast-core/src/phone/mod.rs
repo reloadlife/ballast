@@ -29,6 +29,8 @@
 //! 5. Offer to delete only while [`CablePhone::can_delete`]; otherwise show
 //!    [`CablePhone::why_not_delete`]. Deleting is for good, so a person types
 //!    it out first, for `transfer` with `then_delete` as for [`delete`].
+//!    On Linux and Windows the phone is opened anew for it, and has to be
+//!    read again after: `CablePhone::is_outdated`.
 
 #[cfg(not(target_os = "macos"))]
 mod cable;
@@ -139,12 +141,19 @@ pub trait Device {
     /// Copies one item into a folder, never over an existing file, and says
     /// where it landed.
     fn copy(&mut self, id: &str, folder: &str) -> Result<String>;
-    /// Deletes for good. Returns the ones the phone says are gone.
-    fn delete(&mut self, ids: &[String]) -> Result<HashSet<String>>;
-    /// Why the last `delete` left some.
-    fn problem(&self) -> Option<String> {
-        None
-    }
+    /// Deletes for good. An error means that nothing was.
+    fn delete(&mut self, ids: &[String]) -> Result<Deletion>;
+}
+
+/// What a phone answered when it was told to delete. The rest stayed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Deletion {
+    /// The ones it says are gone.
+    pub gone: HashSet<String>,
+    /// The ones it was told to delete and gave no answer about.
+    pub unknown: HashSet<String>,
+    /// Why some aren't gone, and first of all why that isn't known.
+    pub problem: Option<String>,
 }
 
 /// How a copy, move or delete went.
@@ -154,8 +163,12 @@ pub struct Outcome {
     pub deleted: usize,
     /// On the phone.
     pub freed: i64,
-    /// Items left on the phone because something went wrong with them.
+    /// Items that weren't copied, or stayed when they were to go. When it was
+    /// stopped, what it hadn't got to counts too.
     pub kept: usize,
+    /// Items that may be gone from the phone or not: it didn't say.
+    pub unknown: usize,
+    /// None when it was only stopped.
     pub problem: Option<String>,
 }
 
@@ -175,10 +188,6 @@ pub fn transfer(
     // one's.
     let mut taken = Taken::before(folder);
     let mut safe: Vec<(usize, String)> = Vec::new();
-    let fail = |outcome: &mut Outcome, problem: String| {
-        outcome.kept += 1;
-        outcome.problem.get_or_insert(problem);
-    };
     for (index, item) in items.iter().enumerate() {
         if cancel.is_set() {
             break;
@@ -189,8 +198,6 @@ pub fn transfer(
                 // One file can't be two copies: neither original may go.
                 if let Some(at) = safe.iter().position(|(earlier, _)| owner == Some(*earlier)) {
                     safe.remove(at);
-                    outcome.copied -= 1;
-                    outcome.kept += 1;
                 }
                 return Err(Error::other(format!("{} landed on a file that was already there", item.name)));
             }
@@ -198,11 +205,9 @@ pub fn transfer(
             if is_whole { Ok(copy) } else { Err(Error::other(format!("The copy of {} isn't complete", item.name))) }
         });
         match copied {
-            Ok(copy) => {
-                outcome.copied += 1;
-                safe.push((index, copy));
-            }
-            Err(error) => fail(&mut outcome, error.to_string()),
+            Ok(copy) => safe.push((index, copy)),
+            Err(Error::Cancelled) => break,
+            Err(error) => _ = outcome.problem.get_or_insert(error.to_string()),
         }
     }
     if then_delete && !cancel.is_set() {
@@ -211,26 +216,27 @@ pub fn transfer(
             let item = &items[*index];
             let is_there = is_complete(copy, item, false);
             if !is_there {
-                outcome.copied -= 1;
-                fail(&mut outcome, format!("The copy of {} isn't there any more", item.name));
+                outcome.problem.get_or_insert(format!("The copy of {} isn't there any more", item.name));
             }
             is_there
         });
-        if !safe.is_empty() && !keeps_names(folder) {
-            let name = paths::name(folder);
-            outcome.problem.get_or_insert(format!(
-                "{name} doesn't say when copies are on the disk itself, so nothing was deleted"
-            ));
-            outcome.kept += safe.len();
-            safe.clear();
-        }
+    }
+    outcome.copied = safe.len();
+    outcome.kept = items.len() - if then_delete { 0 } else { safe.len() };
+    if then_delete && !safe.is_empty() && !cancel.is_set() && !keeps_names(folder) {
+        let name = paths::name(folder);
+        outcome
+            .problem
+            .get_or_insert(format!("{name} doesn't say when copies are on the disk itself, so nothing was deleted"));
+        safe.clear();
     }
     if then_delete && !safe.is_empty() && !cancel.is_set() {
         let safe: Vec<Item> = safe.iter().map(|(index, _)| items[*index].clone()).collect();
         let deletion = delete(&safe, device);
         (outcome.deleted, outcome.freed) = (deletion.deleted, deletion.freed);
-        outcome.kept += deletion.kept;
-        outcome.problem = outcome.problem.or(deletion.problem);
+        outcome.unknown = deletion.unknown;
+        outcome.kept -= deletion.deleted + deletion.unknown;
+        outcome.problem = if deletion.unknown > 0 { deletion.problem } else { outcome.problem.or(deletion.problem) };
     }
     outcome
 }
@@ -289,20 +295,23 @@ impl Taken {
     }
 }
 
-/// Deletes from the phone for good. Whoever calls this has asked a person.
+/// Deletes from the phone for good. Items are looked for again first: one that
+/// changed since they were listed stays. Whoever calls this has asked a person.
 pub fn delete(items: &[Item], device: &mut dyn Device) -> Outcome {
     let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
-    let (gone, problem) = match device.delete(&ids) {
-        Ok(gone) => (gone, device.problem()),
-        Err(error) => (HashSet::new(), Some(error.to_string())),
-    };
-    let deleted: Vec<&Item> = items.iter().filter(|i| gone.contains(&i.id)).collect();
+    let deletion = device.delete(&ids).unwrap_or_else(|error| Deletion {
+        problem: (!matches!(error, Error::Cancelled)).then(|| error.to_string()),
+        ..Deletion::default()
+    });
+    let deleted: Vec<&Item> = items.iter().filter(|i| deletion.gone.contains(&i.id)).collect();
+    let unknown = items.iter().filter(|i| deletion.unknown.contains(&i.id)).count();
     Outcome {
         copied: 0,
         deleted: deleted.len(),
         freed: deleted.iter().map(|i| i.bytes).sum(),
-        kept: items.len() - deleted.len(),
-        problem,
+        kept: items.len() - deleted.len() - unknown,
+        unknown,
+        problem: deletion.problem,
     }
 }
 
