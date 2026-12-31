@@ -79,6 +79,6 @@ crates/ballast-desktop/packaging/linux/package.sh target/release out   # a tarba
 
 The packages have the `ballast` command too: as `/usr/bin/ballast` from the .deb, in `bin` in the tarball and in `cli` in the zip.
 
-The "Rust" workflow builds the Linux packages and a Windows zip for every push and keeps them for 14 days. `rust/crates/ballast-desktop/LICENSES.md` lists what's in it from others.
+The "Rust" workflow builds the Linux packages and a Windows zip for every push and keeps them for 14 days, and a release carries them. Their version is the one in `rust/Cargo.toml`. `rust/crates/ballast-desktop/LICENSES.md` lists what's in it from others.
 
 A page is one file in `src/pages` with a `PAGE`, and its line in `src/pages/mod.rs`. What it decides and says belongs in `src/logic`, which has no GPUI in it and is tested.

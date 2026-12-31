@@ -9,10 +9,17 @@ permissions:
   contents: write
 
 jobs:
+  packages:
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      contents: read
+
   release:
     name: Build & publish
+    # A release has all three systems, or it isn't made.
+    needs: packages
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
       BUILD_NUMBER: ${{ github.run_number }}
@@ -152,6 +159,32 @@ jobs:
           elif [ "$HAS_SIGNING" = "true" ]; then echo "SIGNING_NOTE=Signed with Developer ID." >> "$GITHUB_ENV";
           else echo "SIGNING_NOTE=Ad-hoc signed (not notarized): on first launch, open System Settings › Privacy & Security and click Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/Ballast.app\`." >> "$GITHUB_ENV"; fi
 
+      # Their own folder, away from the appcast's: only the Mac app updates itself.
+      - name: Linux and Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ballast-desktop-*
+          path: packages
+          merge-multiple: true
+
+      - name: Check the packages
+        run: |
+          cd packages
+          ls -l
+          for kind in deb tar.gz zip; do
+            [ "$(ls ./*."$kind" | wc -l)" -eq 1 ] || { echo "::error::Not exactly one .$kind package."; exit 1; }
+          done
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # Their version is rust/Cargo.toml's, not the tag's.
+            for package in ./*; do
+              case "$package" in
+                *"${VERSION#v}"*) ;;
+                *) echo "::error::$package isn't version ${VERSION#v}: change rust/Cargo.toml."; exit 1 ;;
+              esac
+            done
+          fi
+          shasum -a 256 -- * > ../ballast-desktop.sha256
+
       # In-app updates read https://github.com/reloadlife/ballast/releases/latest/download/appcast.xml,
       # which GitHub always serves from the newest release. So each release's
       # appcast only lists itself: older ones are never read again. Sparkle
@@ -206,7 +239,7 @@ jobs:
           else
             printf '%s\n\n' "$SIGNING_NOTE" > notes.md
           fi
-          ASSETS=(Ballast.zip Ballast.zip.sha256)
+          ASSETS=(Ballast.zip Ballast.zip.sha256 packages/* ballast-desktop.sha256)
           [ -f appcast.xml ] && ASSETS+=(appcast.xml)
           gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
             --title "Ballast $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

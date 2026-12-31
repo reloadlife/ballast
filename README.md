@@ -25,10 +25,14 @@
 ## Quick start
 
 1. Download `Ballast.zip` from the [latest release](https://github.com/reloadlife/ballast/releases/latest), unzip it, and move **Ballast** to Applications.
-2. Open it. The first time, macOS blocks it because the build isn't notarized: open **System Settings › Privacy & Security** and click **Open Anyway**.
+2. Open it. Releases are signed and notarized by Apple.
 3. Recommended: turn on Ballast in **System Settings › Privacy & Security › Full Disk Access**, then reopen it, so it can measure Mail, Photos and app data too.
 
 The first scan takes about two minutes on a 500 GB Mac. After that, Ballast keeps itself current from the macOS change log, in seconds.
+
+### Linux and Windows
+
+There's a preview for 64-bit Linux and Windows with an app of its own and the `ballast` command, on the same [latest release](https://github.com/reloadlife/ballast/releases/latest): a `.deb`, a `.tar.gz` and a Windows `.zip`. [What it does and needs](docs/desktop/README.md).
 
 ## What Ballast finds
 
