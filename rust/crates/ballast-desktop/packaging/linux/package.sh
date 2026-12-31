@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Makes a tarball and a .deb from a built program.
-#   package.sh <ballast-desktop> <folder for the results>
+# Makes a tarball and a .deb with the app and the `ballast` command.
+#   package.sh <folder with both programs> <folder for the results>
 set -euo pipefail
 
-program=$1
+programs=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 place() { # <root> <prefix>: the same files, wherever they go
-  install -Dm755 "$program" "$1$2/bin/ballast-desktop"
+  install -Dm755 -t "$1$2/bin" "$programs/ballast-desktop" "$programs/ballast"
   install -Dm644 "$here/$id.desktop" "$1$2/share/applications/$id.desktop"
   install -Dm644 "$here/$id.png" "$1$2/share/icons/hicolor/256x256/apps/$id.png"
 }
@@ -49,7 +49,7 @@ chmod 644 "$docs/copyright"
 # What the program links to, worked out from the file itself.
 mkdir -p "$work/shlibs/debian"
 touch "$work/shlibs/debian/control"
-needs=$(cd "$work/shlibs" && dpkg-shlibdeps -O "$deb/usr/bin/ballast-desktop" 2>/dev/null | sed 's/^shlibs:Depends=//')
+needs=$(cd "$work/shlibs" && dpkg-shlibdeps -O "$deb/usr/bin/ballast-desktop" "$deb/usr/bin/ballast" 2>/dev/null | sed 's/^shlibs:Depends=//')
 mkdir -p "$deb/DEBIAN"
 cat > "$deb/DEBIAN/control" <<TEXT
 Package: ballast-desktop
@@ -65,7 +65,7 @@ Homepage: https://github.com/reloadlife/ballast
 Description: See what fills your disk, and clean what's safe to remove
  Ballast measures every folder, shows what uses the space, and gives each
  thing that could go a verdict and a reason. Cleaning moves to the Trash,
- and Put Back returns it.
+ and Put Back returns it. The ballast command does the same in a terminal.
 TEXT
 dpkg-deb --build --root-owner-group -Zxz "$deb" "$out/ballast-desktop_${version}_$arch.deb" >/dev/null
 ls -l "$out"

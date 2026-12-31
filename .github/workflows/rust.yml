@@ -83,14 +83,18 @@ jobs:
             libfontconfig-dev desktop-file-utils
       - run: cargo clippy -p ballast-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p ballast-desktop --locked
-      - run: cargo build -p ballast-desktop --release --locked
+      - run: cargo build -p ballast-desktop -p ballast-cli --release --locked
       - name: Package for Linux
         if: runner.os == 'Linux'
         run: |
           desktop-file-validate crates/ballast-desktop/packaging/linux/*.desktop
-          crates/ballast-desktop/packaging/linux/package.sh target/release/ballast-desktop dist
+          crates/ballast-desktop/packaging/linux/package.sh target/release dist
           sudo apt-get install -yq ./dist/*.deb
           ldd /usr/bin/ballast-desktop | tee /dev/stderr | (! grep "not found")
+          # The command the app names has to be there, in both packages.
+          /usr/bin/ballast --version
+          tar -C "$RUNNER_TEMP" -xzf dist/*.tar.gz
+          "$RUNNER_TEMP"/ballast-desktop-*/bin/ballast --version
       - name: Package for Windows
         if: runner.os == 'Windows'
         run: |
@@ -100,12 +104,18 @@ jobs:
           python crates/ballast-desktop/packaging/third-party.py "dist/$name/THIRD-PARTY.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/release/ballast-desktop.exe "dist/$name/Ballast.exe"
+          # In a folder of its own: Windows takes both names for the same.
+          New-Item -ItemType Directory "dist/$name/cli" | Out-Null
+          Copy-Item target/release/ballast.exe "dist/$name/cli/"
           Copy-Item crates/ballast-desktop/LICENSES.md "dist/$name/"
           Copy-Item ../LICENSE "dist/$name/LICENSE.txt"
           $info = (Get-Item "dist/$name/Ballast.exe").VersionInfo
           if ($info.ProductName -ne 'Ballast') { throw 'The icon and version are missing from the program.' }
           Compress-Archive "dist/$name" "dist/$name.zip"
           Remove-Item -Recurse "dist/$name"
+          Expand-Archive "dist/$name.zip" $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP/$name/cli/ballast.exe" --version
+          if ($LASTEXITCODE) { throw 'The ballast command in the zip does not start.' }
       - uses: actions/upload-artifact@v4
         with:
           name: ballast-desktop-${{ runner.os }}
