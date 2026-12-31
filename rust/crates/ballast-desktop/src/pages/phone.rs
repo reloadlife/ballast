@@ -1,7 +1,7 @@
 //! Photos and videos on a phone connected by cable. One is only looked for
 //! when the page opens or someone asks, and let go when the page is left.
 
-use ballast_core::phone::CablePhone;
+use ballast_core::phone::{CablePhone, Item};
 use ballast_core::sync::CancelFlag;
 use ballast_core::text::plain;
 use ballast_core::{format, paths};
@@ -185,7 +185,7 @@ impl PhonePage {
         let (items, name) = (photos.chosen(), phone.name.clone());
         let all = described(items.len(), items.iter().map(|i| i.bytes).sum());
         let (title, how, confirm) = match &errand {
-            Errand::Copy(_) => return self.run(errand, cx),
+            Errand::Copy(_) => return self.run(errand, items, cx),
             Errand::CopyThenDelete(folder) => (
                 format!("Copy {all} to {}, then delete them from {name}?", text::path(folder)),
                 "Each one is deleted from the phone for good once its copy is complete.",
@@ -210,17 +210,18 @@ impl PhonePage {
                 word: "delete".into(),
                 items: items.iter().map(|i| [plain(&i.name), facts(i)]).collect(),
             }),
-            // Not from in here: it's the model that is being changed.
+            // Exactly what was listed, whatever is ticked by then. Not from
+            // in here: it's the model that is being changed.
             action: Box::new(move |_, cx| {
-                cx.spawn(async move |_, cx| this.update(cx, |this, cx| this.run(errand, cx))).detach();
+                cx.spawn(async move |_, cx| this.update(cx, |this, cx| this.run(errand, items, cx))).detach();
             }),
         };
         self.model.update(cx, |model, cx| model.show(question, cx));
     }
 
-    fn run(&mut self, errand: Errand, cx: &mut Context<Self>) {
-        let (Some(cable), Some(photos), Some(phone)) = (self.cable.clone(), &self.photos, self.phone()) else { return };
-        let items = photos.chosen();
+    fn run(&mut self, errand: Errand, items: Vec<Item>, cx: &mut Context<Self>) {
+        // Without photos it was let go or looked for again since.
+        let (Some(cable), Some(_), Some(phone)) = (self.cable.clone(), &self.photos, self.phone()) else { return };
         let (index, count, this, stop) = (self.current, items.len(), cx.weak_entity(), CancelFlag::new());
         let title = match errand {
             Errand::Delete => format!("Deleting from {}", phone.name),
