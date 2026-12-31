@@ -115,6 +115,45 @@ import Testing
         try GitWorktrees.remove(detachedTree, repository: repo)
     }
 
+    /// Looking at a repository never runs commands its own config names.
+    @Test func repositoryConfigNeverRunsCommands() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/ballast-git-test-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = root.appending(path: "main").path, side = root.appending(path: "side").path
+        let marker = root.appending(path: "ran").path
+        let file = URL(fileURLWithPath: side + "/tracked")
+        func plain(_ path: String, _ arguments: [String]) throws -> String { try ToolCommand.run("/usr/bin/git", ["-C", path] + arguments) }
+        try FileManager.default.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        _ = try plain(repo, ["init", "-q"])
+        try Data("same\n".utf8).write(to: URL(fileURLWithPath: repo + "/tracked"))
+        try Data("tracked filter=evil\n".utf8).write(to: URL(fileURLWithPath: repo + "/.gitattributes"))
+        _ = try plain(repo, ["add", "."])
+        _ = try plain(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"])
+        _ = try plain(repo, ["worktree", "add", "-q", "-b", "side", side])
+        _ = try plain(repo, ["config", "core.fsmonitor", "touch '\(marker)'; false"])
+        _ = try plain(repo, ["config", "filter.evil.clean", "touch '\(marker)'; cat"])
+        _ = try plain(repo, ["config", "filter.evil.required", "true"])
+        // Same length, new date: Git has to read the file to compare it.
+        func touch() throws { try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -90)], ofItemAtPath: file.path) }
+        try touch()
+        _ = try plain(side, ["--no-optional-locks", "status", "--porcelain"])
+        #expect(FileManager.default.fileExists(atPath: marker), "the trap itself must work")
+        try FileManager.default.removeItem(atPath: marker)
+
+        let tree = try #require(GitWorktrees.list(repo).first { $0.path == side })
+        #expect(try GitWorktrees.check(tree) == nil)
+        try GitWorktrees.remove(tree, repository: repo)
+        #expect(!FileManager.default.fileExists(atPath: side))
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
+    @Test func onlyTheRepositorysOwnFiltersAreTurnedOff() throws {
+        #expect(try GitWorktrees.filterOverrides("global\0filter.lfs.clean\0local\0core.bare\0") == [])
+        #expect(try GitWorktrees.filterOverrides("local\0filter.a.b.clean\0worktree\0filter.a.b.process\0")
+            == ["-c", "filter.a.b.clean=", "-c", "filter.a.b.process=", "-c", "filter.a.b.required=false"])
+        #expect(throws: ToolFailure.self) { try GitWorktrees.filterOverrides("local\0filter.a=b.clean\0") }
+    }
+
     @Test func commandHandlesLargeOutputAndFailure() throws {
         let output = try ToolCommand.run("/usr/bin/printf", ["%100000s", "x"])
         #expect(output.count == 100_000)
