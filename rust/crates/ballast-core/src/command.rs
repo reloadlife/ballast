@@ -169,7 +169,10 @@ impl Run {
 
         if let (Some(mut pipe), Some(input)) = (child.stdin.take(), self.input.clone()) {
             // Fails when the tool stops reading, which its status then says.
-            std::thread::spawn(move || pipe.write_all(&input));
+            std::thread::spawn(move || {
+                system::survive_closed_pipes();
+                pipe.write_all(&input)
+            });
         }
         let room = Arc::new(Mutex::new((self.limit, false)));
         let stdout = drain(child.stdout.take(), &room);
@@ -277,6 +280,20 @@ mod system {
         }
     }
 
+    /// For the calling thread: writing to a tool that stopped reading is an
+    /// error then, instead of the end of this process. The command line
+    /// lets SIGPIPE end it, for `ballast list | head`.
+    pub fn survive_closed_pipes() {
+        // SAFETY: the set is initialized before use, and only this thread's
+        // mask changes.
+        unsafe {
+            let mut set = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, libc::SIGPIPE);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        }
+    }
+
     pub fn terminate(child: &Child, force: bool) {
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
         // SAFETY: the child hasn't been waited for, so its id is still its own.
@@ -291,6 +308,8 @@ mod system {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+    pub fn survive_closed_pipes() {}
 
     /// cmd takes the line between the outer quotes as it is; the usual
     /// escaping would turn the quotes inside it into `\"`.
@@ -529,7 +548,12 @@ mod tests {
     #[test]
     fn input_is_read_to_its_end_and_need_not_be() {
         assert_eq!(sh("wc -c").input(vec![b'x'; 300_000]).output().unwrap().text().trim(), "300000");
+        // As the command line has it: a tool that doesn't read isn't the end.
+        // SAFETY: nothing else in these tests depends on it.
+        let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
         assert!(sh("true").input(vec![b'x'; 300_000]).output().unwrap().succeeded());
+        // SAFETY: as above.
+        unsafe { libc::signal(libc::SIGPIPE, before) };
     }
 
     #[test]

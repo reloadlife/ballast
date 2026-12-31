@@ -23,8 +23,8 @@ impl Home {
 
     fn run(&self, line: &[&str]) -> (Value, bool) {
         let output = self.command(env!("CARGO_BIN_EXE_ballast")).arg("--json").args(line).output().unwrap();
-        let text = String::from_utf8(output.stdout).unwrap();
-        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("{line:?}: {e}: {text}")), output.status.success())
+        let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{line:?}: {e}: {output:?}"));
+        (answer, output.status.success())
     }
 
     fn git(&self, folder: &str, line: &[&str]) {

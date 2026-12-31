@@ -15,8 +15,8 @@ impl Home {
         command.arg("--json").args(line).env("HOME", self.0.path()).env("BALLAST_DATA_DIR", self.0.path().join("data"));
         command.env_remove("XDG_DATA_HOME");
         let output = command.output().unwrap();
-        let text = String::from_utf8(output.stdout).unwrap();
-        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("{line:?}: {e}: {text}")), output.status.success())
+        let answer = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{line:?}: {e}: {output:?}"));
+        (answer, output.status.success())
     }
 
     fn write(&self, path: &str, bytes: usize) -> String {
