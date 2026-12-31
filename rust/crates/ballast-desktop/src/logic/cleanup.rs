@@ -1,11 +1,12 @@
 //! The Clean Up page: which rows it shows, what may be ticked, and what
 //! would really be cleaned.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ballast_core::artifacts::ArtifactKind;
 use ballast_core::catalog::{Catalog, Category, CleanAction};
 use ballast_core::cleaner::PlanItem;
+use ballast_core::paths;
 use ballast_core::reclaim::Reclaim;
 use ballast_core::safety::Level;
 use ballast_core::suggestions::{self, Suggestion};
@@ -238,8 +239,14 @@ impl Ticks {
         ticked.sort_by(|a, b| a.path.cmp(&b.path));
         ticked.dedup_by(|a, b| a.path == b.path);
         let mut kept: Vec<PlanItem> = Vec::new();
+        // Looked up by the folders around it: there can be thousands.
+        let mut at: HashMap<&str, usize> = HashMap::new();
         for item in ticked {
-            if !kept.iter().any(|k| catalog.covers(&k.path, &k.action, &item.path)) {
+            let mut around = std::iter::successors(paths::parent(&item.path), |p| paths::parent(p));
+            let is_covered = around
+                .any(|folder| at.get(folder).is_some_and(|i| catalog.covers(folder, &kept[*i].action, &item.path)));
+            if !is_covered {
+                at.insert(&item.path, kept.len());
                 kept.push(PlanItem { included: true, ..item.clone() });
             }
         }

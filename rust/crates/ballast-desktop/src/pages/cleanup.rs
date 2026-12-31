@@ -27,7 +27,7 @@ pub const PAGE: Page = Page {
     icon: "sparkles",
     group: "Storage",
     needs_index: true,
-    badge: |model| model.chosen().len(),
+    badge: |model| model.chosen.len(),
     open: |model, window, cx| AnyView::from(cx.new(|cx| CleanUp::new(model, window, cx))),
 };
 
@@ -126,6 +126,11 @@ impl CleanUp {
         } else {
             let (title, message, action) = match (&model.loaded, model.view.query.trim()) {
                 (None, _) if model.is_loading => ("Looking for what can go".to_owned(), "One moment.".to_owned(), None),
+                (None, _) if model.settings_error.is_some() => (
+                    "Nothing can be listed".into(),
+                    "The settings have to be readable first. Then check again.".into(),
+                    None,
+                ),
                 (None, _) => ("The last scan couldn't be read".into(), "Scan again to list what can go.".into(), None),
                 (Some(_), "") if model.view.filter == Filter::All => (
                     "Nothing to clean".into(),
@@ -157,7 +162,13 @@ impl CleanUp {
                 .flex_1()
                 .flex()
                 .items_center()
-                .child(ui::empty("circle-check", &title, &message, action, cx))
+                .child(ui::empty(
+                    if model.loaded.is_some() { "circle-check" } else { "info" },
+                    &title,
+                    &message,
+                    action,
+                    cx,
+                ))
                 .into_any_element()
         };
         div()
@@ -196,12 +207,10 @@ impl CleanUp {
                     .disabled(counts[1] == 0)
                     .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::tick_safe))),
             )
-            .child(Button::new("untick", "Untick All").on_click(cx.listener(|this, _, _, cx| {
-                this.model.update(cx, |model, cx| {
-                    model.ticks.clear();
-                    cx.notify();
-                })
-            })))
+            .child(
+                Button::new("untick", "Untick All")
+                    .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::untick_all))),
+            )
             .child(
                 Button::new("check-again", if is_loading { "Checking…" } else { "Check Again" })
                     .icon("refresh-cw")
@@ -466,7 +475,7 @@ impl CleanUp {
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let model = self.model.read(cx);
-        let chosen = model.chosen();
+        let chosen = model.chosen.clone();
         let (permanently, is_busy) = (model.permanently, model.job.is_some() || model.settings_error.is_some());
         let consequences = Consequences::of(&chosen, permanently);
         let figure = if chosen.is_empty() {

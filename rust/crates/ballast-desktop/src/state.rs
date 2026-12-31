@@ -1,7 +1,8 @@
 //! The app's one model. Pages read it and ask it to do things; it runs them
 //! off the UI thread, one at a time, and redraws when something changed.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ballast_core::catalog::Catalog;
 use ballast_core::cleaner::PlanItem;
@@ -86,6 +87,10 @@ pub struct Ballast {
 
     pub view: View,
     pub ticks: Ticks,
+    /// What Clean would clean now: ticked, and nothing twice.
+    pub chosen: Arc<Vec<PlanItem>>,
+    /// Worked out when the figures change, not on every redraw.
+    pub findings: Vec<Finding>,
     /// Added from the Explorer.
     pub picked: Vec<PlanItem>,
     pub permanently: bool,
@@ -106,20 +111,20 @@ type AskFn = Box<dyn Fn(Question, &mut Context<Ballast>)>;
 
 impl EventEmitter<Event> for Ballast {}
 
-enum Step<P, T> {
-    Progress(P),
+enum Step<T> {
+    /// There's news in `latest`.
+    Progress,
     Done(T),
 }
 
+/// Between two redraws for progress. The window has better things to do.
+const PROGRESS: Duration = Duration::from_millis(200);
+
 impl Ballast {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (preferences, settings_error) = match Preferences::load() {
-            Ok(preferences) => (preferences, None),
-            Err(error) => (Preferences::default(), Some(error.to_string())),
-        };
         let mut model = Self {
-            preferences,
-            settings_error,
+            preferences: Preferences::default(),
+            settings_error: None,
             saved: Saved::load(),
             has_index: engine::has_index(),
             loaded: None,
@@ -129,6 +134,8 @@ impl Ballast {
             error: None,
             view: View::default(),
             ticks: Ticks::default(),
+            chosen: Arc::default(),
+            findings: Vec::new(),
             picked: Vec::new(),
             permanently: false,
             report: None,
@@ -139,6 +146,7 @@ impl Ballast {
             find: None,
             on_question: None,
         };
+        model.read_preferences();
         if model.has_index {
             model.reload(false, cx);
         }
@@ -157,10 +165,17 @@ impl Ballast {
         done: impl FnOnce(&mut Self, Option<T>, &mut Context<Self>) + 'static,
     ) {
         let (sender, mut receiver) = mpsc::unbounded();
+        // Only the newest report counts: they never queue up behind a slow
+        // redraw, which would leave no time for a click on Stop.
+        let latest: Arc<Mutex<Option<P>>> = Arc::default();
+        let news = latest.clone();
         // If no thread can be started the channel closes, and `done` hears None.
         let _ = std::thread::Builder::new().name("ballast-work".into()).spawn(move || {
             let report = |step: P| {
-                let _ = sender.unbounded_send(Step::Progress(step));
+                let was_seen = news.lock().is_ok_and(|mut latest| latest.replace(step).is_none());
+                if was_seen {
+                    let _ = sender.unbounded_send(Step::Progress);
+                }
             };
             let result = work(&report);
             let _ = sender.unbounded_send(Step::Done(result));
@@ -169,11 +184,13 @@ impl Ballast {
             let mut result = None;
             while let Ok(step) = receiver.recv().await {
                 match step {
-                    Step::Progress(step) => {
+                    Step::Progress => {
+                        let step = latest.lock().ok().and_then(|mut latest| latest.take());
                         let _ = this.update(cx, |this, cx| {
-                            progress(this, step);
+                            step.into_iter().for_each(|step| progress(this, step));
                             cx.notify();
                         });
+                        cx.background_executor().timer(PROGRESS).await;
                     }
                     Step::Done(value) => result = Some(value),
                 }
@@ -230,6 +247,16 @@ impl Ballast {
         self.ticks.keep(&list);
         self.has_index = true;
         self.loaded = Some(Arc::new(loaded));
+        self.choose();
+        self.find_what_to_do();
+    }
+
+    /// Reads the settings, which another Ballast may have changed too.
+    fn read_preferences(&mut self) {
+        match Preferences::load() {
+            Ok(preferences) => (self.preferences, self.settings_error) = (preferences, None),
+            Err(error) => self.settings_error = Some(error.to_string()),
+        }
     }
 
     /// Reads the index again, without measuring anything. `live` also asks
@@ -239,6 +266,7 @@ impl Ballast {
             return;
         }
         self.is_loading = true;
+        self.read_preferences();
         cx.notify();
         let work = cx.background_executor().spawn(async move { engine::load(live) });
         cx.spawn(async move |this, cx| {
@@ -263,13 +291,14 @@ impl Ballast {
         if (loaded.status.free_bytes - capacity.free).abs() > 50_000_000 {
             let loaded = Arc::make_mut(loaded);
             loaded.status = loaded.status.clone().updated(&capacity);
+            self.find_what_to_do();
             cx.notify();
         }
     }
 
-    pub fn findings(&self) -> Vec<Finding> {
-        let Some(loaded) = &self.loaded else { return Vec::new() };
-        findings::all(&findings::Input {
+    fn find_what_to_do(&mut self) {
+        let Some(loaded) = &self.loaded else { return };
+        self.findings = findings::all(&findings::Input {
             free: loaded.status.free_bytes,
             total: loaded.status.total_bytes,
             low_space: self.preferences.low_space_alert.then(|| self.preferences.low_space_threshold()),
@@ -277,7 +306,7 @@ impl Ballast {
             scanned_at: loaded.status.scanned_at,
             list: &loaded.list,
             catalog: Catalog::current(),
-        })
+        });
     }
 
     pub fn act(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -326,6 +355,7 @@ impl Ballast {
         match engine::change_preferences(change) {
             Ok(preferences) => {
                 (self.preferences, self.settings_error) = (preferences, None);
+                self.find_what_to_do();
                 // Protecting a folder changes verdicts right away.
                 self.reload(false, cx);
             }
@@ -420,12 +450,20 @@ impl Ballast {
     pub fn tick_safe(&mut self, cx: &mut Context<Self>) {
         if let Some(loaded) = self.loaded.clone() {
             self.ticks.tick_safe(&loaded.list, Catalog::current());
+            self.choose();
         }
         cx.notify();
     }
 
     pub fn tick(&mut self, items: &[PlanItem], on: bool, cx: &mut Context<Self>) {
         items.iter().for_each(|item| self.ticks.set(item, on));
+        self.choose();
+        cx.notify();
+    }
+
+    pub fn untick_all(&mut self, cx: &mut Context<Self>) {
+        self.ticks.clear();
+        self.choose();
         cx.notify();
     }
 
@@ -437,6 +475,7 @@ impl Ballast {
         if !listed && self.ticks.has(&item) && !self.picked.iter().any(|p| p.path == item.path) {
             self.picked.push(item);
         }
+        self.choose();
         cx.notify();
     }
 
@@ -445,17 +484,18 @@ impl Ballast {
             let item = self.picked.remove(at);
             self.ticks.set(&item, false);
         }
+        self.choose();
         cx.notify();
     }
 
-    /// What Clean would clean now.
-    pub fn chosen(&self) -> Vec<PlanItem> {
-        self.ticks.chosen(self.list().iter().map(|s| &s.item).chain(&self.picked), Catalog::current())
+    /// After anything about the ticks or the list changed.
+    fn choose(&mut self) {
+        let items = self.list().iter().map(|s| &s.item).chain(&self.picked);
+        self.chosen = Arc::new(self.ticks.chosen(items, Catalog::current()));
     }
 
     pub fn ask_to_clean(&mut self, cx: &mut Context<Self>) {
-        let items = self.chosen();
-        self.ask(items, self.permanently, cx);
+        self.ask(self.chosen.to_vec(), self.permanently, cx);
     }
 
     pub fn ask_to_empty_trash(&mut self, cx: &mut Context<Self>) {
@@ -556,6 +596,7 @@ impl Ballast {
         for outcome in report.outcomes.iter().filter(|o| o.succeeded()) {
             self.ticks.set(&outcome.item, false);
         }
+        self.choose();
         self.report = Some(report);
     }
 

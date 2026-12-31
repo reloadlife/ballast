@@ -136,7 +136,7 @@ impl Home {
             let text = if model.is_loading { "Looking for what can go…" } else { "What can go isn't known yet." };
             return div().child(surface(cx).p_4().child(quiet(text, cx)));
         }
-        let (all, now) = (model.findings(), unix_now());
+        let (all, now) = (&model.findings, unix_now());
         let is_busy = model.job.is_some();
         let open: Vec<Finding> = all.iter().filter(|f| !model.saved.dismissed.hides(f, now)).cloned().collect();
         let hidden = all.len() - open.len();

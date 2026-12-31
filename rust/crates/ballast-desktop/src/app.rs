@@ -81,6 +81,9 @@ impl Root {
             }
         })
         .detach();
+        // What had the keyboard is gone (a Stop button whose work ended):
+        // without this no key would reach the window any more.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)).detach();
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |this, cx| this.may_close(window, cx)).unwrap_or(true)
@@ -156,6 +159,20 @@ impl Root {
             self.model.update(cx, |model, cx| (asked.question.action)(model, cx));
         }
         cx.notify();
+    }
+
+    /// A question keeps the keyboard until it's answered.
+    fn move_focus(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        for _ in 0..500 {
+            if forward {
+                window.focus_next(cx)
+            } else {
+                window.focus_prev(cx)
+            }
+            if self.asked.is_none() || self.dialog.contains_focused(window, cx) {
+                break;
+            }
+        }
     }
 
     fn move_page(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -487,8 +504,8 @@ impl Render for Root {
             .role(Role::Application)
             .aria_label("Ballast")
             .track_focus(&self.focus)
-            .on_action(|_: &NextFocus, window, cx| window.focus_next(cx))
-            .on_action(|_: &PreviousFocus, window, cx| window.focus_prev(cx))
+            .on_action(cx.listener(|this, _: &NextFocus, window, cx| this.move_focus(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousFocus, window, cx| this.move_focus(false, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.answer(false, window, cx)))
             .on_action(cx.listener(|this, page: &OpenPage, window, cx| this.go(PAGES[page.0].id, window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.go(settings::PAGE.id, window, cx)))
