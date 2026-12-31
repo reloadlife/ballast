@@ -2,6 +2,8 @@
 //! own. Linux only, as in `clean.rs`.
 #![cfg(target_os = "linux")]
 
+mod common;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -10,6 +12,12 @@ use serde_json::Value;
 struct Home(tempfile::TempDir);
 
 impl Home {
+    fn new() -> Self {
+        let home = Self(tempfile::tempdir().unwrap());
+        common::scan_only(home.0.path());
+        home
+    }
+
     fn command(&self, line: &[&str]) -> std::process::Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ballast"));
         command.args(line).env("HOME", self.0.path()).env("BALLAST_DATA_DIR", self.0.path().join("data"));
@@ -32,7 +40,7 @@ impl Home {
 
 #[test]
 fn says_where_the_space_is() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     let film = home.write("Movies/film.mov", 51_000_000, 1);
     let copy = home.write("Downloads/film.mov", 51_000_000, 1);
     let other = home.write("Downloads/other.iso", 51_000_000, 2);
@@ -76,7 +84,7 @@ fn says_where_the_space_is() {
 
 #[test]
 fn measures_and_exports() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     let build = home.write("projects/app/node_modules/a", 5_000_000, 3);
     home.write("projects/app/package.json", 2, b'x');
     let build = Path::new(&build).parent().unwrap().to_str().unwrap();
@@ -108,7 +116,7 @@ fn measures_and_exports() {
 /// Kept in a cache, the last copy would go with the next cleanup.
 #[test]
 fn a_copy_that_cleaning_would_take_is_never_the_one_to_keep() {
-    let home = Home(tempfile::tempdir().unwrap());
+    let home = Home::new();
     home.write("projects/app/Cargo.toml", 2, b'x');
     let cached = home.write(".cache/foo/film.mov", 53_000_000, 5);
     let built = home.write("projects/app/target/release/bundle/film.mov", 53_000_000, 5);
