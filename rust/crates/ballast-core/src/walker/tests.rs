@@ -75,6 +75,26 @@ fn threads_do_not_change_the_result() {
     }
 }
 
+/// More folders than one block of the table holds, and threads that leave
+/// theirs partly empty.
+#[test]
+fn every_folder_is_there_once_however_many() {
+    let tree = Tree::new(&[]);
+    for i in 0..2 * BLOCK + 100 {
+        fs::create_dir_all(tree.0.path().join(format!("d{}/s{i}", i % 90))).unwrap();
+    }
+    fs::write(tree.0.path().join("d7/s7/a"), [1; 3000]).unwrap();
+    fs::hard_link(tree.0.path().join("d7/s7/a"), tree.0.path().join("d8/s8/b")).unwrap();
+    let one = tree.walk(&WalkOptions { threads: Threads::Exactly(1), ..Default::default() });
+    assert_eq!((one.len(), one[0].files), (1 + 90 + 2 * BLOCK + 100, 1));
+    let is_ordered = |n: &WalkNode| n.local == 0 || n.parent < n.local;
+    assert!(one.iter().enumerate().all(|(at, n)| n.local == at as i64 && is_ordered(n)));
+    let many = tree.walk(&WalkOptions { threads: Threads::Exactly(5), ..Default::default() });
+    let tell = |n: &WalkNode| (n.local, n.parent, n.name.clone());
+    assert!(one.iter().map(tell).eq(many.iter().map(tell)));
+    assert_eq!(many[0].total, one[0].total);
+}
+
 #[test]
 fn lists_large_files_and_still_counts_them() {
     let tree = Tree::new(&[("a/big.mov", 300_000), ("a/small", 1000), ("big2", 200_000)]);
