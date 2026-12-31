@@ -35,18 +35,19 @@ pub(super) fn find(context: &Context, floors: &Floors) -> Vec<Found> {
 
     let cache = if context.system == System::Mac { "Claude/Cache.noindex" } else { "Claude/Cache" };
     list.folder("Claude Desktop cache", &at(cache), Caches, Remove);
-    list.folder("Claude Linux VM image", &at("Claude/vm_bundles"), Developer, Remove);
+    let mut roots = vec![at("Claude")];
     if context.system == System::Windows {
         // Installed from a package, Windows keeps its data apart.
         let packages = "AppData/Local/Packages";
-        for name in sorted(&context.at(packages)).iter().filter(|n| n.starts_with("Claude_")) {
-            let path = format!("{packages}/{name}/LocalCache/Roaming/Claude/vm_bundles");
-            list.folder("Claude Linux VM image", &path, Developer, Remove);
-        }
+        let names = sorted(&context.at(packages)).into_iter().filter(|n| n.starts_with("Claude_"));
+        roots.extend(names.map(|name| format!("{packages}/{name}/LocalCache/Roaming/Claude")));
     }
-    list.folder("Claude scratch workspaces", &at("Claude/scratch-workspaces"), Developer, Remove);
-    list.folder("Claude Desktop Code sessions", &at("Claude/claude-code-sessions"), Developer, Remove);
-    list.folder("Claude Code runtime copies", &at("Claude/claude-code-fixed"), Developer, Remove);
+    for root in &roots {
+        list.folder("Claude Linux VM image", &format!("{root}/vm_bundles"), Developer, Remove);
+        list.folder("Claude scratch workspaces", &format!("{root}/scratch-workspaces"), Developer, Remove);
+        list.folder("Claude Desktop Code sessions", &format!("{root}/claude-code-sessions"), Developer, Remove);
+        list.folder("Claude Code runtime copies", &format!("{root}/claude-code-fixed"), Developer, Remove);
+    }
     list.partitions(&at("Claude/Partitions"), "Claude");
     list.projects(".claude/projects", "Claude Code transcripts");
 

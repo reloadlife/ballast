@@ -27,14 +27,11 @@ pub(super) fn entries() -> Vec<Entry> {
     ] {
         all.extend(electron(id, app, root, owners));
     }
+    all.extend(claude_tasks("", "AppData/Roaming/Claude", &["claude"]));
+    // Installed from a package, Windows keeps its data apart.
+    all.extend(claude_tasks(".store", "AppData/Local/Packages/Claude_*/LocalCache/Roaming/Claude", &["claude"]));
     all.extend([
         // MARK: AI tools
-        claude_machine("claude.vm-bundles", "AppData/Roaming/Claude/vm_bundles", &["claude"]),
-        claude_machine(
-            "claude.vm-bundles.store",
-            "AppData/Local/Packages/Claude_*/LocalCache/Roaming/Claude/vm_bundles",
-            &["claude"],
-        ),
         older_versions(
             "cursor.agent-versions.local",
             "Cursor Agent CLI version",
