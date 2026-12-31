@@ -25,6 +25,8 @@ struct PhoneGroups: Equatable, Sendable {
     /// Burst frames besides the ones Photos shows. A burst with no pick
     /// known keeps all of its frames.
     var burstExtras: [PhoneItem] = []
+    /// Whatever no group above holds, so every item is on the page.
+    var others: [PhoneItem] = []
 
     static func make(_ items: [PhoneItem]) -> PhoneGroups {
         var groups = PhoneGroups()
@@ -35,6 +37,8 @@ struct PhoneGroups: Equatable, Sendable {
             groups.burstExtras += frames.filter { !$0.isBurstPick }
         }
         groups.burstExtras.sort { ($0.date ?? .distantPast, $0.name) < ($1.date ?? .distantPast, $1.name) }
+        let grouped = Set((groups.videos + groups.screenshots + groups.burstExtras).map(\.id))
+        groups.others = items.filter { !grouped.contains($0.id) }.sorted { $0.bytes > $1.bytes }
         return groups
     }
 }

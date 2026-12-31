@@ -76,7 +76,7 @@ struct PhoneView: View {
         if !phone.canDelete {
             Label {
                 Text(phone.usesICloudPhotos
-                     ? "iCloud Photos is on, so \(name) lets this Mac copy but not delete. Delete them in Photos on the phone; that removes them from iCloud too."
+                     ? "iCloud Photos is on, so \(name) lets this Mac copy but not delete, and photos kept only in iCloud may not be listed. Delete them in Photos on the phone; that removes them from iCloud too."
                      : "\(name) lets this Mac copy but not delete right now. Unlock it and try again.")
                 .fixedSize(horizontal: false, vertical: true)
             } icon: {
@@ -92,6 +92,8 @@ struct PhoneView: View {
                   none: "No screenshots.", items: phone.groups.screenshots)
         PhoneGrid(phone: phone, title: "Burst leftovers", note: "The other frames of each burst. The one Photos shows isn't here.",
                   none: "No burst leftovers.", items: phone.groups.burstExtras)
+        PhoneGrid(phone: phone, title: "Everything else", note: "Your other photos and videos, largest first.",
+                  none: "Nothing else.", items: phone.groups.others)
     }
 
     private var leftovers: some View {

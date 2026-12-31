@@ -6,6 +6,7 @@ import Testing
 /// `BALLAST_LIVE_PHONE=1 swift test --filter PhoneLiveTests`, unlocked.
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["BALLAST_LIVE_PHONE"] != nil)) struct PhoneLiveTests {
     @Test func readsAndCopiesOne() async throws {
+        setvbuf(stdout, nil, _IOLBF, 0)
         let browser = PhoneBrowser()
         var last = PhoneStatus.none
         var seen: [String] = []
@@ -13,7 +14,7 @@ import Testing
             last = status
             // Kinds only: the device's name stays out of the log.
             let kind = String(String(describing: status).prefix { $0 != "(" })
-            if seen.last != kind { seen.append(kind); print("PHONE", kind) }
+            if seen.last != kind { seen.append(kind); print("PHONE", kind, Date.now.formatted(date: .omitted, time: .standard)) }
             if case .connected = status { browser.read() }
         }
         browser.start()

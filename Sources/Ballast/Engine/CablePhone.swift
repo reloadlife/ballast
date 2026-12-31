@@ -64,7 +64,9 @@ enum PhoneStatus: Equatable {
 
 /// ImageCaptureCore's objects aren't Sendable. Its delegates are called on
 /// the main thread its browser was started on; blocks can come on any
-/// queue, so everything crosses over in one of these.
+/// queue, so they're marked `@Sendable` (Swift stops the app if one that
+/// belongs to the main actor runs elsewhere) and everything crosses over in
+/// one of these.
 private struct Handoff<Value>: @unchecked Sendable { let value: Value }
 
 private func onMain<Value>(_ value: Value, _ run: @escaping @MainActor (Value) -> Void) {
@@ -88,6 +90,7 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     private var files: [String: ICCameraFile] = [:]
     private(set) var items: [PhoneItem] = []
     private var ticker: Task<Void, Never>?
+    private var unlockWatch: Task<Void, Never>?
     /// Requests waiting for the phone. Unplugging fails them all, so none
     /// can wait forever.
     private var waiting: [UUID: (Error) -> Void] = [:]
@@ -107,19 +110,45 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     func isSame(_ device: ICDevice) -> Bool { device === camera }
 
     func open() {
-        if camera.isAccessRestrictedAppleDevice { report(.locked(name)) }
+        if camera.isAccessRestrictedAppleDevice { locked() }
         else { report(.reading(name, percent: 0)) }
         if camera.hasOpenSession { finishedReading() } else { camera.requestOpenSession() }
     }
 
     func unplugged() {
         ticker?.cancel()
+        stopWatching()
         let all = waiting.values
         waiting = [:]
         for fail in all { fail(PhoneError("\(name) was disconnected")) }
     }
 
+    /// macOS doesn't say when a phone that was locked at first is unlocked
+    /// (seen on macOS 27.2). Opening the session again makes it look, so
+    /// that's done every few seconds, but never while something is copied.
+    private func locked() {
+        ticker?.cancel()
+        report(.locked(name))
+        guard unlockWatch == nil else { return }
+        unlockWatch = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, let self else { return }
+                guard waiting.isEmpty else { continue }
+                camera.requestCloseSession(options: nil) { @Sendable [weak self] _ in
+                    onMain(()) { if let self, self.unlockWatch != nil { self.camera.requestOpenSession() } }
+                }
+            }
+        }
+    }
+
+    private func stopWatching() {
+        unlockWatch?.cancel()
+        unlockWatch = nil
+    }
+
     private func beganReading() {
+        stopWatching()
         ticker?.cancel()
         ticker = Task { [weak self] in
             while !Task.isCancelled, let self {
@@ -132,13 +161,19 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     }
 
     private func finishedReading() {
+        stopWatching()
         ticker?.cancel()
         // Originals, not JPEG conversions, so sizes match what's copied.
         camera.mediaPresentation = .originalAssets
+        // An item keeps its id while the phone keeps the object. Handles can't
+        // be ids: an iPhone gives every photo the same one.
+        let known = Dictionary(files.map { (ObjectIdentifier($0.value), $0.key) }, uniquingKeysWith: { first, _ in first })
+        let old = files
+        defer { withExtendedLifetime(old) {} }
         files = [:]
         items = (camera.mediaFiles ?? []).compactMap { item in
             guard let file = item as? ICCameraFile, !file.isLocked else { return nil }
-            let id = "\(file.ptpObjectHandle)"
+            let id = known[ObjectIdentifier(file)] ?? UUID().uuidString
             files[id] = file
             return PhoneItem(id: id, name: file.originalFilename ?? file.name ?? "Untitled", bytes: Int64(file.fileSize),
                              date: file.exifCreationDate ?? file.creationDate, isVideo: file.uti.map(Self.isMovie) ?? (file.duration > 0),
@@ -169,11 +204,11 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
         guard let file = files[id] else { throw PhoneError("It's no longer on \(name)") }
         let options: [ICDownloadOption: Any] = [
             .downloadsDirectoryURL: folder,
-            .saveAsFilename: PhoneTransfer.fileName(file.originalFilename ?? file.name, fallback: "Photo \(id)"),
+            .saveAsFilename: PhoneTransfer.fileName(file.originalFilename ?? file.name, fallback: "Photo \(id.prefix(8))"),
             .overwrite: false, .sidecarFiles: true,
         ]
         return try await request { finish in
-            file.requestDownload(options: options) { filename, error in
+            file.requestDownload(options: options) { @Sendable filename, error in
                 let result: Result<URL, Error> = if let filename, error == nil {
                     .success(folder.appendingPathComponent(PhoneTransfer.fileName((filename as NSString).lastPathComponent, fallback: "")))
                 } else {
@@ -187,12 +222,13 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     func delete(_ ids: [String]) async throws -> Set<String> {
         guard canDelete else { throw PhoneError("\(name) doesn't let this Mac delete photos") }
         let targets = ids.compactMap { files[$0] }
-        let gone: Set<String> = try await request { finish in
-            _ = camera.requestDeleteFiles(targets, deleteFailed: { _ in }) { result, error in
-                let done = Set((result[.successful] ?? []).map { "\($0.ptpObjectHandle)" })
+        let deleted: Set<ObjectIdentifier> = try await request { finish in
+            _ = camera.requestDeleteFiles(targets, deleteFailed: { @Sendable _ in }) { @Sendable result, error in
+                let done = Set((result[.successful] ?? []).map { ObjectIdentifier($0) })
                 onMain(done.isEmpty && error != nil ? .failure(PhoneError(error!.localizedDescription)) : .success(done), finish)
             }
         }
+        let gone = Set(ids.filter { files[$0].map { deleted.contains(ObjectIdentifier($0)) } ?? false })
         for id in gone { files[id] = nil }
         items.removeAll { gone.contains($0.id) }
         return gone
@@ -201,7 +237,7 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
     func thumbnail(_ id: String) async -> Data? {
         guard let file = files[id] else { return nil }
         return try? await request { finish in
-            file.requestThumbnailData(options: [.imageSourceThumbnailMaxPixelSize: 320]) { data, error in
+            file.requestThumbnailData(options: [.imageSourceThumbnailMaxPixelSize: 320]) { @Sendable data, error in
                 onMain(data.map { .success($0) } ?? .failure(PhoneError(error?.localizedDescription ?? "No preview")), finish)
             }
         }
@@ -211,7 +247,7 @@ extension PhoneBrowser: ICDeviceBrowserDelegate {
 extension CablePhone: ICCameraDeviceDelegate {
     nonisolated func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
         onMain(error) { error in
-            if self.camera.isAccessRestrictedAppleDevice { self.report(.locked(self.name)) }
+            if self.camera.isAccessRestrictedAppleDevice { self.locked() }
             else if let error { self.report(.failed(self.name, error.localizedDescription)) }
             else { self.beganReading() }
         }
@@ -220,10 +256,7 @@ extension CablePhone: ICCameraDeviceDelegate {
     nonisolated func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) { onMain(()) { self.finishedReading() } }
 
     nonisolated func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
-        onMain(()) {
-            self.ticker?.cancel()
-            self.report(.locked(self.name))
-        }
+        onMain(()) { self.locked() }
     }
 
     nonisolated func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {

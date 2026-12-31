@@ -89,5 +89,7 @@ import Testing
         #expect(groups.videos.map(\.id) == ["longer.MOV", "long.MOV"])
         #expect(groups.screenshots.map(\.id) == ["IMG_1.PNG"])
         #expect(groups.burstExtras.map(\.id) == ["b1", "b3"], "never offers a whole burst when no pick is known")
+        let shown = [groups.videos, groups.screenshots, groups.burstExtras, groups.others].flatMap { $0.map(\.id) }
+        #expect(shown.count == Set(shown).count && !groups.others.isEmpty, "each item is in one group")
     }
 }

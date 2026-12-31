@@ -71,9 +71,9 @@ An app's data stays protected on its own; it can only go together with its app, 
 
 Connect one with a cable and open **iPhone**. Ballast uses the same macOS support as Image Capture, so nothing is installed on the phone. It asks you to trust the Mac the first time.
 
-- **What it shows.** Videos of 100 MB or more, screenshots (and other PNG images), and burst frames besides the one Photos shows, with previews, sizes and dates.
+- **What it shows.** Videos of 100 MB or more, screenshots (and other PNG images), and burst frames besides the one Photos shows, then everything else, with previews, sizes and dates.
 - **Copy, move or delete.** **Move to Mac…** copies to a folder you choose and deletes an original only once its copy is there at full size. **Delete…** asks first: photos deleted over a cable don't go to the Mac's Trash and may not be in Recently Deleted.
-- **iCloud Photos.** With it on, the phone lets a Mac copy but not delete, and the page says so.
+- **iCloud Photos.** With it on, the phone lets a Mac copy but not delete, and photos kept only in iCloud may not be listed. The page says so.
 - **Not included.** iOS doesn't let any Mac app see app data, messages or caches. Settings › General › iPhone Storage on the phone is the place for those.
 - **On this Mac.** Backups, downloaded iOS versions and Xcode device support, with their sizes.
 
