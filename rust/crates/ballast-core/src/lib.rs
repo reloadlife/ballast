@@ -22,6 +22,7 @@ pub mod history;
 pub mod index;
 pub mod knowledge;
 pub mod locks;
+pub mod monitor;
 pub mod paths;
 pub mod platform;
 pub mod preferences;
