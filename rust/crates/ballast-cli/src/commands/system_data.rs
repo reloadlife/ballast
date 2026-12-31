@@ -38,6 +38,11 @@ pub fn run(output: &Output) -> Result<()> {
         if copies > 0 {
             println!("Time Machine keeps {copies} local snapshots. macOS removes them when it needs the space; `ballast thin-snapshots` does now.");
         }
+        if !a.report.snapshot_space.is_empty() || (copies == 0 && !a.report.snapshots.is_empty()) {
+            println!("{} snapshots keep older versions of files. `ballast snapshots` lists them.", a.report.snapshots.len());
+        }
+        a.report.snapshot_space.iter().for_each(super::snapshots::print_space);
+        super::snapshots::print_unread(&a.report.snapshots_unread, "snapshots");
         if a.report.purgeable > 0 {
             println!("macOS can free {} by itself.", format::bytes(a.report.purgeable));
         }

@@ -1,12 +1,13 @@
 //! What "System Data" is made of: everything outside the home folder and the
 //! apps. Most of it is folders in the index; on macOS the rest is volumes of
 //! their own, snapshots and space the system can take back, which only its
-//! own tools know about.
+//! own tools know about, and elsewhere what other tools' snapshots hold.
 
 use serde::Serialize;
 
 use crate::open_deleted::Holder;
 use crate::reader::{Overview, Reader};
+use crate::snapshots::{self, Space, Unread};
 use crate::system::System;
 use crate::{paths, status};
 
@@ -31,8 +32,15 @@ pub struct Report {
     pub folders: Vec<Part>,
     /// Volumes macOS keeps beside the one with your data.
     pub volumes: Vec<Part>,
-    /// Names of local snapshots.
+    /// Names of local snapshots; elsewhere than on macOS their ids, as in
+    /// `snapshots::survey`.
     pub snapshots: Vec<String>,
+    /// What they take, place by place. Not on macOS, which doesn't say.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub snapshot_space: Vec<Space>,
+    /// Snapshots only an administrator can see, with what shows them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub snapshots_unread: Vec<Unread>,
     /// What the system frees by itself when it's needed.
     pub purgeable: i64,
     /// Deleted files programs still have open.
@@ -44,6 +52,8 @@ pub struct Report {
 pub struct Volumes {
     pub volumes: Vec<Volume>,
     pub snapshots: Vec<String>,
+    pub snapshot_space: Vec<Space>,
+    pub snapshots_unread: Vec<Unread>,
     pub purgeable: i64,
 }
 
@@ -125,8 +135,8 @@ const WINDOWS: [Area; 3] = [
     ),
 ];
 
-/// Reads what only the system's tools know. Takes seconds on macOS; there's
-/// nothing to ask elsewhere.
+/// Reads what only the system's tools know. Takes seconds on macOS;
+/// elsewhere it's snapshots, where there are any.
 pub fn volumes() -> Volumes {
     #[cfg(target_os = "macos")]
     {
@@ -143,11 +153,18 @@ pub fn volumes() -> Volumes {
             volumes: list.map(|o| parse_containers(&o.stdout)).unwrap_or_default(),
             snapshots: snapshots.map(|o| parse_snapshots(&o.text())).unwrap_or_default(),
             purgeable: crate::platform::purgeable(),
+            ..Volumes::default()
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Volumes::default()
+        let survey = snapshots::survey();
+        Volumes {
+            snapshots: survey.snapshots.into_iter().map(|s| s.id).collect(),
+            snapshot_space: survey.space,
+            snapshots_unread: survey.unread,
+            ..Volumes::default()
+        }
     }
 }
 
@@ -214,6 +231,7 @@ pub fn report(
     let size = |path: &str| reader.folder(path).ok().flatten().map_or(0, |r| r.total);
     let mut report = parts(&overview, size, system, home, used, &volumes);
     (report.snapshots, report.purgeable, report.open_deleted) = (volumes.snapshots, volumes.purgeable, open_deleted);
+    (report.snapshot_space, report.snapshots_unread) = (volumes.snapshot_space, volumes.snapshots_unread);
     Ok(report)
 }
 
@@ -267,8 +285,16 @@ fn parts(
     // What no folder and no volume explains is space Ballast couldn't look
     // into. As the balancing row, it makes the parts add up.
     let total = (used - apps - own).max(0);
+    let held: i64 = volumes.snapshot_space.iter().filter(|s| s.on_startup_disk).filter_map(|s| s.bytes).sum();
     let mut volumes: Vec<Part> = volumes.volumes.iter().map(volume_part).collect();
-    let explained: i64 = folders.iter().chain(&volumes).map(|p| p.bytes).sum();
+    let mut explained: i64 = folders.iter().chain(&volumes).map(|p| p.bytes).sum();
+    // An administrator's scan reads some of them as folders: never twice.
+    let held = held.min(total - explained);
+    if held > FLOOR {
+        let detail = "Older versions of files kept to go back to. `ballast snapshots` lists them.";
+        volumes.push(part("Snapshots", detail, held, None));
+        explained += held;
+    }
     if total - explained > REST_FLOOR {
         let locked = overview.locked_by_permissions + overview.locked_by_privacy;
         let detail = match (locked, system) {
@@ -348,6 +374,31 @@ mod tests {
             parts(&overview(75 * GB, 40 * GB, "opt", 0), size, System::Linux, "/root", 75 * GB, &Volumes::default());
         let names: Vec<(&str, i64)> = report.folders.iter().map(|p| (p.name.as_str(), p.bytes / GB)).collect();
         assert_eq!((names, report.total), (vec![("Installed software", 10), ("Other users", 5)], 15 * GB));
+    }
+
+    #[test]
+    fn snapshots_explain_part_of_what_was_not_measured() {
+        let space = |bytes: Option<i64>, on_startup_disk: bool| Space {
+            place: "/".into(),
+            bytes,
+            at_least: true,
+            limit: None,
+            note: None,
+            on_startup_disk,
+        };
+        let known = |bytes: i64| Volumes {
+            snapshot_space: vec![space(Some(bytes), true), space(Some(90 * GB), false), space(None, true)],
+            ..Volumes::default()
+        };
+        let report = |bytes: i64| {
+            parts(&overview(60 * GB, 40 * GB, "opt", 0), |_| 0, System::Linux, "/home/me", 90 * GB, &known(bytes))
+        };
+        let with = report(6 * GB);
+        assert_eq!((with.volumes[0].name.as_str(), with.volumes[0].bytes), ("Snapshots", 6 * GB));
+        let sum = |r: &Report| r.folders.iter().chain(&r.volumes).map(|p| p.bytes).sum::<i64>();
+        assert_eq!((sum(&with), with.total), (30 * GB, 30 * GB));
+        // More than is left to explain: read as folders already.
+        assert_eq!(sum(&report(60 * GB)), 30 * GB);
     }
 
     #[test]
