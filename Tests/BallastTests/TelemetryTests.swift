@@ -33,6 +33,10 @@ private let everyEvent: [TelemetryEvent] = {
     events += SuggestionSectionID.allCases.map { .suggestionSectionViewed($0) }
     events += WidgetSize.allCases.map { .widgetInstalled($0) }
     events += TelemetryFeature.allCases.map { .featureUsed($0) }
+    events += ScreenID.allCases.map { .screenOpened($0) }
+    for kind in Finding.Kind.allCases {
+        events += FindingResponse.allCases.map { .findingActedOn(kind, $0) }
+    }
     for setting in TelemetrySetting.allCases {
         events.append(.settingChanged(setting, nil))
         events.append(.settingChanged(setting, .on(true)))

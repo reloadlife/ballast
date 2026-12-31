@@ -217,6 +217,11 @@ struct Verdicts: Sendable {
     var plan: [String: Safety] = [:]
     var canRemove: [String: Bool] = [:]
     var safe: [ScanResult] = []
+    /// Caches and build files waiting on an open app, and those apps.
+    var quitFirst: [ScanResult] = []
+    var appsToQuit: [String] = []
+    /// A container app that isn't running, so nobody can size its storage.
+    var stoppedTool: StoppedTool?
     var due: [(Artifact, AutoCleanRule)] = []
 
     static func compute(_ input: Input) -> Verdicts {
@@ -251,6 +256,15 @@ struct Verdicts: Sendable {
         }
         for result in input.startup { _ = item(for: result) }
         verdicts.safe = StatusSnapshot.safeSuggestions(input.startup) { item(for: $0) }
+        for result in input.startup where result.target.category.isReclaimable {
+            guard let safety = item(for: result)?.safety, safety.level == .quitFirst, let app = safety.app,
+                  !verdicts.quitFirst.contains(where: {
+                      Catalog.covers($0.target.path, action: $0.target.action ?? .remove, result.target.path)
+                  }) else { continue }
+            verdicts.quitFirst.append(result)
+            if !verdicts.appsToQuit.contains(app.name) { verdicts.appsToQuit.append(app.name) }
+        }
+        verdicts.stoppedTool = StoppedTool.find(in: input.startup, apps: input.apps)
         verdicts.due = AutoClean.due(input.artifacts, settings: input.settings).filter { artifact, _ in
             item(name: artifact.path, path: artifact.path, bytes: artifact.bytes, action: .remove, isDirectory: true)
                 .safety.level == .safe
@@ -267,6 +281,24 @@ struct Verdicts: Sendable {
             }
         }
         return verdicts
+    }
+}
+
+/// A container app whose storage only it can size, while it isn't running.
+struct StoppedTool: Equatable, Sendable {
+    let name: String
+    let bytes: Int64
+
+    /// The app to open for each catalog entry that has one.
+    private static let owners = ["Docker": "com.docker.docker", "OrbStack": "dev.kdrag0n.MacVirt"]
+
+    static func find(in cleanup: [ScanResult], apps: AppInventory) -> StoppedTool? {
+        cleanup.filter { result in
+            guard result.target.action == .command(Catalog.dockerPrune), let owner = owners[result.target.name] else { return false }
+            return apps.installed.contains { $0.bundleID == owner } && !apps.running.contains { $0.bundleID == owner }
+        }
+        .max { $0.bytes < $1.bytes }
+        .map { StoppedTool(name: $0.target.name, bytes: $0.bytes) }
     }
 }
 
@@ -415,6 +447,11 @@ final class AppModel {
     /// disk only: this is the figure the menu bar and widget show.
     /// Worked out off the main thread whenever suggestions load.
     private(set) var safeSuggestions: [ScanResult] = []
+
+    /// Caches and build files that wait on an open app.
+    private(set) var quitFirstReclaim = Reclaim.unknown
+    private(set) var appsToQuit: [String] = []
+    private(set) var stoppedTool: StoppedTool?
 
     /// The startup disk's suggestions.
     private(set) var startupCleanup: [ScanResult] = []
@@ -1256,6 +1293,10 @@ final class AppModel {
         safeSuggestions = verdicts.safe
         let total = Reclaim.total(verdicts.safe.map(\.reclaim))
         if safeReclaim != total { safeReclaim = total }
+        let waiting = Reclaim.total(verdicts.quitFirst.map(\.reclaim))
+        if quitFirstReclaim != waiting { quitFirstReclaim = waiting }
+        if appsToQuit != verdicts.appsToQuit { appsToQuit = verdicts.appsToQuit }
+        if stoppedTool != verdicts.stoppedTool { stoppedTool = verdicts.stoppedTool }
         autoCleanDue = verdicts.due
         pruneItemCache()
     }

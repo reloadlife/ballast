@@ -1,0 +1,64 @@
+import SwiftUI
+import Testing
+@testable import Ballast
+
+/// `BALLAST_SNAPSHOTS=/tmp/shots swift test --filter HomeSnapshots`
+@MainActor @Suite(.enabled(if: ComponentSnapshots.folder != nil)) struct HomeSnapshots {
+    private static let gb: Int64 = 1_000_000_000
+
+    private static var report: LocalHealthReport {
+        var report = LocalHealthReport()
+        report.storage = [HealthFinding(id: "a", title: "SMART", state: .passed, detail: "", source: "")]
+        report.security = ["FileVault", "Gatekeeper", "SIP"].map {
+            HealthFinding(id: $0, title: $0, state: .passed, detail: "", source: "")
+        }
+        return report
+    }
+
+    /// A busy Mac: more findings than Home shows at once.
+    private static var busy: Finding.Inputs {
+        var input = Finding.Inputs(free: 73 * gb, total: 494 * gb, lowSpaceThreshold: 20 * gb)
+        input.ready = Reclaim(atLeast: 31 * gb, upTo: 50 * gb)
+        input.readyCount = 84
+        input.quitFirst = .exactly(4_200_000_000)
+        input.appsToQuit = ["Xcode", "Telegram"]
+        input.trash = 12 * gb
+        input.unusedApps = (3, 9 * gb)
+        input.installers = (6, 5 * gb)
+        input.stoppedTool = StoppedTool(name: "OrbStack", bytes: 38 * gb)
+        input.lockedByPermissions = 7
+        input.load.apps = [.init(id: "x", name: "Simulator", what: "used a lot of processor time")]
+        return input
+    }
+
+    private func page(_ input: Finding.Inputs, segments: [DepthBar.Segment], width: CGFloat) -> some View {
+        let all = Finding.all(input)
+        return VStack(alignment: .leading, spacing: Theme.Space.section) {
+            StorageHeader(name: "Macintosh HD", detail: "\((input.total - input.free).bytes) of \(input.total.bytes) used",
+                          free: input.free, total: input.total, segments: segments,
+                          isLow: input.free < input.lowSpaceThreshold, systemData: {}, onSelectCategory: { _ in })
+                .background(alignment: .top) { HeaderContours() }
+            FindingsList(findings: Array(all.prefix(HomeView.shortList)), total: all.count, hidden: 1)
+            MacChecksLine(report: Self.report, isChecking: false)
+        }
+        .frame(width: width)
+        .padding(.horizontal, Theme.Space.pageX)
+        .padding(.vertical, 24)
+        .background(Theme.water)
+    }
+
+    @Test func renderHome() throws {
+        try OverviewSnapshots.both(page(Self.busy, segments: OverviewSnapshots.segments, width: 860), name: "home")
+    }
+
+    @Test func renderLowAndNarrow() throws {
+        var low = Self.busy
+        low.free = 6 * Self.gb
+        try OverviewSnapshots.both(page(low, segments: OverviewSnapshots.segments, width: 420), name: "home-low-narrow")
+    }
+
+    @Test func renderNothingToDo() throws {
+        let quiet = Finding.Inputs(free: 200 * Self.gb, total: 494 * Self.gb, lowSpaceThreshold: 20 * Self.gb)
+        try OverviewSnapshots.both(page(quiet, segments: Array(OverviewSnapshots.segments.prefix(3)), width: 860), name: "home-quiet")
+    }
+}

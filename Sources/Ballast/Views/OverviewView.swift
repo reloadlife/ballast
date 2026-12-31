@@ -7,7 +7,7 @@ import SwiftUI
 /// the cleanup opportunity, and Largest Folders immediately in view.
 struct OverviewView: View {
     let model: AppModel
-    let open: (Pane, Int64?) -> Void
+    let open: (Destination, Int64?) -> Void
     let explore: (String) -> Void
     @State private var showingSystemData = false
     @State private var confirmingEmptyTrash = false
@@ -51,7 +51,7 @@ struct OverviewView: View {
                         stageAndReview: {
                             Motion.with(Motion.feedback) { model.stageSafeSuggestionsForReview() }
                         },
-                        review: { open(.cleanup, nil) },
+                        review: { open(Destination(.cleanup), nil) },
                         emptyTrash: { confirmingEmptyTrash = true }
                     )
                 }
@@ -59,7 +59,7 @@ struct OverviewView: View {
                 OverviewNotices(model: model)
 
                 if !model.hotspots.isEmpty {
-                    LargestFoldersSection(model: model, spots: model.hotspots) { open(.explorer, $0) }
+                    LargestFoldersSection(model: model, spots: model.hotspots) { open(Destination(.explorer), $0) }
                 }
 
                 LargestFilesSection(model: model, list: model.largeFiles,
@@ -229,7 +229,7 @@ private struct OverviewNotices: View {
 
 /// Asked once, on a launch after the first scan: a quiet row, not a
 /// dialog. Either answer is final; Settings › Privacy can change it.
-private struct UsageDataQuestion: View {
+struct UsageDataQuestion: View {
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
 

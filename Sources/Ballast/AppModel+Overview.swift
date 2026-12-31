@@ -35,10 +35,10 @@ extension AppModel {
         let suggestions: Int
     }
 
-    /// Less than a tenth of the disk free: the one storage hazard the user
-    /// can act on, drawn in chart magenta.
+    /// Less free than the user asked to be warned at: the one storage
+    /// hazard they can act on, drawn in chart magenta.
     var isLowOnSpace: Bool {
-        totalBytes > 0 && freeBytes * 10 < totalBytes
+        totalBytes > 0 && freeBytes < preferences.lowSpaceThreshold
     }
 
     /// A cleanup the user started is moving files right now: Clean Up or

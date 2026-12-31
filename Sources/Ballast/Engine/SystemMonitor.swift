@@ -1080,6 +1080,10 @@ final class SystemMonitor {
     @ObservationIgnored let historyStore = MonitorHistoryStore()
     @ObservationIgnored private var historyRefreshCounter = 0
     @ObservationIgnored private var alertEngine = SystemAlertEngine()
+    /// Load that has lasted, for Home. Changes only when an app joins or
+    /// leaves it, not with every sample.
+    private(set) var heavy = SustainedLoad.Heavy()
+    @ObservationIgnored private var sustained = SustainedLoad()
 
     /// Pauses live sampling updates in detailed views so spikes can be inspected calmly.
     var isPaused = false {
@@ -1119,6 +1123,8 @@ final class SystemMonitor {
     @ObservationIgnored private var detailedViewers = 0
     /// Whether the menu bar strip needs lightweight background polling (3 s).
     @ObservationIgnored private var menuBarActive = false
+    /// Home is on screen: the same light polling, menu bar item or not.
+    @ObservationIgnored private var homeViewers = 0
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private let sampler = SystemSampler()
 
@@ -1320,6 +1326,16 @@ final class SystemMonitor {
         syncLoop()
     }
 
+    func beginHomeViewing() {
+        homeViewers += 1
+        syncLoop()
+    }
+
+    func endHomeViewing() {
+        homeViewers = max(homeViewers - 1, 0)
+        syncLoop()
+    }
+
     func beginDetailedViewing() {
         detailedViewers += 1
         syncLoop(immediate: true)
@@ -1389,7 +1405,7 @@ final class SystemMonitor {
     }
 
     private func syncLoop(immediate: Bool = false) {
-        let shouldRun = detailedViewers > 0 || menuBarActive
+        let shouldRun = detailedViewers > 0 || menuBarActive || homeViewers > 0
         if !shouldRun {
             loopTask?.cancel()
             loopTask = nil
@@ -1446,6 +1462,10 @@ final class SystemMonitor {
         }
         snapshot = merged
         appendHistory(next)
+        if includeProcesses {
+            let lasting = sustained.update(merged.culprits, pressure: merged.memory.pressure, at: merged.timestamp)
+            if lasting != heavy { heavy = lasting }
+        }
 
         let alerts = alertEngine.evaluate(snapshot: merged, preferences: Preferences.current)
         if !alerts.isEmpty {

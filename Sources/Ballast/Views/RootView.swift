@@ -2,6 +2,8 @@ import AppKit
 import QuickLook
 import SwiftUI
 
+/// The names saved Shortcuts and `ballast://` links use. They never
+/// change; `destination` says where each one is now.
 enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
     case overview = "Overview"
     case explorer = "Explorer"
@@ -28,23 +30,80 @@ enum Pane: String, CaseIterable, Identifiable, Hashable, Sendable {
         }
     }
 
+    var destination: Destination {
+        switch self {
+        case .overview: Destination(.home)
+        case .explorer: Destination(.explorer)
+        case .cleanup: Destination(.cleanup)
+        case .monitor: Destination(.monitor)
+        case .health: Destination(.home, page: .macChecks)
+        case .homebrew: Destination(.homebrew)
+        case .worktrees: Destination(.worktrees)
+        }
+    }
+}
+
+/// The window's screens: the sidebar's rows.
+enum Screen: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case home = "Home"
+    case overview = "Overview"
+    case explorer = "Explorer"
+    case cleanup = "Suggestions"
+    case monitor = "System Monitor"
+    case homebrew = "Homebrew"
+    case worktrees = "Git Worktrees"
+
+    var id: Self { self }
+
     var symbol: String {
         switch self {
+        case .home: "house"
         case .overview: "internaldrive"
         case .explorer: "square.grid.3x3.topleft.filled"
         case .cleanup: "lightbulb"
         case .monitor: "waveform.path.ecg"
-        case .health: "heart.text.clipboard"
         case .homebrew: "shippingbox"
         case .worktrees: "arrow.triangle.branch"
         }
+    }
+
+    var telemetryID: ScreenID {
+        switch self {
+        case .home: .home
+        case .overview, .explorer: .space
+        case .cleanup: .cleanup
+        case .monitor: .activity
+        case .homebrew, .worktrees: .projects
+        }
+    }
+}
+
+/// Something that opens over the current screen and then gets out of the
+/// way. Not in the sidebar; Back returns to the screen.
+enum Page: String, Hashable, Sendable {
+    case macChecks = "Mac Checks"
+
+    var telemetryID: ScreenID {
+        switch self {
+        case .macChecks: .macChecks
+        }
+    }
+}
+
+struct Destination: Equatable, Sendable {
+    let screen: Screen
+    let page: Page?
+
+    init(_ screen: Screen, page: Page? = nil) {
+        self.screen = screen
+        self.page = page
     }
 }
 
 /// A sidebar row: one of the screens, or a disk in the Disks section,
 /// which opens that disk's Overview.
 enum SidebarItem: Hashable {
-    case pane(Pane)
+    case screen(Screen)
     case disk(DiskID)
 }
 
@@ -52,20 +111,23 @@ enum SidebarItem: Hashable {
 /// transition, so each distinct screen surfaces with its own blur-crossfade.
 private enum DetailScreen: Hashable {
     case welcome
+    case home
+    case page(Page)
     case overview
     /// Another disk's Overview, whether or not the startup disk is scanned.
     case diskOverview
     case explorer(onOtherDisk: Bool)
     case suggestions
     case monitor
-    case health
     case homebrew
     case worktrees
 }
 
 struct RootView: View {
     @Bindable var model: AppModel
-    @State private var selection: SidebarItem? = .pane(.overview)
+    @State private var selection: SidebarItem? = .screen(.home)
+    /// What's open over the screen, if anything.
+    @State private var page: Page?
     @State private var export: FolderExport?
     @State private var exportName = ""
     @State private var isExporting = false
@@ -93,19 +155,30 @@ struct RootView: View {
     }
 
     /// The screen on show: a disk row shows that disk's Overview.
-    private var pane: Pane? {
+    private var current: Screen {
         switch selection {
-        case .pane(let pane): pane
+        case .screen(let screen): screen
         case .disk: .overview
-        case nil: nil
+        case nil: .home
         }
     }
 
-    private var screen: DetailScreen {
+    /// The sidebar's selection. While a page is open no row is selected, so
+    /// clicking any row, the page's own screen too, leaves the page.
+    private var sidebarSelection: Binding<SidebarItem?> {
+        Binding(get: { page == nil ? selection : nil }, set: { item in
+            guard let item else { return }
+            selection = item
+            page = nil
+        })
+    }
+
+    private var shown: DetailScreen {
+        if let page { return .page(page) }
         let onOtherDisk = if case .volume = model.selectedDisk { true } else { false }
-        switch pane ?? .overview {
+        switch current {
+        case .home: return model.hasIndex ? .home : .welcome
         case .monitor: return .monitor
-        case .health: return .health
         case .homebrew: return .homebrew
         case .worktrees: return .worktrees
         case .overview:
@@ -121,7 +194,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(model: model, selection: $selection)
+            Sidebar(model: model, selection: sidebarSelection)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: Self.sidebarMaxWidth)
         } detail: {
             // Keep a concrete detail host across destinations. A Group forwards
@@ -129,11 +202,11 @@ struct RootView: View {
             // split view; switching to the developer lists can displace the
             // sidebar and header outside the window on macOS.
             ZStack(alignment: .topLeading) {
-                detail(screen)
-                    .id(screen)
+                detail(shown)
+                    .id(shown)
                     .transition(.pane(reduceMotion: reduceMotion))
             }
-            .animation(Motion.pane(reduceMotion: reduceMotion), value: screen)
+            .animation(Motion.pane(reduceMotion: reduceMotion), value: shown)
             // The dock floats over the bottom of every screen; the inset
             // gives scrolling content a bottom margin so it never covers it,
             // and the margin eases in and out with the dock.
@@ -149,7 +222,7 @@ struct RootView: View {
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(Theme.water)
             .navigationTitle(title)
-            .modifier(StatusSubtitle(model: model, pane: pane, diskRowSelected: isDiskRowSelected))
+            .modifier(StatusSubtitle(model: model, screen: current, page: page, diskRowSelected: isDiskRowSelected))
             // Dropping onto any screen adds to the list; the dock shows it.
             .modifier(ListDropTarget(model: model))
         }
@@ -173,7 +246,14 @@ struct RootView: View {
             listMaxWidth = $0
         }
         .toolbar {
-            ToolbarItemGroup { ScanControls(model: model, pane: pane, startExport: startExport) }
+            if page != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.backward") { page = nil }
+                        .keyboardShortcut("[")
+                        .help("Back to \(current.rawValue)")
+                }
+            }
+            ToolbarItemGroup { ScanControls(model: model, screen: exportScreen, startExport: startExport) }
             ToolbarSpacer(.fixed)
             ToolbarItem { CleanupListButton(model: model) }
         }
@@ -185,15 +265,13 @@ struct RootView: View {
         // The save panel's format menu picks CSV or JSON.
         .fileExporter(isPresented: $isExporting, document: export, contentTypes: FolderExport.readableContentTypes,
                       defaultFilename: exportName) { _ in export = nil }
-        .modifier(ExportFocus(model: model, pane: pane, startExport: startExport))
+        .modifier(ExportFocus(model: model, screen: exportScreen, startExport: startExport))
         .focusedSceneValue(\.findAction, FindAction {
-            switch pane {
-            case .cleanup, .homebrew, .monitor:
-                model.searchRequested = true
-            default:
-                selection = .pane(.explorer)
-                model.searchRequested = true
+            switch current {
+            case .cleanup, .homebrew, .monitor: break
+            default: go(Destination(.explorer))
             }
+            model.searchRequested = true
         })
         .alert(model.refusal.map { "Can't add \($0.name)" } ?? "",
                isPresented: Binding(get: { model.refusal != nil }, set: { if !$0 { model.dismissRefusal() } }),
@@ -204,6 +282,10 @@ struct RootView: View {
         }
         .modifier(DropRelay(model: model))
         .task { await model.start() }
+        .onExitCommand { page = nil }
+        .onChange(of: page?.telemetryID ?? current.telemetryID, initial: true) { _, screen in
+            model.telemetry.recordOncePerRun(.screenOpened(screen))
+        }
         .onAppear {
             MainWindow.openWindow = openWindow
             MainWindow.openSettingsAction = openSettings
@@ -215,7 +297,7 @@ struct RootView: View {
         .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onOpenURL { url in
             guard let linked = Pane(link: url) else { return }
-            selection = .pane(linked)
+            go(linked.destination)
             // Not MainWindow.show(): at launch this window isn't visible
             // yet, and that would open a second one.
             NSApp.activate()
@@ -226,12 +308,13 @@ struct RootView: View {
     private func detail(_ screen: DetailScreen) -> some View {
         switch screen {
         case .welcome: WelcomeView(model: model)
+        case .home: HomeView(model: model, go: go) { path in explore(path) }
+        case .page(.macChecks): HealthView()
         case .overview: OverviewView(model: model, open: navigate) { path in explore(path) }
-        case .diskOverview: DiskOverviewView(model: model) { folder in navigate(.explorer, folder) }
+        case .diskOverview: DiskOverviewView(model: model) { folder in navigate(Destination(.explorer), folder) }
         case .explorer: ExplorerView(model: model)
         case .suggestions: CleanupView(model: model) { path in explore(path) }
         case .monitor: SystemMonitorView(model: model)
-        case .health: HealthView()
         case .homebrew: HomebrewView()
         case .worktrees: WorktreesView(model: model)
         }
@@ -247,10 +330,10 @@ struct RootView: View {
     /// where it's used (the More menu, the focused scene value), so the
     /// window doesn't redraw as Explorer opens folders.
     @MainActor
-    fileprivate static func exportAction(model: AppModel, pane: Pane?,
+    fileprivate static func exportAction(model: AppModel, screen: Screen?,
                                          start: @escaping ([ExportRow], String) -> Void) -> ExportAction? {
         guard model.activeOverview != nil else { return nil }
-        switch pane ?? .overview {
+        switch screen {
         case .explorer:
             guard let folder = model.trail.last, !model.children.isEmpty else { return nil }
             let name = model.trail.count == 1 ? model.activeDiskName : folder.name
@@ -262,7 +345,7 @@ struct RootView: View {
             return ExportAction(id: "overview:\(model.activeDiskName)", title: "Export Largest Folders…") {
                 start(model.hotspotExport, "Largest folders")
             }
-        case .cleanup, .monitor, .health, .homebrew, .worktrees:
+        default:
             return nil
         }
     }
@@ -277,24 +360,32 @@ struct RootView: View {
     /// E.g. Review Cleanup… in the menu bar item.
     private func showRequestedPane() {
         guard let requested = model.requestedPane else { return }
-        selection = .pane(requested)
+        go(requested.destination)
         model.requestedPane = nil
     }
 
-    private func navigate(_ target: Pane, _ folder: Int64?) {
+    private func go(_ destination: Destination) {
+        selection = .screen(destination.screen)
+        page = destination.page
+    }
+
+    private func navigate(_ target: Destination, _ folder: Int64?) {
         if let folder { model.open(folder) }
-        selection = .pane(target)
+        go(target)
     }
 
     private func explore(_ path: String) {
         Task { await model.open(path: path) }
-        selection = .pane(.explorer)
+        go(Destination(.explorer))
     }
 
     private var title: String {
-        if isDiskRowSelected { return model.activeDiskName }
-        return pane?.rawValue ?? "Ballast"
+        if let page { return page.rawValue }
+        return isDiskRowSelected ? model.activeDiskName : current.rawValue
     }
+
+    /// The screen Export looks at: none while a page covers it.
+    private var exportScreen: Screen? { page == nil ? current : nil }
 }
 
 // MARK: Toolbar subtitle
@@ -304,7 +395,8 @@ struct RootView: View {
 /// second during a scan redraws only this, not the window's screens.
 private struct StatusSubtitle: ViewModifier {
     let model: AppModel
-    let pane: Pane?
+    let screen: Screen
+    let page: Page?
     let diskRowSelected: Bool
 
     func body(content: Content) -> some View {
@@ -312,12 +404,12 @@ private struct StatusSubtitle: ViewModifier {
     }
 
     private var subtitle: String {
-        if pane == .monitor { return "Live CPU, memory, network, disk I/O, and processes" }
-        if pane == .health { return "Storage, security, and known package vulnerabilities" }
-        if pane == .homebrew { return "Manage installed formulae and casks" }
-        if pane == .worktrees { return "Review working copies anywhere on disk" }
+        if page == .macChecks { return "Drive, security, and known package vulnerabilities" }
+        if screen == .monitor { return "Live CPU, memory, network, disk I/O, and processes" }
+        if screen == .homebrew { return "Manage installed formulae and casks" }
+        if screen == .worktrees { return "Review working copies anywhere on disk" }
         let status = model.statusLine(for: model.selectedDisk)
-        guard !model.sidebarDisks.isEmpty, pane != .cleanup, !model.isScanning else { return status }
+        guard !model.sidebarDisks.isEmpty, screen != .cleanup, screen != .home, !model.isScanning else { return status }
         if diskRowSelected { return status }
         return status.isEmpty ? model.activeDiskName : "\(model.activeDiskName) · \(status)"
     }
@@ -327,11 +419,11 @@ private struct StatusSubtitle: ViewModifier {
 /// RootView's body for the same reason as StatusSubtitle.
 private struct ExportFocus: ViewModifier {
     let model: AppModel
-    let pane: Pane?
+    let screen: Screen?
     let startExport: ([ExportRow], String) -> Void
 
     func body(content: Content) -> some View {
-        content.focusedSceneValue(\.exportAction, RootView.exportAction(model: model, pane: pane, start: startExport))
+        content.focusedSceneValue(\.exportAction, RootView.exportAction(model: model, screen: screen, start: startExport))
     }
 }
 
@@ -478,19 +570,20 @@ private struct Sidebar: View {
     let model: AppModel
     @Binding var selection: SidebarItem?
 
-    private static let storagePanes: [Pane] = [.overview, .explorer, .cleanup]
-    private static let toolPanes: [Pane] = [.monitor, .health, .homebrew, .worktrees]
+    private static let storage: [Screen] = [.overview, .explorer, .cleanup]
+    private static let tools: [Screen] = [.monitor, .homebrew, .worktrees]
 
     var body: some View {
         List(selection: $selection) {
+            row(.home).tag(SidebarItem.screen(.home))
             Section("Storage") {
-                ForEach(Self.storagePanes) { pane in
-                    paneRow(pane).tag(SidebarItem.pane(pane))
+                ForEach(Self.storage) { screen in
+                    row(screen).tag(SidebarItem.screen(screen))
                 }
             }
             Section("Tools") {
-                ForEach(Self.toolPanes) { pane in
-                    paneRow(pane).tag(SidebarItem.pane(pane))
+                ForEach(Self.tools) { screen in
+                    row(screen).tag(SidebarItem.screen(screen))
                 }
             }
             // Only once there's another disk to pick.
@@ -512,68 +605,38 @@ private struct Sidebar: View {
         }
         // A forgotten drive's row is gone: land on the Overview it switched to.
         .onChange(of: model.selectedDisk) {
-            if case .disk(let disk) = selection, disk != model.selectedDisk { selection = .pane(.overview) }
+            if case .disk(let disk) = selection, disk != model.selectedDisk { selection = .screen(.overview) }
         }
     }
 
     @ViewBuilder
-    private func paneRow(_ pane: Pane) -> some View {
-        switch pane {
+    private func row(_ screen: Screen) -> some View {
+        switch screen {
         case .cleanup where model.hasIndex && model.reclaimable > 0:
             HStack(spacing: 6) {
-                Label(pane.rawValue, systemImage: pane.symbol)
+                Label(screen.rawValue, systemImage: screen.symbol)
                 Spacer(minLength: 4)
                 Text(model.reclaimable.compactBytes)
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(Theme.sea)
             }
-        case .health:
-            SidebarHealthRow(pane: pane)
         case .homebrew:
-            SidebarHomebrewRow(pane: pane)
+            SidebarHomebrewRow(screen: screen)
         default:
-            Label(pane.rawValue, systemImage: pane.symbol)
-        }
-    }
-}
-
-/// Reads already-known Health attention counts passively without triggering any check.
-private struct SidebarHealthRow: View {
-    let pane: Pane
-    private var health: HealthModel { HealthModel.shared }
-
-    private var attentionCount: Int {
-        guard let report = health.local else { return 0 }
-        return (report.storage + report.security).count { $0.state == .attention }
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Label(pane.rawValue, systemImage: pane.symbol)
-            if attentionCount > 0 {
-                Spacer(minLength: 4)
-                Text(attentionCount.formatted())
-                    .font(.caption2.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.onInk)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Theme.hazard, in: .capsule)
-                    .accessibilityLabel("\(attentionCount) checks need attention")
-            }
+            Label(screen.rawValue, systemImage: screen.symbol)
         }
     }
 }
 
 /// Reads already-known Homebrew update counts passively without initiating network calls.
 private struct SidebarHomebrewRow: View {
-    let pane: Pane
+    let screen: Screen
     private var tools: DeveloperToolsModel { DeveloperToolsModel.shared }
 
     var body: some View {
         HStack(spacing: 6) {
-            Label(pane.rawValue, systemImage: pane.symbol)
+            Label(screen.rawValue, systemImage: screen.symbol)
             if tools.brewLoaded, tools.updateCount > 0 {
                 Spacer(minLength: 4)
                 Text(tools.updateCount.formatted())
@@ -627,7 +690,7 @@ private struct DiskRow: View {
 
 private struct ScanControls: View {
     let model: AppModel
-    let pane: Pane?
+    let screen: Screen?
     let startExport: ([ExportRow], String) -> Void
 
     /// Update acts on the disk on screen: a drive with a change log
@@ -663,7 +726,7 @@ private struct ScanControls: View {
                 }
                 .disabled(model.selectedDisk != .startup || (model.overview?.lockedByPermissions ?? 0) == 0)
                 Divider()
-                ExportMenuItem(model: model, pane: pane, startExport: startExport)
+                ExportMenuItem(model: model, screen: screen, startExport: startExport)
                 Button("Cleanup History…", systemImage: "clock.arrow.circlepath") { model.isHistoryShown = true }
                 Button("Full Disk Access Settings…", systemImage: "hand.raised") { Access.openFullDiskAccessSettings() }
             } label: {
@@ -677,11 +740,11 @@ private struct ScanControls: View {
 /// only it, not the toolbar's scan controls.
 private struct ExportMenuItem: View {
     let model: AppModel
-    let pane: Pane?
+    let screen: Screen?
     let startExport: ([ExportRow], String) -> Void
 
     var body: some View {
-        if let export = RootView.exportAction(model: model, pane: pane, start: startExport) {
+        if let export = RootView.exportAction(model: model, screen: screen, start: startExport) {
             Button(export.title, systemImage: "square.and.arrow.up", action: export.perform)
         }
     }
@@ -712,6 +775,7 @@ private struct SidebarFooter: View {
     }
 
     private var isLow: Bool {
+        if model.selectedDiskInfo == nil { return model.isLowOnSpace }
         guard let shownFree, shownTotal > 0 else { return false }
         return shownFree * 10 < shownTotal
     }

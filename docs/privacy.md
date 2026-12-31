@@ -14,6 +14,8 @@ Ballast’s disk indexing, cleanup, and local health checks run on your Mac. The
 | `widget_installed` | A widget size appears on the desktop (once per size) | small, medium or large |
 | `settings_changed` | A setting changes | which setting, and the new value only for switches and fixed choices (never folder lists or rules) |
 | `feature_used` | Once per run: search, export, Find Duplicates, scanning another disk, What grew, Quick Look | which feature |
+| `screen_opened` | A screen is opened (once per screen per run) | Home, Space, Projects, Activity, Cleanup or Mac Checks |
+| `finding_acted_on` | You act on one of Home's findings or put it off (once per kind per run) | the kind of finding from a fixed list, never what it names, and which of the two |
 
 Every event also carries a random identifier made when you opted in, Ballast's version and build, the macOS version (major.minor), Apple silicon or Intel, your language code ("en"), whether Full Disk Access is on, and the startup disk's size rounded to a common size ("512 GB"). Sizes, durations and counts are ranges ("1-10 GB", "10K-100K"). Paths, file, folder and app names, bundle identifiers, user and computer names, serial numbers and exact byte counts are never sent: every value is from a fixed list, a boolean or a version number, and anything else is dropped before it's queued.
 
@@ -21,6 +23,6 @@ Events wait in `telemetry-queue.json` (at most 500, dropped after three days) an
 
 ## Health checks (v0.6.0)
 
-Storage and security checks run locally, only when you press **Check This Mac**. Drive identifiers and SMART metrics are not sent anywhere. Results remain in memory until the app exits.
+Storage and security checks run locally, when Home opens or you press **Check Again**. Drive identifiers and SMART metrics are not sent anywhere. Results remain in memory until the app exits.
 
 **Review Packages** reads Homebrew installation receipts directly, without running Homebrew or contacting its servers. It lists supported package names and installed versions before any online request. **Check These Versions Online → Send and Check** sends only those names, versions and the `Homebrew` ecosystem to `https://api.osv.dev/v1/querybatch`; pagination may send the same packages with OSV page tokens. OSV sees your IP address. Paths, receipts, disk metrics and Mac app inventory are not uploaded. Consent is per check and separate from usage-data and update preferences. This uses an ephemeral session without cookies or a persistent response cache. Opening an advisory link contacts osv.dev in your browser.
