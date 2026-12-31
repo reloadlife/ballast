@@ -58,6 +58,9 @@ fn text(wide: &[u16]) -> String {
 /// A handle that's closed when dropped.
 struct Owned(HANDLE);
 
+// SAFETY: a handle belongs to the process, not to a thread.
+unsafe impl Send for Owned {}
+
 impl Drop for Owned {
     fn drop(&mut self) {
         // SAFETY: ours, and not used again.
@@ -493,6 +496,10 @@ struct Counter {
     buffer: Vec<u64>,
     collected: u32,
 }
+
+// SAFETY: these handles are the process's too. Every use needs `&mut`, so
+// there's only one at a time.
+unsafe impl Send for Counter {}
 
 impl Counter {
     fn open(path: &str) -> Option<Self> {
