@@ -3,7 +3,8 @@ use ballast_core::suggestions::Suggestion;
 use ballast_core::{Result, dates, format};
 use serde::Serialize;
 
-use super::{Session, drive::Which};
+use super::Session;
+use super::drive::{self, Which};
 use crate::output::{Output, date, scanned, size};
 
 #[derive(clap::Args)]
@@ -72,10 +73,8 @@ struct Answer {
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
     let (reader, disk) = options.which.open()?;
-    let mut list = match &disk {
-        Some(_) => session.suggestions_on_drive(&reader)?,
-        None => session.suggestions(&reader, options.live)?,
-    };
+    let mut list = drive::suggestions(&session, &reader, disk.as_ref(), options.live)?;
+    let is_connected = disk.as_ref().is_none_or(|d| d.mounted.is_some());
     list.retain(|s| s.item.bytes >= i64::from(options.min) * 1_000_000);
     let at = reader.scanned_at();
     let answer = Answer {
@@ -84,21 +83,21 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         items: list
             .iter()
             .take(options.limit)
-            // `clean` only takes what's on the startup disk's list.
-            .map(|s| Item { can_clean: disk.is_none() && s.can_clean(), ..Item::new(s) })
+            // Nothing can go from a drive that isn't there.
+            .map(|s| Item { can_clean: is_connected && s.can_clean(), ..Item::new(s) })
             .collect(),
     };
     output.show(&answer, |a| {
         for item in &a.items {
             println!("{}  {}  {}", size(item.bytes), if item.can_clean { "safe" } else { "you " }, item.path);
             if !item.can_clean {
-                let is_safe = item.verdict == "safe" && disk.is_none();
-                println!("                  {}", if is_safe { &item.action } else { &item.reason });
+                println!("                  {}", if item.verdict == "safe" { &item.action } else { &item.reason });
             }
         }
         let how = match &disk {
-            Some(_) => "`ballast clean` only takes what's on the startup disk.",
-            None => "\"safe\" can go with `ballast clean`; \"you\" needs a person to decide.",
+            Some(disk) if !is_connected => format!("{} isn't connected, so nothing on it can be cleaned.", disk.name),
+            Some(_) => "\"safe\" can go with `ballast clean --drive`; \"you\" needs a person to decide.".into(),
+            None => "\"safe\" can go with `ballast clean`; \"you\" needs a person to decide.".into(),
         };
         println!("{} of {} shown. {how} {}", a.items.len(), a.found, scanned(at));
     })

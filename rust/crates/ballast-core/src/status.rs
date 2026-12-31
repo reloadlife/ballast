@@ -50,7 +50,12 @@ pub struct Status {
     pub free_bytes: i64,
     /// What fills the used space; empty until the disk has been scanned.
     pub segments: Vec<Segment>,
+    /// What cleaning everything safe gives back for certain.
     pub safe_to_clean: i64,
+    /// The most it can give back: some of it may be shared, or was never
+    /// measured. Missing in what the app wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_to_clean_up_to: Option<i64>,
     pub freed_last_week: i64,
     #[serde(default, with = "dates::iso_option", skip_serializing_if = "Option::is_none")]
     pub scanned_at: Option<i64>,
@@ -74,6 +79,12 @@ impl Status {
         let mut text = serde_json::to_vec_pretty(self).map_err(|e| Error::other(e.to_string()))?;
         text.push(b'\n');
         storage::write_atomic(&file(), &text)
+    }
+
+    /// None before the first scan.
+    pub fn safe(&self) -> Option<Reclaim> {
+        let up_to = self.safe_to_clean_up_to.unwrap_or(self.safe_to_clean);
+        self.scanned_at.map(|_| Reclaim::new(Some(self.safe_to_clean), Some(up_to)))
     }
 
     pub fn used(&self) -> i64 {
@@ -103,6 +114,7 @@ pub fn refresh_capacity() -> Result<Status> {
         free_bytes: 0,
         segments: Vec::new(),
         safe_to_clean: 0,
+        safe_to_clean_up_to: None,
         freed_last_week: readings::freed(&readings::load(), 7),
         scanned_at: None,
     });
@@ -115,19 +127,25 @@ pub fn refresh_capacity() -> Result<Status> {
 pub fn rebuild(reader: &Reader, list: &[Suggestion]) -> Result<Status> {
     let capacity = capacity().ok_or_else(|| Error::other("Couldn't read the disk's free space."))?;
     let overview = reader.overview()?;
-    let safe = suggestions::safe(list, Catalog::current());
+    let safe = safe_to_clean(list, Catalog::current());
     let status = Status {
         date: unix_now(),
         volume_name: platform::volume_name(),
         total_bytes: capacity.total,
         free_bytes: capacity.free,
         segments: segments(&overview, list, (capacity.total - capacity.free).max(0), System::CURRENT, paths::home()),
-        safe_to_clean: Reclaim::total(safe.iter().map(|s| s.item.reclaim)).certain(),
+        safe_to_clean: safe.certain(),
+        safe_to_clean_up_to: safe.up_to,
         freed_last_week: readings::freed(&readings::load(), 7),
         scanned_at: overview.scanned_at,
     };
     status.save()?;
     Ok(status)
+}
+
+/// What cleaning everything safe at once gives back.
+pub fn safe_to_clean(list: &[Suggestion], catalog: &Catalog) -> Reclaim {
+    Reclaim::total(suggestions::safe(list, catalog).iter().map(|s| s.item.reclaim))
 }
 
 /// What the folders programs are installed in hold.
@@ -186,6 +204,7 @@ mod tests {
         assert!(serde_json::to_string(&status).unwrap().contains(r#""scannedAt":"2026-12-30T00:00:00Z""#));
         let after = status.updated(&Capacity { free: 30, total: 100 });
         assert_eq!((after.used(), after.segments[1].bytes), (70, 50));
+        assert_eq!(after.safe(), Some(Reclaim::exactly(3)), "the app gives one figure");
     }
 
     #[test]

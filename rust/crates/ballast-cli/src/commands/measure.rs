@@ -4,10 +4,11 @@ use ballast_core::catalog::Catalog;
 use ballast_core::scan::ScanStatus;
 use ballast_core::sync::{CancelFlag, unix_now_f64};
 use ballast_core::unshared::{self, Request, UnsharedStore};
-use ballast_core::{Error, Result, format, platform, reader::Reader};
+use ballast_core::{Error, Result, format, platform};
 use serde::Serialize;
 
-use super::{Session, absolute, scan::refresh_status};
+use super::drive::{self, Which, path_on};
+use super::{Session, scan::refresh_status};
 use crate::output::{Output, size};
 
 /// Figures this new aren't measured again.
@@ -16,6 +17,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(clap::Args)]
 pub struct Options {
+    #[command(flatten)]
+    which: Which,
     /// Paths as `list` shows them; everything on the list if left out
     paths: Vec<String>,
     /// Also what was measured in the last hour
@@ -46,8 +49,9 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         platform::run_in_background();
     }
     let session = Session::new()?;
-    let mut list = session.suggestions(&Reader::startup()?, false)?;
-    let asked: Vec<String> = options.paths.iter().map(|p| absolute(p)).collect::<Result<_>>()?;
+    let (reader, disk) = options.which.open()?;
+    let mut list = drive::suggestions(&session, &reader, disk.as_ref(), false)?;
+    let asked: Vec<String> = options.paths.iter().map(|p| path_on(disk.as_ref(), p)).collect::<Result<_>>()?;
     if let Some(unknown) = asked.iter().find(|a| !list.iter().any(|s| s.item.path == **a)) {
         return Err(Error::other(format!("Not on Ballast's list: {unknown}")));
     }
@@ -75,7 +79,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
     }
     output.end_progress();
     store.save(unix_now_f64())?;
-    if !due.is_empty() {
+    if !due.is_empty() && disk.is_none() {
         refresh_status(&session)?;
     }
     store.attach(&mut list);

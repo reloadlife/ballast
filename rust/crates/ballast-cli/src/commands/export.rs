@@ -4,7 +4,7 @@ use ballast_core::export::{self, ExportRow, Format};
 use ballast_core::{Error, Result, paths};
 use serde::Serialize;
 
-use super::drive::Which;
+use super::drive::{Which, path_on};
 use super::{absolute, hotspots};
 use crate::output::Output;
 
@@ -47,7 +47,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         folders.iter().map(|f| ExportRow::new(&f.path, &f.row, root.total)).collect()
     } else {
         let path = match (&options.path, disk) {
-            (Some(path), _) => paths::display(&absolute(path)?),
+            (Some(path), disk) => paths::display(&path_on(disk.as_ref(), path)?),
             (None, Some(disk)) => disk.path,
             (None, None) => paths::display(paths::volume_root()),
         };

@@ -5,7 +5,7 @@ use crate::apps::Inventory;
 use crate::catalog::CleanAction;
 use crate::files::WalkFile;
 use crate::index::FileRow;
-use crate::safety::{Rules, Safety};
+use crate::safety::Safety;
 use crate::sharing::Identity;
 use crate::sharing::tests::{clone_file, random};
 
@@ -52,7 +52,7 @@ impl Folder {
         names.iter().map(file).collect()
     }
     fn find(&self, names: &[&str]) -> Report {
-        find(&self.files(names), |_| false, &self.root, &CancelFlag::new(), |_| {}).unwrap()
+        find(&self.files(names), |_| false, |p| p.contains("/cache/"), &self.root, &CancelFlag::new(), |_| {}).unwrap()
     }
 }
 
@@ -95,13 +95,13 @@ fn protected_and_missing_files_are_left_out() {
     let files = folder.files(&["a", "Photos.photoslibrary/b", "gone"]);
     std::fs::remove_file(paths::native(&folder.at("gone"))).unwrap();
     let is_protected = |path: &str| path.contains(".photoslibrary");
-    let report = find(&files, is_protected, &folder.root, &CancelFlag::new(), |_| {}).unwrap();
+    let report = find(&files, is_protected, |_| false, &folder.root, &CancelFlag::new(), |_| {}).unwrap();
     assert_eq!((report.groups.len(), report.protected_files), (0, 1));
     assert!(report.notes()[0].contains("it wasn't compared"));
     let stopped = CancelFlag::new();
     stopped.set();
     let files = [folder.files(&["a"]), folder.files(&["Photos.photoslibrary/b"])].concat();
-    assert!(matches!(find(&files, |_| false, "/", &stopped, |_| {}), Err(Error::Cancelled)));
+    assert!(matches!(find(&files, |_| false, |_| false, "/", &stopped, |_| {}), Err(Error::Cancelled)));
 }
 
 #[test]
@@ -166,6 +166,7 @@ fn copy(path: &str, modified: i64, sharing: Option<Sharing>) -> Copy {
         bytes: 100,
         modified,
         sharing,
+        may_be_cleaned: false,
         stamp: Stamp { identity, size: 90, modified: None, changed: None },
     }
 }
@@ -192,7 +193,7 @@ fn keeps_the_oldest_copy_that_is_somewhere_on_purpose() {
     let home = "/home/me";
     let paths = [("Downloads/m", 1), ("Movies/new/m", 30), ("Movies/m", 20), (".Trash/m", 2), ("Desktop/m", 3)];
     let copies = paths.iter().map(|(p, modified)| copy(&format!("{home}/{p}"), *modified, None)).collect();
-    assert_eq!(Group::new(copies, 1, "h".into(), home).suggested_keep(), "/home/me/Movies/m");
+    assert_eq!(Group::new(copies, 1, "h".into(), home).suggested_keep(), Some("/home/me/Movies/m"));
     assert!(is_in_trash("/media/x/.Trash-1000/files/m") && is_in_trash("D:/$RECYCLE.BIN/S-1/m"));
     assert!(is_in_trash(&paths::join(&trash::home(), "m")) && !is_in_trash("/home/me/Trashed/m"));
 }
@@ -266,8 +267,48 @@ fn a_copy_in_the_trash_is_not_a_copy_to_keep() {
         folder.write(name, &content);
     }
     let group = &folder.find(&["a", ".Trash/a"]).groups[0];
-    assert_eq!(group.suggested_keep(), folder.at("a"));
+    assert_eq!(group.suggested_keep(), Some(folder.at("a").as_str()));
     assert!(remove(&folder, group, ".Trash/a", &["a"])[0].is_some() && folder.has("a"));
     let errors = remove(&folder, group, "a", &[".Trash/a"]);
     assert!(errors[0].as_ref().unwrap().contains("already in the Trash"));
+}
+
+/// The kept copy would be the last one, and go with the next cleanup.
+#[test]
+fn a_copy_cleaning_would_take_is_kept_only_if_all_are() {
+    let folder = Folder::new();
+    let content = random(100_000);
+    for name in ["cache/a", "cache/b", "mine"] {
+        folder.write(name, &content);
+    }
+    let group = &folder.find(&["cache/a", "cache/b", "mine"]).groups[0];
+    assert_eq!(group.suggested_keep(), Some(folder.at("mine").as_str()));
+    let errors = remove(&folder, group, "cache/a", &["mine", "cache/b"]);
+    assert!(errors[0].as_ref().unwrap().contains("would be the last") && folder.has("mine"));
+    assert!(errors[1].is_none(), "one of two in a cache may go: {errors:?}");
+    let cached = &folder.find(&["cache/a", "cache/b.trashed"]).groups[0];
+    assert_eq!((cached.suggested_keep(), cached.suggested_saving()), (None, 0));
+}
+
+#[test]
+fn places_that_get_cleaned_are_known_on_every_system() {
+    for (system, home, cached) in [
+        (System::Mac, "/Users/me", "Library/Caches/com.example/film.mov"),
+        (System::Linux, "/home/me", ".cache/foo/film.mov"),
+        (System::Windows, "C:/Users/me", "AppData/Local/Temp/film.mov"),
+    ] {
+        let rules = Rules::new(system, home, Inventory::default(), &[]);
+        let catalog = Catalog::new(system, home);
+        let target = crate::catalog::Target::new("x", format!("{home}/Old"), crate::catalog::Category::Stale, None);
+        let listed = PlanItem { path: format!("{home}/Old"), ..item("x") };
+        let list = [Suggestion { found: crate::catalog::Found::new(target, 1), item: listed }];
+        let is_cleaned = cleaned_places(&rules, &catalog, &list);
+        for path in [cached, "Old/film.mov"] {
+            assert!(is_cleaned(&format!("{home}/{path}")), "{system:?} {path}");
+        }
+        for path in ["Downloads/film.mov", "Movies/film.mov", "Older/film.mov", "work/film.mov"] {
+            assert!(!is_cleaned(&format!("{home}/{path}")), "{system:?} {path}");
+        }
+        assert!(is_cleaned(&paths::join(&rules.temporary, "film.mov")));
+    }
 }

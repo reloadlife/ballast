@@ -183,3 +183,50 @@ fn settings_are_shown_and_changed() {
     assert!(!Path::new(&home.0.path().join("data/lowspace-notified.json")).exists());
     assert!(!home.0.path().join(".config").exists(), "nothing is scheduled");
 }
+
+/// Needs a drive to throw away, so only when one is given: a disk image
+/// mounted in /mnt, named in `BALLAST_TEST_DRIVE`, with an identifier in
+/// /dev/disk/by-uuid.
+#[test]
+fn a_drive_is_cleaned_into_its_own_trash_and_put_back() {
+    let Ok(drive) = std::env::var("BALLAST_TEST_DRIVE") else { return };
+    let home = Home::new();
+    let project = |name: &str| {
+        let modules = Path::new(&drive).join(name).join("node_modules");
+        std::fs::create_dir_all(&modules).unwrap();
+        std::fs::write(modules.join("a.js"), vec![7; 3_000_000]).unwrap();
+        std::fs::write(modules.parent().unwrap().join("package.json"), "{}").unwrap();
+        modules
+    };
+    let (one, two) = (project("one"), project("two"));
+    let paths = |answer: &Value| {
+        let mut paths: Vec<String> =
+            answer["items"].as_array().unwrap().iter().map(|i| i["path"].as_str().unwrap().to_owned()).collect();
+        paths.sort();
+        paths
+    };
+    assert!(home.run(&["scan", "--drive", &drive]).1);
+    let list = home.json(&["list", "--drive", &drive]);
+    assert_eq!(paths(&list), [one.to_str().unwrap(), two.to_str().unwrap()]);
+    assert_eq!(list["items"][0]["can_clean"], true);
+
+    // A preview, and what isn't on the drive's list, change nothing.
+    let preview = home.json(&["clean", "--drive", &drive, "one/node_modules", "one", "/etc"]);
+    assert_eq!((paths(&preview).len(), preview["refused"].as_array().unwrap().len()), (1, 2), "{preview}");
+    assert!(one.exists());
+
+    let cleaned = home.json(&["clean", "--drive", &drive, "--yes", "one/node_modules"]);
+    assert_eq!(paths(&cleaned), [one.to_str().unwrap()], "{cleaned}");
+    assert!(!one.exists() && !home.0.path().join(".local/share/Trash/files/node_modules").exists());
+    let log = std::fs::read_to_string(home.0.path().join("data/trash-log.json")).unwrap();
+    assert!(log.contains(&format!("\"to\":\"{drive}/.Trash")), "{log}");
+    assert_eq!(paths(&home.json(&["list", "--drive", &drive])), [two.to_str().unwrap()], "its index knows");
+    assert_eq!(home.json(&["undo"])["restored"][0], one.to_str().unwrap());
+    assert_eq!(paths(&home.json(&["list", "--drive", &drive])).len(), 2, "its index knows that too");
+
+    // A person's own cleanup, and putting it back.
+    let review = ["clean", "--drive", &drive, "--review", "two/node_modules"];
+    assert!(home.run(&review).0.contains("person") && two.exists());
+    assert!(home.person(&review, "y\n").1 && !two.exists());
+    assert!(home.person(&["put-back"], "y\n").1 && two.join("a.js").exists());
+}

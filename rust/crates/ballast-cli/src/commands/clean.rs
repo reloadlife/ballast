@@ -2,15 +2,16 @@ use std::collections::HashMap;
 
 use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
-use ballast_core::history::{Origin, TrashLog};
-use ballast_core::reader::Reader;
+use ballast_core::history::{Origin, TrashLog, TrashMove};
 use ballast_core::safety::Level;
 use ballast_core::scan::{self, Job};
 use ballast_core::suggestions::{self, Suggestion};
+use ballast_core::volumes::{self, MountedVolume};
 use ballast_core::{Error, Result, autoclean, format, paths, platform, readings, status, trash};
 use serde::Serialize;
 
-use super::{Session, absolute, person, scan::refresh_status};
+use super::drive::{self, Which, path_on};
+use super::{Session, person, scan::refresh_status};
 use crate::output::{Output, size};
 
 #[derive(clap::Args)]
@@ -21,6 +22,8 @@ pub struct Options {
     /// Everything on the list that's safe
     #[arg(long)]
     safe: bool,
+    #[command(flatten)]
+    which: Which,
     /// Do it, rather than show what would happen
     #[arg(long)]
     yes: bool,
@@ -93,15 +96,24 @@ fn pick(asked: &[String], list: &[Suggestion], catalog: &Catalog) -> (Vec<PlanIt
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
     let session = Session::new()?;
-    let list = session.suggestions(&Reader::startup()?, false)?;
+    let (reader, disk) = options.which.open()?;
+    let volume = match &disk {
+        Some(disk) => {
+            Some(disk.mounted.as_ref().ok_or_else(|| Error::other(format!("{} isn't connected.", disk.name)))?)
+        }
+        None => None,
+    };
+    let list = drive::suggestions(&session, &reader, disk.as_ref(), false)?;
+    // Not kept open: the index is written afterwards.
+    drop(reader);
     let asked: Vec<String> = if options.safe {
         list.iter().filter(|s| s.can_clean()).map(|s| s.item.path.clone()).collect()
     } else {
-        options.paths.iter().map(|p| absolute(p)).collect::<Result<_>>()?
+        options.paths.iter().map(|p| path_on(disk.as_ref(), p)).collect::<Result<_>>()?
     };
     let (items, mut refused) = pick(&asked, &list, Catalog::current());
     if options.review {
-        return review(&asked, &list, options.permanently, &session);
+        return review(&asked, &list, options.permanently, &session, volume);
     }
     let (lines, next) = if options.yes {
         // Never beside an auto-clean, or another of these.
@@ -109,8 +121,10 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
         let Some(_lock) = lock else {
             return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
         };
-        let outcomes = clean(&items, false, Origin::Agent, &session)?;
-        refresh_status(&session)?;
+        let outcomes = clean(&items, false, Origin::Agent, &session, volume)?;
+        if volume.is_none() {
+            refresh_status(&session)?;
+        }
         refused
             .extend(outcomes.iter().filter(|o| !o.succeeded()).map(|o| Line::new(&o.item.path, None, o.error.clone())));
         let done: Vec<Line> = outcomes
@@ -148,7 +162,13 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
 
 /// What was asked for, from the list: what needs a look, a tool's own
 /// command, the Trash itself.
-fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Session) -> Result<()> {
+fn review(
+    asked: &[String],
+    list: &[Suggestion],
+    permanently: bool,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<()> {
     person::required()?;
     let mut items: Vec<PlanItem> = Vec::new();
     for path in asked {
@@ -157,12 +177,18 @@ fn review(asked: &[String], list: &[Suggestion], permanently: bool, session: &Se
             None => println!("Not on Ballast's list: {path}"),
         }
     }
-    decide(items, permanently, session)
+    decide(items, permanently, session, volume)
 }
 
 /// A person at a terminal decides about each item. What's blocked or in use
 /// still can't go, and everything is checked again right before it does.
-pub(super) fn decide(candidates: Vec<PlanItem>, permanently: bool, session: &Session) -> Result<()> {
+/// `volume` is the drive they're on, when that isn't the startup disk.
+pub(super) fn decide(
+    candidates: Vec<PlanItem>,
+    permanently: bool,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<()> {
     person::required()?;
     let mut items: Vec<PlanItem> = Vec::new();
     for mut item in candidates {
@@ -188,27 +214,39 @@ pub(super) fn decide(candidates: Vec<PlanItem>, permanently: bool, session: &Ses
     let Some(_lock) = autoclean::run_lock()? else {
         return Err(Error::other("Ballast is already cleaning in the background. Try again in a moment."));
     };
-    let before = status::capacity().map(|c| c.free);
-    for outcome in clean(&items, permanently, Origin::Person, session)? {
+    let free = || volume.map_or_else(status::capacity, |v| platform::capacity(&v.path)).map(|c| c.free);
+    let before = free();
+    for outcome in clean(&items, permanently, Origin::Person, session, volume)? {
         let result = outcome.error.as_deref().or(outcome.note.as_deref()).unwrap_or("done");
         println!("{}: {result}", outcome.item.path);
     }
     // An app or an installer can go before the first scan.
-    if paths::exists(&paths::index()) {
+    if volume.is_none() && paths::exists(&paths::index()) {
         refresh_status(session)?;
     }
-    if let (Some(before), Some(after)) = (before, status::capacity().map(|c| c.free)) {
+    if let (Some(before), Some(after)) = (before, free()) {
         let freed = (after - before).max(0);
-        readings::record(after, Some(freed))?;
+        if volume.is_none() {
+            readings::record(after, Some(freed))?;
+        }
         println!("{} freed. {} free now.", format::bytes(freed), format::bytes(after));
     }
     Ok(())
 }
 
-fn clean(items: &[PlanItem], permanently: bool, origin: Origin, session: &Session) -> Result<Vec<Outcome>> {
+fn clean(
+    items: &[PlanItem],
+    permanently: bool,
+    origin: Origin,
+    session: &Session,
+    volume: Option<&MountedVolume>,
+) -> Result<Vec<Outcome>> {
     platform::check_account()?;
     let mut cleaner = Cleaner::current(&session.preferences);
     cleaner.permanently = permanently;
+    if let Some(volume) = volume {
+        cleaner.check = Some(Box::new(|item| volumes::check_ready(volume, &item.path)));
+    }
     let (outcomes, problem) = cleaner.clean_logged(items, origin, &TrashLog::default(), |_, _| {});
     index_catches_up(&outcomes, session);
     problem.map_or(Ok(outcomes), |p| Err(Error::other(p)))
@@ -228,9 +266,17 @@ pub(super) fn index_catches_up(outcomes: &[Outcome], session: &Session) {
     touched.extend(with_apps.flat_map(|o| &o.moves).map(|m| m.from.clone()));
     if full && !touched.is_empty() {
         touched.push(trash::home());
+        touched.extend(trash_folders(outcomes.iter().flat_map(|o| &o.moves)));
     }
     // The index catches up later when this fails; the cleanup still stands.
-    scan::remeasure(&touched, &[], &session.preferences, &Job::default());
+    scan::remeasure(&touched, &volumes::holding(&touched), &session.preferences, &Job::default());
+}
+
+/// Where things went on other drives, each of which has its own Trash.
+pub(super) fn trash_folders<'a>(moves: impl Iterator<Item = &'a TrashMove>) -> Vec<String> {
+    let home = trash::home();
+    let folders = moves.filter_map(|m| paths::parent(&m.to)).filter(|f| *f != home && !paths::is_inside(f, &home));
+    folders.map(str::to_owned).collect()
 }
 
 #[cfg(test)]

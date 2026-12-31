@@ -144,6 +144,50 @@ pub fn mounted() -> (Vec<MountedVolume>, Vec<UnsupportedVolume>) {
     (indexable, unsupported)
 }
 
+/// The volumes holding any of `paths`, without the startup disk's own. Other
+/// drives are only looked at when one of the paths is on one.
+pub fn holding(paths: &[String]) -> Vec<MountedVolume> {
+    let table = MountTable::read();
+    let own: Vec<&str> = ["/", paths::volume_root(), paths::home()]
+        .iter()
+        .filter_map(|p| table.of(p))
+        .map(|m| m.path.as_str())
+        .collect();
+    if !paths.iter().any(|p| table.of(p).is_some_and(|m| !own.contains(&m.path.as_str()))) {
+        return Vec::new();
+    }
+    let mut volumes = mounted().0;
+    volumes.retain(|v| !own.contains(&v.path.as_str()) && paths.iter().any(|p| is_inside(p, &v.path)));
+    volumes
+}
+
+/// Why something at `path` can't be cleaned as part of `volume` right now:
+/// drives get unplugged, swapped and locked while a list is on screen.
+pub fn check_ready(volume: &MountedVolume, path: &str) -> std::result::Result<(), String> {
+    // Where its folder really is; a link there could lead off the drive.
+    let folder = paths::parent(path).map(paths::canonical);
+    let table = MountTable::read();
+    let mount = folder.as_deref().and_then(|f| table.of(f));
+    judge(volume, mount, identifier(&volume.path).as_deref(), crate::walker::device(&volume.path))
+}
+
+fn judge(
+    volume: &MountedVolume,
+    mount: Option<&Mount>,
+    id: Option<&str>,
+    device: Option<u64>,
+) -> std::result::Result<(), String> {
+    let name = &volume.name;
+    if id != Some(&volume.id) || device != Some(volume.device) {
+        return Err(format!("{name} isn't connected any more, or another drive is in its place."));
+    }
+    match mount.filter(|m| m.path == volume.path && m.is_local) {
+        None => Err(format!("It isn't on {name}.")),
+        Some(mount) if mount.is_read_only => Err("This drive is read-only.".into()),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Short names for the formats people know.
 pub fn format_name(kind: &str) -> String {
     match kind.to_lowercase().as_str() {
@@ -351,6 +395,37 @@ mod tests {
         let disks = disks(vec![mounted], vec![known("A"), known("B")]);
         let seen: Vec<_> = disks.iter().map(|d| (d.id.as_str(), d.free, d.scanned_at)).collect();
         assert_eq!(seen, [("B", Some(3), Some(5)), ("A", None, Some(5))]);
+    }
+
+    #[test]
+    fn a_drive_has_to_be_the_same_one_and_writable() {
+        let volume = MountedVolume {
+            id: "12AB-34CD".into(),
+            name: "Work".into(),
+            path: "/Volumes/Work".into(),
+            format: String::new(),
+            is_read_only: false,
+            is_journaled: false,
+            is_removable: true,
+            total: 0,
+            free: 0,
+            device: 7,
+        };
+        let mount = Mount { path: "/Volumes/Work".into(), is_local: true, ..Mount::default() };
+        let check = |mount: Option<&Mount>, id, device| judge(&volume, mount, id, device);
+        assert_eq!(check(Some(&mount), Some("12AB-34CD"), Some(7)), Ok(()));
+        for (id, device) in [(Some("22AB-34CD"), Some(7)), (None, Some(7)), (Some("12AB-34CD"), Some(8))] {
+            assert!(check(Some(&mount), id, device).unwrap_err().contains("connected"), "swapped or gone");
+        }
+        let other = |change: fn(&mut Mount)| {
+            let mut mount = mount.clone();
+            change(&mut mount);
+            check(Some(&mount), Some("12AB-34CD"), Some(7)).unwrap_err()
+        };
+        assert!(other(|m| m.is_read_only = true).contains("read-only"));
+        assert!(other(|m| m.path = "/".into()).contains("isn't on Work"));
+        assert!(check(None, Some("12AB-34CD"), Some(7)).is_err());
+        assert!(holding(&[paths::home().to_owned()]).is_empty(), "the startup disk's own");
     }
 
     #[test]
