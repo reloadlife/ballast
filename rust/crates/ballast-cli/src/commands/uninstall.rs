@@ -86,6 +86,7 @@ fn programs(asked: &[String]) -> Result<()> {
             println!("Nothing was changed.");
             continue;
         }
+        println!("Once it has begun, Control-C doesn't stop it.");
         match programs.uninstall(&preview, &listing, &session.rules) {
             Ok(removed) => println!("{}", plain(&removed.message)),
             Err(Error::Cancelled) => {

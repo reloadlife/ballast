@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::paths;
@@ -62,6 +62,9 @@ fn duration(after: Duration) -> String {
         crate::system::plural(seconds as usize / 60, "minute")
     }
 }
+
+/// Held by the one that's running: what it ignores is set for all of Ballast.
+static ATTENDED: Mutex<()> = Mutex::new(());
 
 /// One run of one tool.
 #[derive(Debug, Clone)]
@@ -143,7 +146,8 @@ impl Run {
     /// For a tool that asks a person something, and mustn't be stopped halfway:
     /// it stays in this terminal's foreground, where its question can be
     /// answered, and has as long as it needs. Neither the deadline nor
-    /// `cancel` stops it.
+    /// `cancel` stops it, nor Control-C or a closed terminal, and Ballast
+    /// waits for it all the same.
     pub fn attended(mut self) -> Self {
         self.attended = true;
         self
@@ -175,6 +179,11 @@ impl Run {
             command.current_dir(paths::native(directory));
         }
         system::prepare(&mut command, self.background, self.attended);
+        // From before it starts, so it ignores them too.
+        let _ignored = self.attended.then(|| {
+            let one = ATTENDED.lock().unwrap_or_else(PoisonError::into_inner);
+            (system::Ignored::new(), one)
+        });
         let mut child =
             command.spawn().map_err(|e| CommandError::Launch { tool: self.tool(), detail: e.to_string() })?;
 
@@ -276,6 +285,26 @@ mod system {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, ChildStdin, Command};
 
+    /// While there, what ends everything at a terminal is ignored. Programs
+    /// started meanwhile ignore it as well.
+    pub struct Ignored([(i32, libc::sighandler_t); 3]);
+
+    impl Ignored {
+        pub fn new() -> Self {
+            // SAFETY: ignoring a signal runs no code of ours.
+            Self([libc::SIGINT, libc::SIGQUIT, libc::SIGHUP].map(|s| (s, unsafe { libc::signal(s, libc::SIG_IGN) })))
+        }
+    }
+
+    impl Drop for Ignored {
+        fn drop(&mut self) {
+            for (signal, before) in self.0.into_iter().filter(|(_, before)| *before != libc::SIG_ERR) {
+                // SAFETY: what was there before.
+                unsafe { libc::signal(signal, before) };
+            }
+        }
+    }
+
     pub fn pass(command: &mut Command, arguments: &[String], _is_shell: bool) {
         command.args(arguments);
     }
@@ -332,10 +361,31 @@ mod system {
     use std::os::windows::process::CommandExt;
     use std::process::{Child, ChildStdin, Command, Stdio};
 
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
     pub fn survive_closing(_pipe: &ChildStdin) {}
+
+    /// While there, Control-C is ignored. Programs started meanwhile ignore it
+    /// as well.
+    pub struct Ignored;
+
+    impl Ignored {
+        pub fn new() -> Self {
+            // SAFETY: with no handler it only sets whether Control-C counts.
+            unsafe { SetConsoleCtrlHandler(None, 1) };
+            Self
+        }
+    }
+
+    impl Drop for Ignored {
+        fn drop(&mut self) {
+            // SAFETY: as above.
+            unsafe { SetConsoleCtrlHandler(None, 0) };
+        }
+    }
 
     /// cmd takes the line between the outer quotes as it is; the usual
     /// escaping would turn the quotes inside it into `\"`.
@@ -615,6 +665,19 @@ mod tests {
         });
         let missing = Run::new("ballast-no-such-tool", [""; 0]).output().unwrap_err();
         assert!(missing.to_string().contains("isn't installed"));
+    }
+
+    /// Both would end here without it: this process, and the shell.
+    #[test]
+    fn control_c_leaves_an_attended_tool_and_ballast_alone() {
+        let all = "for signal in INT QUIT HUP; do kill -$signal $PPID; kill -$signal $$; done; echo there";
+        assert_eq!(sh(all).attended().output().unwrap().text(), "there\n");
+        let _one = ATTENDED.lock().unwrap();
+        // SAFETY: it's put back right after.
+        let quit = |action| unsafe { libc::signal(libc::SIGQUIT, action) };
+        let before = quit(libc::SIG_DFL);
+        drop(system::Ignored::new());
+        assert_eq!(quit(before), libc::SIG_DFL, "it counts again afterwards");
     }
 
     #[test]
