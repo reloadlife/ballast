@@ -132,7 +132,7 @@ Colors live in `ChartPalette` (Sources/BallastCore/StatusSnapshot+Color.swift), 
 Green-tinted greys, one orange, one red.
 
 ### Primary
-- **Orange** (`accent`): Caches on the disk, anything gathered or ticked to clean (map tiles, the Clean Up badge, iPhone picks), and the primary button. Text on it is near-black (`on-accent`).
+- **Orange** (`accent`): Caches on the disk, anything gathered or ticked to clean (map tiles, the Clean Up badge, phone picks), and the primary button. Text on it is near-black (`on-accent`).
 - **Soft Orange** (`accent-soft`): Build files, beside Caches. Data only.
 
 ### Secondary
@@ -165,7 +165,7 @@ Green-tinted greys, one orange, one red.
 **Character:** One system family. The width change alone separates the lead figure from everything else. Digits are tabular.
 
 ### Hierarchy
-- **Hero** (700, condensed): 104 on Home, 76 when narrow, 72 on iPhone, 22 to 36 for smaller totals. Home tracks it at -2%.
+- **Hero** (700, condensed): 104 on Home, 76 when narrow, 72 on Phone, 22 to 36 for smaller totals. Home tracks it at -2%.
 - **Title** (title3, 600): the first finding, answers, empty states, large buttons.
 - **Headline** (headline): section titles.
 - **Body** (body, 400): row names and prose.
@@ -179,7 +179,7 @@ Green-tinted greys, one orange, one red.
 
 ## Layout
 
-A split view: a 200 to 220pt sidebar and one page. Every page has its own sidebar row, in groups: Home; Storage (Clean Up, Disk, Big Files, Growth); Mac and iPhone (Performance, Health, iPhone); Developer (Projects, Tools).
+A split view: a 200 to 220pt sidebar and one page. Every page has its own sidebar row, in groups: Home; Storage (Clean Up, Disk, Big Files, Growth); Mac and phone (Performance, Health, Phone); Developer (Projects, Tools).
 
 Pages have 32pt side margins and 26pt between sections. A column of rows stops at 960pt. Pages with two columns split from 1060pt. Headers, rows and footers use `ViewThatFits`: controls drop below the text, and Home stacks figure, block, list. No page sets a minimum width.
 
@@ -200,7 +200,7 @@ Small, continuous corners: 3 for bars and tiles, 6 for buttons and rows, 8 for s
 ### Disk block (signature)
 `DiskBlock`, on Home and the first-run page. All blocks are equally tall, so footprint and volume are both the true share; the bare deck is free space. Caches and Build files float slightly off the deck. In Trash has a dashed inset. Drag to turn it. Hovering a block lifts it and lights its row in the list, and the reverse; clicking either opens that category. Blocks rise once when Home opens. After a cleanup a piece of the moved size lifts away. VoiceOver reads it as one summary.
 
-The menu bar uses the flat version, `DepthBar`, 6 to 8pt tall: same colors, hatched Trash, a line where free space starts.
+The menu bar panel shows the block on its Disk tab and the flat version, `DepthBar`, 14pt tall, on Overview; widgets draw the same bar at 14 or 26pt: same colors, hatched Trash, a line where free space starts.
 
 ### Buttons
 - **Primary** (`.ink`, `.inkLarge`): orange plate, near-black semibold label, 6pt corners. Disabled turns `depth-0`. Presses to 0.97.
@@ -211,7 +211,7 @@ The menu bar uses the flat version, `DepthBar`, 6 to 8pt tall: same colors, hatc
 **The One Plate Rule.** A view has one orange plate, for its main action. On Home it belongs to the first finding; the rest are bordered.
 
 ### Sidebar
-Our own rows, not a `List`, so selection is ink and not the system accent. 34pt tall, 6pt corners, `contour` on hover. The Clean Up count is an orange badge; a connected iPhone shows a dot. Arrow keys move between pages. The footer shows free space and turns red when low.
+Our own rows, not a `List`, so selection is ink and not the system accent. 34pt tall, 6pt corners, `contour` on hover. The Clean Up count is an orange badge; a connected phone shows a dot. Arrow keys move between pages. The footer shows free space and turns red when low.
 
 ### Surfaces and rows
 `ChartSection` puts a header and total on the page and the rows on one surface. Home's findings are one list, five at first: mark, title, reason, one action. Share bars are 5pt on a `depth-0` track and go first when space is tight.

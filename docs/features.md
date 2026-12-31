@@ -4,7 +4,7 @@ Everything Ballast does, in detail. For the short version, see the [README](../R
 
 ## Pages
 
-Every page has its own row in the sidebar, and ⌘1 to ⌘0 open them in order: **Home**, **Clean Up**, **Disk**, **Big Files**, **Growth**, **Performance**, **Health**, **iPhone**, **Projects**, **Tools**.
+Every page has its own row in the sidebar, and ⌘1 to ⌘0 open them in order: **Home**, **Clean Up**, **Disk**, **Big Files**, **Growth**, **Performance**, **Health**, **Phone**, **Projects**, **Tools**.
 
 - **Home.** Free space, the disk drawn as a solid block, and at most five things worth doing, most important first, each with one button. **Not Now** hides one for 30 days, or until it gets worse.
 - **The block.** The deck is the disk and each block on it a category; the area a block covers is its true share, and bare deck is free space. Drag to turn it, point at a block for its size, click one to open it. The list beside it says the same in words.
@@ -67,21 +67,22 @@ An app's data stays protected on its own; it can only go together with its app, 
 - **Homebrew packages.** Browse installed formulae and casks, filter available updates, check for updates, update individual packages and uninstall through `brew`. Pinned formulae stay pinned; package changes require confirmation and do not use the Trash.
 - **Homebrew sorting.** Compact package rows can be sorted by name, indexed size, or last recorded app use. Command-line usage is not tracked; unknown dates sort last. Sizes cover Cellar/Caskroom files and linked apps, excluding shared dependencies, caches, and other installer payloads.
 
-## iPhone and iPad
+## iPhone, iPad and Android
 
-Connect one with a cable and open **iPhone**. Ballast uses the same macOS support as Image Capture, so nothing is installed on the phone. It asks you to trust the Mac the first time.
+Connect one with a cable and open **Phone**. Ballast uses the same macOS support as Image Capture, so nothing is installed on the phone. An iPhone or iPad asks you to trust the Mac the first time. An Android phone charges only until you tap its USB notification and choose **PTP**. With more than one connected, pick which at the top.
 
 - **What it shows.** Videos of 100 MB or more, screenshots (and other PNG images), and burst frames besides the one Photos shows, then everything else, with previews, sizes and dates.
 - **Copy, move or delete.** **Move to Mac…** copies to a folder you choose and deletes an original only once its copy is there at full size. **Delete…** asks first: photos deleted over a cable don't go to the Mac's Trash and may not be in Recently Deleted.
-- **iCloud Photos.** With it on, the phone lets a Mac copy but not delete, and photos kept only in iCloud may not be listed. The page says so. Keep the phone unlocked while Ballast reads it.
-- **Not included.** iOS doesn't let any Mac app see app data, messages or caches. Settings › General › iPhone Storage on the phone is the place for those.
+- **iCloud Photos.** With it on, an iPhone lets a Mac copy but not delete, and photos kept only in iCloud may not be listed. The page says so. Keep the phone unlocked while Ballast reads it.
+- **Not included.** iOS doesn't let any Mac app see app data, messages or caches; Settings › General › iPhone Storage on the phone is the place for those. On Android, Ballast sees photos and videos only, too.
 - **On this Mac.** Backups, downloaded iOS versions and Xcode device support, with their sizes.
 
 ## Around the Mac
 
-- **Menu bar item.** Free space, the storage bar and what's safe to clean, one click away, with Refresh and Review Cleanup. With it on, closing the window keeps Ballast running there instead of in the Dock.
+- **Menu bar item.** Free space, what fills the disk and what's safe to clean, one click away. Its tabs show CPU, memory, disk and network, and which app is behind the load. With it on, closing the window keeps Ballast running there instead of in the Dock.
 - **Desktop widget.** Free space, what fills the disk and what's safe to clean, in small, medium and large sizes. The free-space figure is read fresh every time the widget updates; the breakdown comes from Ballast's last scan and says how old it is. Click it to open Home, or "safe to clean" to open Clean Up.
 - **Shortcuts, Siri and Spotlight.** Six actions: Get Free Space, Get Disk Status, Update Disk Index, Run Auto-Clean (a preview unless you turn Preview Only off), Put Back Last Cleanup and Open Ballast. See [Shortcuts](#shortcuts).
+- **AI agents and the command line.** An agent can ask Ballast what fills the disk, what a folder is and what's safe to remove, and clean that to the Trash. See [AI agents](how-it-works.md#ai-agents-mcp).
 - **Low-space alert.** A notification when free space drops below a threshold you pick (20 GB by default), checked hourly even with the app closed: "Only 12 GB left on Macintosh HD. 8.4 GB is safe to clean."
 - **Native.** SwiftUI on macOS 26, with system materials, SF Symbols, keyboard shortcuts, Dark Mode and Reduce Motion. App update checks are off until you allow them. Anonymous usage data is on until you turn it off. Homebrew checks and package updates contact Homebrew when you request them (see [Privacy](privacy.md)).
 

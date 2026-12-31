@@ -71,14 +71,15 @@ Vulnerability coverage currently includes Homebrew core formulae in `/opt/homebr
 - **Whole-disk index.** Every folder is measured, the way `du` counts it, not sampled.
 - **Always current.** Changes are replayed from FSEvents while the app runs; no rescans.
 - **What grew.** See which folders grew since yesterday, last week or last month.
-- **A page for everything.** Home, Clean Up, Disk, Big Files, Growth, Performance, Health, iPhone, Projects and Tools, each one click away.
+- **A page for everything.** Home, Clean Up, Disk, Big Files, Growth, Performance, Health, Phone, Projects and Tools, each one click away.
 - **Your disk as a solid block.** Home draws what's on it in 3D, to scale. Drag to turn it.
 - **Ask in your own words.** "Videos I haven't touched in a year." Apple's on-device model reads the question; the answer is Ballast's own list. Nothing leaves your Mac.
-- **iPhone over a cable.** Find its large videos, screenshots and burst leftovers, then copy them to your Mac, move them or delete them.
+- **iPhone, iPad and Android over a cable.** Find large videos, screenshots and burst leftovers, then copy them to your Mac, move them or delete them.
 - **Disk.** A clickable treemap and table, with folder search across the whole disk.
 - **Auto-clean rules.** For example, "delete `.next` once its project is untouched for 3 days".
 - **Low-space alert, menu bar item and desktop widget.**
 - **Shortcuts, Siri and Spotlight actions.**
+- **For AI agents and scripts.** An MCP server and plain commands to see what fills the disk and clean what's safe, to the Trash only. See [how to connect one](docs/how-it-works.md#ai-agents-mcp).
 - **Homebrew and Git worktree management**, with checks before anything is removed.
 - **Other drives.** External drives and disk images get their own index.
 - **Native SwiftUI**, Dark Mode, keyboard shortcuts and Reduce Motion.
@@ -111,9 +112,9 @@ No, not by default. Items go to the Trash and every cleanup can be put back. Del
 
 macOS hides Mail, Photos, iOS backups and some app data from every app unless you grant it. Without it, those folders can't be measured and Ballast says how many it couldn't read.
 
-### Can it clean my iPhone?
+### Can it clean my phone?
 
-Its photos and videos, yes: connect it with a cable and open **iPhone**. iOS doesn't let a Mac see or clean app data, messages or caches, so Ballast doesn't claim to. With iCloud Photos on, the phone lets a Mac copy but not delete.
+Its photos and videos, yes: connect it with a cable and open **Phone**. On Android, tap the USB notification and choose PTP first. iOS doesn't let a Mac see or clean app data, messages or caches, so Ballast doesn't claim to. With iCloud Photos on, an iPhone lets a Mac copy but not delete.
 
 ### Is Ballast free? Does it collect data?
 

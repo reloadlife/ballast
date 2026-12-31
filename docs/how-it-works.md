@@ -28,7 +28,49 @@ Ballast updates itself with [Sparkle](https://sparkle-project.org). The second t
 
 ## Command line
 
-The app binary doubles as a CLI, handy for cron jobs or CI boxes:
+The app binary doubles as a CLI. To call it `ballast`:
+
+```sh
+sudo ln -s /Applications/Ballast.app/Contents/MacOS/Ballast /usr/local/bin/ballast
+```
+
+```sh
+ballast status                     # free space, what's safe to clean, age of the index
+ballast list --min 500             # what can be cleaned, 500 MB and up, with a verdict for each
+ballast folder ~/Library           # what fills a folder
+ballast explain ~/.npm             # what a path is, and whether removing it is safe
+ballast clean ~/app/node_modules   # a preview; add --yes to move it to the Trash
+ballast clean --safe               # the same for everything that's safe
+ballast undo                       # put back the last cleanup made here
+ballast scan                       # bring the index up to date
+```
+
+Add `--json` for output a program can read. `clean` takes less than the app does: only what `list` shows as safe, checked again right before it moves, and only to the Trash. What needs a look first, an app quit, a tool's own command (`docker system prune`) or a permanent delete is listed with the reason and stays in the app. So the space comes back when you empty the Trash. Cleanups made here are in Cleanup History too.
+
+### AI agents (MCP)
+
+`ballast mcp` serves the same commands over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout, with no port and no network. For Claude Code:
+
+```sh
+claude mcp add ballast -- /Applications/Ballast.app/Contents/MacOS/Ballast mcp
+```
+
+Other clients take the same command in their settings:
+
+```json
+{ "mcpServers": { "ballast": { "command": "/Applications/Ballast.app/Contents/MacOS/Ballast", "args": ["mcp"] } } }
+```
+
+| Tool | What it does |
+|---|---|
+| `disk_status`, `list_cleanable`, `folder_sizes`, `explain_path` | Read only |
+| `clean` | A preview, until called with `confirm`; then moves safe items to the Trash |
+| `put_back` | Undoes the last cleanup made this way |
+| `update_index` | Rescans; needs Full Disk Access for the app that runs the agent |
+
+`confirm` is the agent's word that you agreed, so keep your client's own permission prompt on for `clean`. Folders you protected in Settings are refused here too. The answers contain folder names and sizes, and go to whichever AI service your agent uses.
+
+### Background runs
 
 ```sh
 Ballast.app/Contents/MacOS/Ballast --index full           # rebuild the index
@@ -51,6 +93,7 @@ Sources/Ballast/
 │                  LowSpace, StatusSnapshot+Index (writes status.json),
 │                  Apps (unused apps and their data), Installers,
 │                  TrashLog (cleanup log and Put Back),
+│                  AgentCommands (the command line), MCPServer,
 │                  Growth (daily folder sizes and "what grew"),
 │                  LargeFiles (files of 50 MB or more, by kind),
 │                  Duplicates (content hashing, APFS clone detection),
@@ -58,7 +101,7 @@ Sources/Ballast/
 │                  drive facts for the safety rules)
 ├── Intents/       Shortcuts, Siri and Spotlight actions (App Intents) and
 │                  what they say
-├── Views/         Home, Clean Up, Disk, Big Files, Growth, iPhone, Cleanup
+├── Views/         Home, Clean Up, Disk, Big Files, Growth, Phone, Cleanup
 │                  History, treemap, menu bar item, Settings
 ├── Catalog.swift  Known caches and tools, and what counts as build output
 ├── Updates.swift  In-app updates (Sparkle), and whether this build can have them

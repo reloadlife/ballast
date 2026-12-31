@@ -192,7 +192,7 @@ In order, each as findings and actions on the four screens:
 
 1. **"Keep 50 GB free."** When space drops below the goal, clean the safest items first. Builds on low-space alerts and auto-clean.
 2. **"What filled my disk?"** Name the app behind the growth; warn before the disk is full.
-3. **Command line and MCP server.** Status, list, dry run and clean, under the same safety checks.
+3. **Command line and MCP server.** Done: status, list, folder, explain, preview, clean and undo, under the same safety checks. See `docs/how-it-works.md`.
 
 Not planned: more sensors or fan controls, malware scanning, an AI chat box, a command palette.
 
@@ -215,4 +215,4 @@ Not planned: more sensors or fan controls, malware scanning, an AI chat box, a c
 | 5. Space and Activity | Done |
 | 6. Visual pass and docs | Done, as a new look: ink, concrete greys, one orange, and the disk as a 3D block |
 | 7. Flat pages | Done: Space and Activity became Disk, Big Files, Growth and Performance, each with its own sidebar row |
-| 8. On-device Ask, iPhone page | Done |
+| 8. On-device Ask, Phone page | Done; Android not yet tried on a real phone |
