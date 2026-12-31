@@ -545,17 +545,22 @@ final class AppModel {
     // MARK: Usage data
 
     @ObservationIgnored let telemetry = Telemetry.shared
-    /// The user's answer about sharing usage data; nil until they give one.
-    private(set) var telemetryDecision = Telemetry.shared.decision
-    /// Whether the startup disk had an index when Ballast opened: the
-    /// question about usage data waits for a launch after the first scan.
+    /// Whether the startup disk had an index when Ballast opened.
     private(set) var hadIndexAtLaunch = false
 
-    /// The one-time question on Home: only in a build that can send,
-    /// only before the user has answered, never on the launch that ran the
-    /// first scan.
-    var asksAboutUsageData: Bool {
-        telemetry.isAvailable && telemetryDecision == nil && hadIndexAtLaunch && hasIndex
+    /// Whether usage data is shared; nil until the notice has been shown.
+    private(set) var telemetryDecision = Telemetry.shared.decision
+    /// The notice that usage data is shared, until the user answers it.
+    private(set) var showsUsageNotice = Telemetry.shared.needsNotice
+
+    func usageNoticeShown() {
+        telemetry.noticeShown()
+        telemetryDecision = telemetry.decision
+    }
+
+    func answerUsageNotice(keepSharing: Bool) {
+        if keepSharing { telemetry.acceptNotice() } else { setSharesUsageData(false) }
+        showsUsageNotice = false
     }
 
     var sharesUsageData: Bool { telemetryDecision == .shared && telemetry.isSharing }
@@ -563,6 +568,7 @@ final class AppModel {
     func setSharesUsageData(_ share: Bool) {
         if share { telemetry.optIn() } else { telemetry.optOut() }
         telemetryDecision = telemetry.decision
+        showsUsageNotice = telemetry.needsNotice
     }
 
     /// A Suggestions section came into view.

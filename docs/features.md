@@ -64,7 +64,7 @@ An app's data stays protected on its own; it can only go together with its app, 
 - **Desktop widget.** Free space, what fills the disk and what's safe to clean, in small, medium and large sizes. The free-space figure is read fresh every time the widget updates; the breakdown comes from Ballast's last scan and says how old it is. Click it to open the Overview, or "safe to clean" to open Suggestions.
 - **Shortcuts, Siri and Spotlight.** Six actions: Get Free Space, Get Disk Status, Update Disk Index, Run Auto-Clean (a preview unless you turn Preview Only off), Put Back Last Cleanup and Open Ballast. See [Shortcuts](#shortcuts).
 - **Low-space alert.** A notification when free space drops below a threshold you pick (20 GB by default), checked hourly even with the app closed: "Only 12 GB left on Macintosh HD. 8.4 GB is safe to clean."
-- **Native.** SwiftUI on macOS 26, with system materials, SF Symbols, keyboard shortcuts, Dark Mode and Reduce Motion. App update checks and anonymous usage data are off until you allow them. Homebrew checks and package updates contact Homebrew when you request them (see [Privacy](privacy.md)).
+- **Native.** SwiftUI on macOS 26, with system materials, SF Symbols, keyboard shortcuts, Dark Mode and Reduce Motion. App update checks are off until you allow them. Anonymous usage data is on until you turn it off. Homebrew checks and package updates contact Homebrew when you request them (see [Privacy](privacy.md)).
 
 ### Adding the widget
 

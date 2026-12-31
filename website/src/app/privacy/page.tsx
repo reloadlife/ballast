@@ -42,11 +42,11 @@ export default function Privacy() {
         or persistent response caching. Results remain in memory. Opening an
         advisory link contacts OSV in your browser.
       </p>
-      <h2>Optional usage sharing</h2>
+      <h2>Anonymous usage data</h2>
 
       <p>
-        Anonymous usage sharing is off until you agree. If enabled, Ballast uses
-        PostHog for defined usage events with fixed-list values, booleans, and
+        Anonymous usage data is on by default. Ballast says so in the app before
+        anything is sent, with a button that turns it off. It uses PostHog for defined usage events with fixed-list values, booleans, and
         ranges. File names, paths, and exact sizes are excluded. Settings →
         Privacy shows what can be sent and the queued events, and lets you turn
         sharing off.

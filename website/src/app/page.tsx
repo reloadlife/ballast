@@ -374,8 +374,8 @@ export default function Home() {
             <IconArrowUpRight size={18} />
           </a>
           <p className="small-copy">
-            AGPL-3.0 licensed. App update checks and anonymous usage sharing are
-            opt-in.
+            AGPL-3.0 licensed. App update checks are opt-in. Anonymous usage data
+            is on by default and easy to turn off.
           </p>
         </div>
       </section>

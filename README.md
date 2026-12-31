@@ -109,7 +109,7 @@ macOS hides Mail, Photos, iOS backups and some app data from every app unless yo
 
 ### Is Ballast free? Does it collect data?
 
-Ballast is free and open source under the AGPL-3.0. Disk indexing and cleanup stay on your Mac. Anonymous usage data and update checks are off until you turn them on. Health’s optional vulnerability check sends only reviewed package names and versions to OSV after confirmation; OSV also receives your IP address. [Privacy details](docs/privacy.md).
+Ballast is free and open source under the AGPL-3.0. Disk indexing and cleanup stay on your Mac. Update checks are off until you turn them on. Anonymous usage data (which features get used, rough size ranges, never file names or paths) is on by default: Ballast tells you before any is sent, and you can turn it off there or in Settings › Privacy. Health’s optional vulnerability check sends only reviewed package names and versions to OSV after confirmation; OSV also receives your IP address. [Privacy details](docs/privacy.md).
 
 ### Which Macs does it run on?
 

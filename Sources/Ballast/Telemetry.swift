@@ -2,16 +2,18 @@ import Foundation
 import os
 import WidgetKit
 
-// Anonymous usage data, sent to PostHog only if the user opts in.
+// Anonymous usage data, sent to PostHog unless the user turns it off.
 //
 // This file is the whole of it, so it can be audited in one place: every
 // event and every property Ballast can send is defined below, the Settings
 // "What's sent" list is generated from these definitions, and the queue on
 // disk (telemetry-queue.json) holds exactly the items a request carries.
 //
-// - Off by default. Before the user says yes, nothing is recorded, queued
-//   or sent, and no identifier exists.
-// - The identifier is a random UUID made at opt-in, with nothing behind it.
+// - On by default, starting when Home first shows the notice about it.
+//   Before that nothing is recorded, queued or sent, and no identifier
+//   exists. The notice and Settings › Privacy turn it off. Anyone who said
+//   No Thanks in an earlier version stays off.
+// - The identifier is a random UUID made at that point, with nothing behind it.
 //   Turning sharing off deletes it and everything queued.
 // - Values come only from closed enums (buckets, fixed names) or booleans,
 //   plus the app version, build, macOS version and language code, which are
@@ -400,7 +402,7 @@ enum TelemetryProperty: String, CaseIterable, Sendable {
     /// For Settings: what the property means.
     var explanation: String {
         switch self {
-        case .distinctID: "A random identifier made when you opted in. Reset it any time."
+        case .distinctID: "A random identifier made when sharing started. Reset it any time."
         case .processPersonProfile: "Always false: PostHog doesn't build a profile of you."
         case .geoipDisable: "Always true: PostHog doesn't look up a location."
         case .appVersion: "Ballast's version"
@@ -681,7 +683,7 @@ struct TelemetryConfig: Equatable, Sendable {
 }
 
 /// Whether this build can send usage data at all. Without a key it can't,
-/// Settings says so, and the prompt never appears.
+/// Settings says so, and the notice never appears.
 enum TelemetrySupport: Equatable, Sendable {
     case available(TelemetryConfig)
     case unavailable(Reason)
@@ -737,7 +739,7 @@ enum TelemetryDecision: String, Codable, Sendable {
 
 /// telemetry.json (the answer, the identifier, widget sizes already
 /// reported) and telemetry-queue.json (events waiting to be sent), in the
-/// support folder. Neither exists until the user answers.
+/// support folder. Neither exists until the notice has been shown.
 ///
 /// Both are kept in memory behind the lock. Appends only touch memory and
 /// are written out together a moment later on a background queue (or at
@@ -749,6 +751,10 @@ final class TelemetryStore: Sendable {
         var decision: TelemetryDecision
         var distinctID: UUID?
         var reportedWidgets: [WidgetSize] = []
+        /// True while sharing is on by default and the notice about it
+        /// hasn't been answered yet. Missing in older files: those users
+        /// answered a question.
+        var noticePending: Bool?
     }
 
     static let queueCap = 500
@@ -1002,8 +1008,15 @@ final class Telemetry: Sendable {
 
     var isAvailable: Bool { support.config != nil }
 
-    /// Nil until the user answers.
+    /// Nil until the notice has been shown.
     var decision: TelemetryDecision? { store.state()?.decision }
+
+    /// Whether to show the notice: in a build that can send, until the user
+    /// has answered it (or, in an earlier version, the question).
+    var needsNotice: Bool {
+        guard isAvailable else { return false }
+        return store.state().map { $0.noticePending == true } ?? true
+    }
 
     var isSharing: Bool {
         guard isAvailable, let state = store.state() else { return false }
@@ -1052,15 +1065,32 @@ final class Telemetry: Sendable {
 
     // MARK: The user's answer
 
+    /// The notice is on screen: sharing starts now, unless the user already
+    /// decided. Nothing is recorded or sent before it has been shown, and an
+    /// earlier No Thanks stays a no.
+    func noticeShown() {
+        guard isAvailable, store.state() == nil else { return }
+        startSharing(noticePending: true)
+    }
+
+    /// The user read the notice and left sharing on.
+    func acceptNotice() {
+        store.update { $0.noticePending = nil }
+    }
+
     /// Share: a new random identifier, then a first send.
     func optIn() {
         guard isAvailable else { return }
-        store.setState(.init(decision: .shared, distinctID: UUID()))
+        startSharing(noticePending: nil)
+    }
+
+    private func startSharing(noticePending: Bool?) {
+        store.setState(.init(decision: .shared, distinctID: UUID(), noticePending: noticePending))
         checkWidgets()
         Task { await uploader?.flush(force: true) }
     }
 
-    /// No Thanks, or sharing turned off: the identifier and anything queued
+    /// Turned off, on the notice or in Settings: the identifier and anything queued
     /// are deleted, and a send in progress is stopped.
     func optOut() {
         let uploader = self.uploader

@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         watchWindows()
         MenuBarController.shared.start()
         AppUpdater.shared.start()
-        // Usage data, only if the user said yes: sending starts either way,
+        // Usage data, only while it's shared: the uploader starts either way,
         // so turning sharing on later needs no relaunch.
         let telemetry = Telemetry.shared
         telemetry.record(.appOpened(menuBarItem: model.preferences.showMenuBarItem))

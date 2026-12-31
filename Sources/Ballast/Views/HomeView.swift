@@ -53,8 +53,8 @@ struct HomeView: View {
                     go(Destination(.home, page: .macChecks))
                 }
 
-                if model.asksAboutUsageData {
-                    UsageDataQuestion(model: model)
+                if model.showsUsageNotice {
+                    UsageDataNotice(model: model)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .chartSurface(radius: Theme.Radius.row)
@@ -312,29 +312,30 @@ struct MacChecksLine: View {
     }
 }
 
-/// Asked once, on a launch after the first scan: a quiet row, not a
-/// dialog. Either answer is final; Settings › Privacy can change it.
-struct UsageDataQuestion: View {
+/// Says that usage data is shared, before any is: sharing starts when this
+/// comes on screen. Stays until answered; Settings › Privacy can change it.
+struct UsageDataNotice: View {
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        QuietNotice(symbol: "chart.bar.xaxis", title: "Help improve Ballast?",
-                    detail: "Share anonymous usage data: no file names, paths or exact sizes.") {
+        QuietNotice(symbol: "chart.bar.xaxis", title: "Ballast shares anonymous usage data",
+                    detail: "Which features get used and rough size ranges. Never file names, paths or exact sizes.") {
             Button("What's Sent") {
                 SettingsTab.select(.privacy)
                 openSettings()
             }
             .buttonStyle(.link)
-            Button("No Thanks") { answer(false) }
+            Button("Turn Off") { answer(false) }
                 .buttonStyle(.bordered)
-            Button("Share") { answer(true) }
+            Button("OK") { answer(true) }
                 .buttonStyle(.bordered)
         }
+        .onAppear { model.usageNoticeShown() }
     }
 
     private func answer(_ share: Bool) {
-        Motion.with(Motion.state) { model.setSharesUsageData(share) }
+        Motion.with(Motion.state) { model.answerUsageNotice(keepSharing: share) }
     }
 }
 

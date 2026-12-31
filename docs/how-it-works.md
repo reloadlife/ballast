@@ -62,7 +62,7 @@ Sources/Ballast/
 │                  History, treemap, menu bar item, Settings
 ├── Catalog.swift  Known caches and tools, and what counts as build output
 ├── Updates.swift  In-app updates (Sparkle), and whether this build can have them
-├── Telemetry.swift Opt-in usage data: every event and property, the queue,
+├── Telemetry.swift Usage data: every event and property, the queue,
 │                  and sending to PostHog
 └── AppModel.swift State, caching, and the scan/clean flows
 Sources/BallastCore  What the app and the widget share: StatusSnapshot
