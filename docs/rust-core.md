@@ -36,9 +36,9 @@ This is a requirement, checked like any other: `tests/limits.rs` fails when a sc
 | `cleaner`, `trash`, `history`, `locks` | Removing it, and putting it back |
 | `suggestions/*` | One file for each source of suggestions: temporary folders, agents, models, Android… |
 | `apps::unused`, `installers`, `media`, `system_data`, `open_deleted` | What people look into one by one, outside the list |
-| `programs` | Apps on Linux and Windows, when the system saw them opened, and uninstalling them by what installed them |
 | `snapshots` | Time Machine's local snapshots on macOS; Snapper's, Timeshift's and ZFS's on Linux, restore points and shadow copies on Windows |
 | `disk_images` | Mounted images, on macOS |
+| `programs` | Apps on Linux and Windows, when the system saw them opened, and uninstalling them by what installed them |
 | `status`, `readings`, `dates`, `format` | Figures other surfaces show |
 | `homebrew`, `worktrees`, `projects` | Developer tools: packages, Git worktrees and what may go, projects with their build folders |
 | `health`, `vulnerabilities` | Drives, encryption, firewall, updates; known vulnerabilities, asked online only with a person's yes |

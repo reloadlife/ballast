@@ -58,12 +58,6 @@ impl Home {
         self.answer_to(&mut self.command(line), answers)
     }
 
-    fn answer_with(&self, line: &[&str], answers: &str, change: impl FnOnce(&mut Command)) -> String {
-        let mut command = self.command(line);
-        change(&mut command);
-        self.answer_to(&mut command, answers)
-    }
-
     fn answer_to(&self, command: &mut Command, answers: &str) -> String {
         let (mut ours, mut theirs) = (0, 0);
         // SAFETY: both numbers are filled in, and each belongs to one `File`.
@@ -215,12 +209,12 @@ esac
     std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
     let there = || (Path::new(&format!("{}/{app}", home.path)).exists(), Path::new(&data).exists());
     let answer = |line: &[&str], answers: &str| {
-        home.answer_with(line, answers, |command| {
-            let path = std::env::var("PATH").unwrap();
-            // Without TERM, as on a build machine, the login shell's PATH counts.
-            command.env("PATH", format!("{}/bin:{path}", home.path)).env("TERM", "xterm");
-            command.env("FLATPAK_USER_DIR", format!("{}/flatpak", home.path));
-        })
+        let mut command = home.command(line);
+        let path = std::env::var("PATH").unwrap();
+        // Without TERM, as on a build machine, the login shell's PATH counts.
+        command.env("PATH", format!("{}/bin:{path}", home.path)).env("TERM", "xterm");
+        command.env("FLATPAK_USER_DIR", format!("{}/flatpak", home.path));
+        home.answer_to(&mut command, answers)
     };
 
     for no in ["", "y", "Ballast Made Up"] {
