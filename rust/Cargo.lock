@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "ballast-cli"
-version = "0.11.0"
+version = "0.20.0"
 dependencies = [
  "ballast-core",
  "clap",
@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "ballast-core"
-version = "0.11.0"
+version = "0.20.0"
 dependencies = [
  "block2 0.6.2",
  "core-foundation",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "ballast-desktop"
-version = "0.11.0"
+version = "0.20.0"
 dependencies = [
  "ballast-core",
  "embed-resource",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "ballast-ffi"
-version = "0.11.0"
+version = "0.20.0"
 dependencies = [
  "ballast-core",
  "rusqlite",
