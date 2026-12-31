@@ -58,6 +58,17 @@ jobs:
             BALLAST_TEST_REAL_SCHEDULER="$(cygpath -m "$PWD")/target/debug/ballast.exe"
           fi
           cargo test --locked -p ballast-core --lib -- --ignored --nocapture _real_
+      # On disk images of their own, but with a Snapper configuration and a
+      # ZFS pool that the whole system sees.
+      - name: Real snapshots
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends btrfs-progs snapper zfsutils-linux zfs-auto-snapshot
+          sudo modprobe zfs || echo "::notice::No ZFS in this kernel, so it isn't tried."
+          program=$(cargo test --locked -p ballast-cli --test person --no-run --message-format=json |
+            jq -r 'select(.executable and .target.name == "person").executable')
+          sudo "$program" --ignored --nocapture --test-threads 1 _real_
 
   desktop:
     # Built apart: GPUI takes long, and needs system libraries on Linux.
