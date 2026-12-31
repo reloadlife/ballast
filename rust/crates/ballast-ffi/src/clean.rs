@@ -214,8 +214,11 @@ pub unsafe extern "C" fn ballast_clean(
             cleaner.look_again = options.look_again;
             cleaner.check = Some(Box::new(|item| {
                 let now = app.judge(current() as i64, &item.path, item.is_directory, true);
-                let needs_review = now.level == Level::Caution && item.safety.level != Level::Caution;
-                if now.stops() || needs_review { Err(now.reason) } else { Ok(()) }
+                match now.level {
+                    Level::Blocked | Level::QuitFirst => Err(now.reason),
+                    Level::Caution if item.safety.level != Level::Caution => Err(cleaner::NEEDS_REVIEW.into()),
+                    _ => Ok(()),
+                }
             }));
             let each = |_: &PlanItem, outcome: Option<&cleaner::Outcome>| {
                 let Some(outcome) = outcome else {

@@ -185,7 +185,7 @@ fn the_stricter_engine_decides_what_goes() {
             (1, "The app says no."),
             (2, "The app waits."),
             (3, "Ballast's own rules gave no answer, so it stays."),
-            (4, "The app wants a look."),
+            (4, ballast_core::cleaner::NEEDS_REVIEW),
             (6, ""),
         ]
     );

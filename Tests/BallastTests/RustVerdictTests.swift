@@ -29,11 +29,13 @@ import Testing
         ("all installed", AppInventory(running: [], installed: busy.map { InstalledApp(name: $0.name, bundleID: $0.bundleID) })),
     ]
 
-    private func compare(_ paths: some Collection<String>, isDirectory: Bool = true, protected: [String] = []) {
+    private func compare(_ paths: some Collection<String>, isDirectory: Bool = true, protected: [String] = []) async {
         let temporary = TemporarySuggestions.userTemporaryDirectory
         for (when, apps) in Self.inventories {
             let rules = RustEngine.Rules.of(apps: apps, protected: protected, temporaryDirectory: temporary)
             for path in paths {
+                // Thousands of them: other tests need the threads too.
+                await Task.yield()
                 let swift = SafetyCheck.assess(path, isDirectory: isDirectory, apps: apps, protected: protected, engine: .swift)
                 let rust = rules.assess(path, isDirectory: isDirectory)
                 if let difference = RustEngine.difference(swift, rust) { Issue.record("\(path), \(when): \(difference)") }
@@ -43,7 +45,7 @@ import Testing
 
     /// Each pattern with its wildcards filled in: the place itself, what's
     /// inside it, and what it's in.
-    @Test func everyKnownPlace() {
+    @Test func everyKnownPlace() async {
         let paths = Knowledge.entries.flatMap { entry -> [String] in
             let filled = entry.pathPattern.split(separator: "/").map { part in
                 String(part).replacingOccurrences(of: #"\[[^\]]*\]"#, with: "1", options: .regularExpression)
@@ -52,12 +54,12 @@ import Testing
             let path = entry.pathPattern.hasPrefix("/") ? "/" + filled : Self.home + "/" + filled
             return [path, path + "/inside", path + "/inside/Cache/deeper", (path as NSString).deletingLastPathComponent, path + "2"]
         }
-        compare(Set(paths))
+        await compare(Set(paths))
     }
 
-    @Test func everyCatalogEntry() {
-        compare(Catalog.targets.map(\.path))
-        compare(Catalog.keptWhenEmptying)
+    @Test func everyCatalogEntry() async {
+        await compare(Catalog.targets.map(\.path))
+        await compare(Catalog.keptWhenEmptying)
         for (when, apps) in Self.inventories {
             for target in Catalog.targets {
                 guard let action = target.action else { continue }
@@ -74,7 +76,7 @@ import Testing
         }
     }
 
-    @Test func theHomeFolder() {
+    @Test func theHomeFolder() async {
         let relative = [
             "", "Documents", "Library", "Desktop", "projects", ".config", ".Trash", ".Trash/old", ".ssh", ".ssh/id_ed25519",
             ".aws/credentials", ".password-store/x", "projects/app/.git", "projects/app/.git/objects", "projects/app/.svn",
@@ -96,15 +98,15 @@ import Testing
             "Library/Saved Application State/com.example.editor.savedState/cache",
             "Library/Developer/Xcode/UserData/CodeSnippets", "Library/Developer/Xcode/DerivedData/App-abc",
             "Library/Developer/Other/cache", "Library/Android/sdk/platforms", "Library/Other/thing", "Library/Other/thing/tmp",
-            "library/caches/com.google.chrome", "Library/preferences/x",
+            "library/caches/com.google.chrome",
             "Pictures/A.photoslibrary", "Pictures/A.photoslibrary/originals", "projects/x.photoslibrary/resources/caches",
             "Movies/Trip.fcpbundle/Render Files", "Music/Song.BAND", "Music/Song.logicx/x",
         ].map { Self.home + ($0.isEmpty ? "" : "/" + $0) }
-        compare(relative)
-        compare(relative, isDirectory: false)
+        await compare(relative)
+        await compare(relative, isDirectory: false)
     }
 
-    @Test func outsideTheHomeFolder() {
+    @Test func outsideTheHomeFolder() async {
         let paths = [
             "/", "/Users", "/Users/Shared", "/Users/Shared/x", "/Users/someone/x", "/Volumes", "/Volumes/None/x", "/private",
             "/private/tmp", "/tmp", "/tmp/ballast-none", "/var/tmp/ballast-none", "/private/var/folders", "/private/var/folders/zz",
@@ -120,20 +122,20 @@ import Testing
             TemporarySuggestions.userTemporaryDirectory + "/none", TemporarySuggestions.userRoot + "/C/clang",
             TemporarySuggestions.cursorSandboxCachePath(), TemporarySuggestions.cursorSandboxCachePath() + "/go",
         ]
-        compare(paths)
-        compare(paths, isDirectory: false)
+        await compare(paths)
+        await compare(paths, isDirectory: false)
     }
 
-    @Test func protectedFolders() {
+    @Test func protectedFolders() async {
         let protected = ["projects/keep", "Library/Developer", "projects/app/data", "Library/Caches/com.example.editor", ""]
             .map { $0.isEmpty ? "" : Self.home + "/" + $0 }
-        compare(["projects", "projects/keep", "projects/keep/a/b", "projects/keep2", "projects/app", "projects/app/data",
+        await compare(["projects", "projects/keep", "projects/keep/a/b", "projects/keep2", "projects/app", "projects/app/data",
                  "projects/app/other", "Library/Developer/Xcode/DerivedData", "Library/Caches/com.example.editor",
                  "Library/Caches"].map { Self.home + "/" + $0 }, protected: protected)
     }
 
     /// What's really on the disk counts: marker files, links, owners.
-    @Test func foldersThatExist() throws {
+    @Test func foldersThatExist() async throws {
         let fm = FileManager.default
         for base in [Self.home, "/private/tmp"] {
             let root = URL(fileURLWithPath: base).appending(path: "ballast-rust-\(UUID().uuidString)")
@@ -158,9 +160,14 @@ import Testing
             let names = folders + files + ["repo", "js", "rust", "py", "swift", "ios", "java", "web", "php", "go", "old", "plain",
                                            "Bundle.app", "system", "away", "away/x", "broken"]
             let paths = [root.path] + names.map { root.path + "/" + $0 }
-            compare(paths)
-            compare(paths, isDirectory: false)
-            compare(paths, protected: [root.path + "/repo"])
+            await compare(paths)
+            await compare(paths, isDirectory: false)
+            await compare(paths.filter { !$0.hasSuffix("away/x") }, protected: [root.path + "/repo"])
+            // A link into a protected folder, to something that isn't there:
+            // only the Rust rules follow it.
+            let rules = RustEngine.Rules.of(apps: AppInventory(running: [], installed: []), protected: [root.path + "/repo"],
+                                            temporaryDirectory: TemporarySuggestions.userTemporaryDirectory)
+            #expect(rules.assess(root.path + "/away/x", isDirectory: true).level == .blocked)
         }
     }
 

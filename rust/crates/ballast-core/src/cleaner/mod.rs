@@ -32,6 +32,9 @@ pub use item::PlanItem;
 /// in the background.
 pub const STAGING_THRESHOLD: i64 = 256 << 20;
 
+/// It was safe when it was listed, and isn't any more.
+pub const NEEDS_REVIEW: &str = "This item now needs review. Remove it from the list and add it again.";
+
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub item: PlanItem,
@@ -271,7 +274,7 @@ impl<'a> Cleaner<'a> {
             return Err(now.reason);
         }
         if now.level == Level::Caution && item.safety.level != Level::Caution {
-            return Err("This item now needs review. Remove it from the list and add it again.".into());
+            return Err(NEEDS_REVIEW.into());
         }
         if disk_images::is_image(path) {
             let images = disk_images::mounted()

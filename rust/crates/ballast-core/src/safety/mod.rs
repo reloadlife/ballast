@@ -522,7 +522,8 @@ impl<'a> Rules<'a> {
 
     /// A path on the startup disk.
     fn location(&self, path: &str, is_directory: bool) -> Safety {
-        if !self.within(path, &self.home) {
+        // On a Mac the home folder is one of the roots outside it.
+        if !self.within(path, &self.home) || (self.system == System::Mac && self.same(path, &self.home)) {
             return match self.system {
                 System::Mac => self.outside_home_on_mac(path, is_directory),
                 System::Linux => self.outside_home_on_linux(path, is_directory),
