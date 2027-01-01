@@ -9,6 +9,7 @@ use ballast_app::consequences::Consequences;
 use ballast_app::drives;
 use ballast_app::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use ballast_app::findings;
+use ballast_app::health as health_words;
 use ballast_app::history::Returned;
 use ballast_app::home::{self, Leads};
 use ballast_app::plan::Plan;
@@ -17,11 +18,13 @@ use ballast_app::text::{TRASH, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
 use ballast_core::findings::{Action, Dismissals, Finding};
+use ballast_core::health;
 use ballast_core::preferences::Preferences;
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::volumes::{Disk, MountedVolume};
+use ballast_core::vulnerabilities::{self, Inventory};
 use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, Waker};
 
@@ -37,6 +40,7 @@ pub enum PageId {
     Growth,
     Drives,
     History,
+    Health,
 }
 
 /// Work a person started.
@@ -61,6 +65,8 @@ enum News {
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
     PutBack(Result<PutBack>, Result<Loaded>),
+    /// What osv.dev knows about the packages.
+    Answered(Result<vulnerabilities::Report>),
 }
 
 pub struct Job {
@@ -102,6 +108,8 @@ enum Yes {
     Clean { items: Vec<PlanItem>, permanently: bool },
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
+    /// Sends the names and versions of these packages to osv.dev.
+    Send(Arc<Inventory>),
 }
 
 impl Question {
@@ -145,6 +153,12 @@ pub struct State {
     pub put_off: usize,
     dismissals: Dismissals,
 
+    /// What the system says about its drives and its security.
+    pub health: Option<health::Report>,
+    checking: Option<Background<health::Report>>,
+    /// What osv.dev said, when it was asked.
+    pub vulnerabilities: Option<vulnerabilities::Report>,
+
     /// The other disks, once Drives was opened.
     pub drives: Option<Drives>,
     looking: Option<Background<Result<Drives>>>,
@@ -184,6 +198,9 @@ impl State {
             findings: Vec::new(),
             put_off: 0,
             dismissals: Dismissals::default(),
+            health: None,
+            checking: None,
+            vulnerabilities: None,
             drives: None,
             looking: None,
             go: None,
@@ -203,6 +220,7 @@ impl State {
             state.read_preferences();
             if state.has_index {
                 state.reload(false);
+                state.keep_health_fresh();
             }
         }
         state
@@ -253,6 +271,15 @@ impl State {
                 Some(Ok(drives)) => self.drives = Some(drives),
                 Some(Err(error)) => self.fail(Some(error)),
                 None => {}
+            }
+        }
+        if let Some(checking) = &self.checking {
+            let (report, is_done) = (checking.take(), checking.is_done());
+            if report.is_some() || is_done {
+                self.checking = None;
+                // Without an answer, one that says nothing could be checked.
+                self.health = Some(report.unwrap_or(health::Report { date: unix_now(), ..Default::default() }));
+                self.find_what_to_do();
             }
         }
         while let Some(job) = &mut self.job {
@@ -328,6 +355,11 @@ impl State {
                 self.index += 1;
                 self.look_for_drives();
             }
+            News::Answered(Ok(report)) => {
+                self.vulnerabilities = Some(report);
+                self.find_what_to_do();
+            }
+            News::Answered(Err(error)) => self.fail(Some(error)),
             News::PutBack(put_back, loaded) => {
                 match put_back {
                     Ok(put_back) => self.returned.add(put_back),
@@ -395,9 +427,11 @@ impl State {
 
     fn find_what_to_do(&mut self) {
         let Some(loaded) = &self.loaded else { return };
-        let inputs = findings::inputs(loaded, &self.preferences);
-        // The others come with their pages.
-        let can = |action: &Action| !matches!(action, Action::HealthChecks | Action::Activity);
+        let mut inputs = findings::inputs(loaded, &self.preferences);
+        inputs.health = self.health.clone();
+        inputs.vulnerabilities = self.vulnerabilities.as_ref().map_or(0, |report| report.matches.len());
+        // That one comes with its page.
+        let can = |action: &Action| *action != Action::Activity;
         (self.findings, self.put_off) = findings::shown(&inputs, &self.dismissals, unix_now(), can);
     }
 
@@ -435,9 +469,9 @@ impl State {
             }
             Action::AdminScan => self.scan_locked(),
             Action::Growth => self.go = Some(PageId::Growth),
+            Action::HealthChecks => self.go = Some(PageId::Health),
             // Not offered here.
-            Action::HealthChecks
-            | Action::Activity
+            Action::Activity
             | Action::StartApp(_)
             | Action::UnusedApps
             | Action::FullDiskAccess
@@ -533,6 +567,42 @@ impl State {
         });
     }
 
+    // MARK: Health
+
+    /// Asks the system about its drives and its security, which only reads.
+    pub fn check_health(&mut self) {
+        if self.checking.is_none() {
+            let low_space = self.preferences.low_space_threshold();
+            self.checking = Some(self.read(move || health::local(low_space, &CancelFlag::new())));
+        }
+    }
+
+    /// Whoever shows it asks for this: there's no timer.
+    pub fn keep_health_fresh(&mut self) {
+        if health_words::is_old(self.health.as_ref(), unix_now()) {
+            self.check_health();
+        }
+    }
+
+    pub fn is_checking_health(&self) -> bool {
+        self.checking.is_some()
+    }
+
+    /// Nothing is sent before a yes, and each check asks for its own.
+    pub fn ask_to_send(&mut self, packages: Arc<Inventory>) {
+        if self.job.is_none() && !packages.packages.is_empty() {
+            let (title, texts, confirm) = health_words::question(&packages);
+            let yes = Yes::Send(packages);
+            self.question = Some(Question { title, texts, confirm, is_irreversible: false, is_understood: false, yes });
+        }
+    }
+
+    /// The packages aren't the ones it was about any more.
+    pub fn forget_vulnerabilities(&mut self) {
+        self.vulnerabilities = None;
+        self.find_what_to_do();
+    }
+
     // MARK: Other drives
 
     /// Asks the system which are connected, and looks which have an index.
@@ -611,6 +681,13 @@ impl State {
         }
         match question.yes {
             Yes::Clean { items, permanently } => self.clean(items, permanently),
+            Yes::Send(packages) => {
+                let cancel = CancelFlag::new();
+                let flag = cancel.clone();
+                self.begin(Work::Read, health_words::ASKING, Some(cancel), move |_| {
+                    News::Answered(vulnerabilities::check(&packages, &flag))
+                });
+            }
             Yes::Forget { id, name } => {
                 let title = format!("Forgetting {name}");
                 self.begin(Work::Read, &title, None, move |_| {

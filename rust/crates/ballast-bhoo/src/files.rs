@@ -1,4 +1,5 @@
-//! Shows a file or folder where it is, in the system's file manager.
+//! Shows a file or folder where it is, in the system's file manager, and a
+//! page in the browser.
 
 use std::io;
 use std::path::Path;
@@ -38,6 +39,19 @@ pub fn show(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     Err(io::Error::other("No file manager answered."))
+}
+
+/// Opens an `https://` page. The same rule: never on the UI thread.
+pub fn browse(page: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    let mut command = Command::new("rundll32.exe");
+    #[cfg(windows)]
+    command.arg("url.dll,FileProtocolHandler");
+    #[cfg(not(windows))]
+    let mut command = Command::new("xdg-open");
+    let quiet = std::process::Stdio::null;
+    let status = command.arg(page).stdin(quiet()).stdout(quiet()).stderr(quiet()).status()?;
+    if status.success() { Ok(()) } else { Err(io::Error::other("No browser answered.")) }
 }
 
 /// The path as a `file://` address. Commas too are written as numbers, since

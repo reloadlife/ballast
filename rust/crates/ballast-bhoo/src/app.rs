@@ -11,6 +11,7 @@ use crate::cleanup::CleanUp;
 use crate::drives::Drives;
 use crate::explorer::Explorer;
 use crate::growth::Growth;
+use crate::health::Health;
 use crate::history::History;
 use crate::home::Home;
 use crate::state::{PageId, State, Work};
@@ -38,13 +39,14 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 6] = [
+const PAGES: [Entry; 7] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
+    Entry { id: PageId::Health, title: "Health", icon: "heart-pulse", group: "This Computer" },
 ];
 
 /// Below this the sidebar is only its icons.
@@ -59,6 +61,7 @@ pub struct App {
     growth: Growth,
     drives: Drives,
     history: History,
+    health: Health,
     modal: ModalState,
     scroll: Scroller,
     /// The keys go through the sidebar, and not only the focus.
@@ -82,6 +85,7 @@ impl App {
             growth: Growth::default(),
             drives: Drives::default(),
             history: History::default(),
+            health: Health::default(),
             modal: ModalState::default(),
             scroll: Scroller::default(),
             is_sidebar_walked: false,
@@ -99,6 +103,9 @@ impl App {
             // One may have been connected or taken out meanwhile.
             if self.page == PageId::Drives && !self.state.is_looking_for_drives() {
                 self.state.look_for_drives();
+            }
+            if matches!(self.page, PageId::Home | PageId::Health) {
+                self.state.keep_health_fresh();
             }
         }
         let mut wants_to_close = frame.close_requested() || frame.pressed_key(Key::Shortcut('q'));
@@ -140,7 +147,7 @@ impl App {
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>) {
-        for (key, entry) in ['1', '2', '3', '4', '5', '6'].into_iter().zip(&PAGES) {
+        for (key, entry) in ['1', '2', '3', '4', '5', '6', '7'].into_iter().zip(&PAGES) {
             if frame.pressed_key(Key::Shortcut(key)) {
                 self.go(frame, entry.id);
             }
@@ -154,7 +161,7 @@ impl App {
             match self.page {
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
-                PageId::Home | PageId::Growth | PageId::Drives | PageId::History => {}
+                PageId::Home | PageId::Growth | PageId::Drives | PageId::History | PageId::Health => {}
             }
         }
     }
@@ -172,7 +179,8 @@ impl App {
             PageId::Drives => self.state.look_for_drives(),
             PageId::Growth => self.growth.look_again(),
             PageId::History => self.history.look_again(),
-            PageId::Home | PageId::CleanUp | PageId::Explorer => {}
+            PageId::Home | PageId::Health => self.state.keep_health_fresh(),
+            PageId::CleanUp | PageId::Explorer => {}
         }
     }
 
@@ -181,7 +189,7 @@ impl App {
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
             PageId::Home | PageId::Explorer | PageId::Growth => false,
-            PageId::Drives | PageId::History => true,
+            PageId::Drives | PageId::History | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
             return self.welcome(frame, look, area);
@@ -193,6 +201,7 @@ impl App {
             PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
+            PageId::Health => self.health.show(frame, look, area, &mut self.state),
         }
     }
 
@@ -574,7 +583,7 @@ mod tests {
 
     use super::*;
     use crate::history::tests::{past, still};
-    use crate::{explorer, growth};
+    use crate::{explorer, growth, health};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -650,8 +659,10 @@ mod tests {
             Self::with(state, size)
         }
 
-        fn with(state: State, size: (f32, f32)) -> Self {
-            let app = App { page: PageId::CleanUp, ..App::with(state) };
+        fn with(mut state: State, size: (f32, f32)) -> Self {
+            // No test asks the system.
+            state.health = Some(health::tests::report(0));
+            let app = App { page: PageId::CleanUp, health: health::tests::still(), ..App::with(state) };
             let mut window = Self { ui: Ui::default(), app, size, time: 1., action: FrameAction::Wait };
             window.rest();
             window
@@ -709,7 +720,7 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for page in ['1', '2', '3', '4', '5', '6'] {
+            for page in ['1', '2', '3', '4', '5', '6', '7'] {
                 window.press(Key::Shortcut(page));
                 if page == '4' {
                     window.app.growth = growth::tests::still();
@@ -1209,7 +1220,7 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in ['1', '2', '3', '4', '5', '6'] {
+        for page in ['1', '2', '3', '4', '5', '6', '7'] {
             window.press(Key::Shortcut(page));
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
@@ -1240,15 +1251,89 @@ mod tests {
         window.press(Key::Tab);
         assert_eq!(window.ui.focused(), Some(TABS));
         let here = |window: &Window| (window.app.page, window.ui.focused());
-        let others = [PageId::CleanUp, PageId::Explorer, PageId::Growth, PageId::Drives, PageId::History];
+        let others =
+            [PageId::CleanUp, PageId::Explorer, PageId::Growth, PageId::Drives, PageId::History, PageId::Health];
         for (at, page) in others.into_iter().enumerate() {
             window.press(Key::Down);
             assert_eq!(here(&window), (page, Some(TABS + 1 + at as u64)));
         }
         window.press(Key::Down);
-        assert_eq!(here(&window), (PageId::History, Some(TABS + 5)), "and no further");
-        (0..6).for_each(|_| window.press(Key::Up));
+        assert_eq!(here(&window), (PageId::Health, Some(TABS + 6)), "and no further");
+        (0..7).for_each(|_| window.press(Key::Up));
         assert_eq!(here(&window), (PageId::Home, Some(TABS)));
+    }
+
+    fn on_health(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.state.health = Some(health::tests::report(1));
+        window.app.page = PageId::Health;
+        window.rest();
+        window
+    }
+
+    fn says(window: &mut Window, text: &str) -> bool {
+        let commands = window.draw(Input::default());
+        commands.iter().any(|c| matches!(c, DrawCommand::Text { text: shown, .. } if shown.contains(text)))
+    }
+
+    #[test]
+    fn nothing_about_the_packages_is_sent_before_a_yes() {
+        for size in [(1080., 1400.), (480., 1800.)] {
+            let mut window = on_health(size);
+            assert!(says(&mut window, "1 check needs attention") && says(&mut window, "300 packages found"));
+            window.click("Check Online…");
+            window.rest();
+            let question = window.app.state.question.as_ref().unwrap();
+            assert!(question.texts[0].contains("300 packages to osv.dev"));
+            assert!(window.app.state.job.is_none());
+            window.click("Cancel");
+            window.rest();
+            assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+        }
+    }
+
+    #[test]
+    fn what_would_be_sent_can_be_looked_through() {
+        let mut window = on_health((1080., 1400.));
+        assert!(!says(&mut window, "package-7"));
+        window.click("Show Packages");
+        window.rest();
+        assert!(says(&mut window, "package-7") && !says(&mut window, "package-299"), "only what can be seen");
+        window.click("Hide Packages");
+        window.rest();
+        assert!(!says(&mut window, "package-7"));
+    }
+
+    #[test]
+    fn a_known_vulnerability_has_its_page_and_shows_on_home() {
+        let mut window = on_health((1080., 1600.));
+        window.app.state.vulnerabilities = Some(health::tests::answer());
+        window.rest();
+        assert!(says(&mut window, "2 known, asked"));
+        assert!(window.find("Open the page of GHSA-1 for left-pad 1.2.3").is_some());
+        assert!(window.find("Open the page of ../other for left-pad 1.2.3").is_none(), "not a name");
+        window.app.state.take(loaded());
+        let titles: Vec<&str> = window.app.state.findings.iter().map(|f| f.title.as_str()).collect();
+        assert!(titles.contains(&"2 known vulnerabilities in your packages"), "{titles:?}");
+        assert!(titles.contains(&"Setting 0 is off"), "{titles:?}");
+        window.app.state.forget_vulnerabilities();
+        assert!(!window.app.state.findings.iter().any(|f| f.title.contains("vulnerabilities")));
+    }
+
+    #[test]
+    fn home_leads_to_health() {
+        let mut window = home((1080., 1200.));
+        window.click("Health: 4 checks passed");
+        window.rest();
+        assert_eq!(window.app.page, PageId::Health);
+        window.app.state.health = Some(health::tests::report(2));
+        window.app.state.take(loaded());
+        window.app.page = PageId::Home;
+        window.rest();
+        assert!(window.find("Health: 2 checks passed, 2 need attention").is_some());
+        window.click("Show Checks");
+        window.rest();
+        assert_eq!(window.app.page, PageId::Health);
     }
 
     #[test]

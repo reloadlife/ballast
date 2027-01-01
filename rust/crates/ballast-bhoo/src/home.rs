@@ -2,6 +2,7 @@
 
 use ballast_app::block::{self, Part, Scene};
 use ballast_app::findings;
+use ballast_app::health;
 use ballast_app::home::{self as words, SHORT_LIST};
 use ballast_app::palette::Palette;
 use ballast_core::findings::{Action, Finding, Rank};
@@ -16,6 +17,7 @@ const PAGE: u64 = 4000;
 const DISK: u64 = 4001;
 const TOGGLE: u64 = 4002;
 const BRING_BACK: u64 = 4003;
+const HEALTH: u64 = 4004;
 const LEGEND: u64 = 4010;
 
 const SECTION: f32 = 24.;
@@ -35,6 +37,7 @@ enum Clicked {
     Later(Finding),
     Toggle,
     BringBack,
+    Health,
 }
 
 #[derive(Default)]
@@ -54,6 +57,9 @@ impl Home {
                 storage(frame, look, &mut space, (status, state), shown, &mut pointed, &mut clicked);
             }
             list(frame, look, &mut space, state, shows_all, &mut clicked);
+            if checks(frame, look, &mut space, state) {
+                clicked = Some(Clicked::Health);
+            }
             if let Some(note) = state.loaded.as_ref().and_then(|loaded| words::locked_note(loaded.locked)) {
                 space.paragraph(frame, &note, TEXT, look.palette.quiet, 0.);
             }
@@ -71,6 +77,7 @@ impl Home {
             Some(Clicked::Later(finding)) => state.dismiss(&finding),
             Some(Clicked::Toggle) => self.shows_all = !self.shows_all,
             Some(Clicked::BringBack) => state.bring_back(),
+            Some(Clicked::Health) => state.act(&Action::HealthChecks),
             None => return,
         }
         frame.request_animation();
@@ -276,6 +283,35 @@ fn list(
             }
         }
     }
+}
+
+/// How the computer's own checks went, and the way to them. Whether it was
+/// clicked.
+fn checks(frame: &mut Frame<'_>, look: &Look, space: &mut Space, state: &State) -> bool {
+    let p = &look.palette;
+    let report = state.health.as_ref();
+    let verdict = health::summary(report).state;
+    let title = health::on_home(report);
+    let side = (MARK + INSET) * 2.;
+    let lines = frame.paragraph_lines(health::ON_HOME, space.0.width - INSET * 2. - side, TEXT).max(1) as f32;
+    let place = space.top(GAP * 2. + LINE * (1. + lines), SECTION);
+    let response = frame.control(HEALTH, place, &format!("Health: {title}"), ControlOptions::default());
+    ui::surface(frame, look, place);
+    if response.hovered {
+        frame.set_pointer_shape(PointerShape::Hand);
+        frame.paint_rect(place, 8., p.contour);
+    }
+    if frame.keyboard_focused(response) {
+        frame.paint_outline(place, 8., 2., p.depth[3]);
+    }
+    let mut line = Space(place).inset(INSET, GAP);
+    let mark = line.left(MARK, INSET);
+    ui::icon(frame, health::icon(verdict), mark, MARK, look.state(verdict));
+    let end = line.right(MARK, INSET);
+    ui::icon(frame, "chevron-right", end, 16., p.quiet);
+    line.paragraph(frame, &title, MEDIUM, p.text, 0.);
+    line.paragraph(frame, health::ON_HOME, TEXT, p.quiet, 0.);
+    response.clicked
 }
 
 /// One finding, and how much room its parts take.

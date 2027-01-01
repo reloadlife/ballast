@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ballast_app::cleanup::Tick;
 use ballast_app::palette::{Palette, verdict_icon};
+use ballast_core::health::State;
 use ballast_core::safety::Level;
 use bhoo::{
     CheckState, Color, ControlOptions, FontFamily, Frame, ImageFit, Key, PointerShape, Rect, Role, ScrollbarDragState,
@@ -70,6 +71,17 @@ pub fn theme(palette: &Palette<Color>) -> Theme {
 
 pub struct Look {
     pub palette: Palette<Color>,
+}
+
+impl Look {
+    /// How one of the system's checks went.
+    pub fn state(&self, state: State) -> Color {
+        match state {
+            State::Passed => self.palette.safe,
+            State::Attention => self.palette.caution,
+            State::Unavailable | State::Information => self.palette.quiet,
+        }
+    }
 }
 
 /// Space to hand out from its edges.
