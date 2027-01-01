@@ -10,6 +10,7 @@ use std::io::{BufRead, Write};
 use std::process::Stdio;
 
 use ballast_core::Result;
+use ballast_core::system::System;
 use serde_json::{Map, Value, json};
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -54,7 +55,7 @@ fn reading(
 fn tools() -> Vec<Tool> {
     let limit = json!({"type": "integer", "minimum": 1, "description": "How many to return."});
     let min_mb = json!({"type": "integer", "minimum": 0, "description": "Leave out anything smaller, in megabytes."});
-    vec![
+    let mut tools = vec![
         Tool {
             name: "disk_status",
             title: "Disk status",
@@ -189,7 +190,7 @@ fn tools() -> Vec<Tool> {
             "list_snapshots",
             "Snapshots",
             "Snapshots by Snapper, Timeshift and ZFS on Linux, restore points and shadow copies on Windows: what each is of, why it \
-                stays if it has to, and what they take where that's known. On macOS, system_data has Time Machine's. A person removes \
+                stays if it has to, and what they take where that's known. A person removes \
                 them with `ballast snapshots remove`, for good; no tool here does.",
             json!({}),
             |_| Ok(vec!["snapshots".into()]),
@@ -299,7 +300,10 @@ fn tools() -> Vec<Tool> {
             destructive: Some(false),
             command: |_| Ok(vec!["undo".into()]),
         },
-    ]
+    ];
+    // `system_data` has the Mac's.
+    tools.retain(|t| t.name != "list_snapshots" || System::CURRENT != System::Mac);
+    tools
 }
 
 fn number(arguments: &Arguments, name: &str, flag: &str) -> Line {

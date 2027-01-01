@@ -75,7 +75,7 @@ Other clients take the same command in their settings:
 | Tool | What it does |
 |---|---|
 | `disk_status`, `list_cleanable`, `folder_sizes`, `explain_path`, `what_next` | Read only: the disk, and what could go |
-| `find_folders`, `largest_files`, `space_hotspots`, `what_grew`, `find_duplicates`, `system_data`, `open_deleted_files`, `list_snapshots`, `list_disks` | Read only: where the space went |
+| `find_folders`, `largest_files`, `space_hotspots`, `what_grew`, `find_duplicates`, `system_data`, `open_deleted_files`, `list_disks` | Read only: where the space went |
 | `list_projects`, `list_worktrees`, `list_apps`, `system_load`, `check_health`, `cleanup_history`, `connected_phones` | Read only: projects, apps and the Mac itself |
 | `clean` | A preview, until called with `confirm`; then moves safe items to the Trash |
 | `put_back` | Undoes the last cleanup made this way |
