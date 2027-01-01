@@ -106,7 +106,7 @@ import Testing
 
     /// A failed launch used to keep its Process and four pipe descriptors
     /// alive for good (a handler cycle and an unbalanced group).
-    @Test func failedLaunchesReleaseTheirPipes() {
+    @Test func failedLaunchesReleaseTheirPipes() async throws {
         // Only pipes: suites running alongside open and close hundreds of
         // files, databases above all, which say nothing about this.
         func isPipe(_ descriptor: Int32) -> Bool {
@@ -124,6 +124,12 @@ import Testing
         let before = pipes()
         for _ in 0..<75 {
             autoreleasepool { _ = try? CommandRunner.runSync("/nonexistent/ballast-tool", environment: environment) }
+        }
+        // Dispatch closes them on its own threads, which the suites running
+        // alongside keep busy: a moment later is fine, a leak never ends.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while pipes() - before >= 150, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
         }
         // 300 leaked before the fix; leave room for 90 suites running alongside.
         #expect(pipes() - before < 150)
