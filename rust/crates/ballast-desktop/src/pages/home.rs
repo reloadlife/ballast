@@ -1,9 +1,8 @@
 //! Free space, what fills the disk, and what's worth doing about it.
 
 use ballast_core::findings::{Finding, Rank};
-use ballast_core::platform;
-use ballast_core::status::{self, Kind};
-use ballast_core::{format, paths};
+use ballast_core::format;
+use ballast_core::status;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement, MouseMoveEvent,
     ParentElement, PathBuilder, Pixels, Render, Role, ScrollHandle, Styled, Window, canvas, div, point, prelude::*, px,
@@ -11,8 +10,8 @@ use gpui::{
 
 use super::{Page, cleanup};
 use crate::logic::block::{self, Part, Scene};
-use crate::logic::cleanup::{Filter, View};
-use crate::logic::engine::{CAN_SCAN_AS_ADMIN, DiskId, Place};
+use crate::logic::engine::DiskId;
+use crate::logic::home::{self as words, Leads, SHORT_LIST};
 use crate::logic::{findings, welcome as first};
 use crate::state::{Ballast, Event};
 use crate::ui::{self, Button, HERO, Theme, hairline, icon, quiet, surface, tabular, theme, verdict_icon};
@@ -26,9 +25,6 @@ pub const PAGE: Page = Page {
     badge: |_| 0,
     open: |model, _, cx| AnyView::from(cx.new(|cx| Home::new(model, cx))),
 };
-
-/// Few enough to read at a glance.
-const SHORT_LIST: usize = 5;
 
 struct Home {
     model: Entity<Ballast>,
@@ -51,18 +47,13 @@ impl Home {
     }
 
     fn open_part(&self, part: Part, cx: &mut Context<Self>) {
-        self.model.update(cx, |model, cx| match part {
-            Part::Kind(Kind::YourFiles) => {
-                model.explore(DiskId::Startup, Place::Path(paths::home().to_owned()), cx);
-            }
-            Part::Kind(Kind::Caches | Kind::BuildFiles) => {
-                model.view = View { filter: Filter::Ready, ..View::default() };
+        self.model.update(cx, |model, cx| match words::leads(part) {
+            Leads::ToFolder(place) => model.explore(DiskId::Startup, place, cx),
+            Leads::ToReady => {
+                model.view = words::ready();
+                model.close_report(cx);
                 cx.emit(Event::Go(cleanup::PAGE.id));
             }
-            Part::Trash => {
-                model.explore(DiskId::Startup, Place::Path(ballast_core::trash::home()), cx);
-            }
-            Part::Kind(_) | Part::Free => model.explore(DiskId::Startup, Place::Top, cx),
         });
     }
 
@@ -71,10 +62,8 @@ impl Home {
         let Some(status) = model.status() else { return div() };
         let trash = model.loaded.as_ref().map_or(0, |l| l.trash);
         let parts = block::parts(&status.segments, trash);
-        let (free, total, used) = (status.free_bytes, status.total_bytes, status.used());
+        let (free, name, used) = (status.free_bytes, words::free_on(status), words::used(status));
         let is_low = model.preferences.low_space_alert && free < model.preferences.low_space_threshold();
-        // Without a name of its own it's "This computer".
-        let name = status.volume_name.replacen("This", "this", 1);
         let t = theme(cx);
         let legend = parts.iter().map(|(part, bytes)| self.legend_row(*part, *bytes, cx)).collect::<Vec<_>>();
         let figures = div()
@@ -91,8 +80,8 @@ impl Home {
                     .when(is_low, |this| this.text_color(t.hazard))
                     .child(format::bytes(free)),
             )
-            .child(div().font_weight(FontWeight::MEDIUM).child(format!("free on {name}")))
-            .child(tabular(quiet(format!("{} of {} used", format::bytes(used), format::bytes(total)), cx)))
+            .child(div().font_weight(FontWeight::MEDIUM).child(name))
+            .child(tabular(quiet(used, cx)))
             .child(div().mt_4().flex().flex_col().children(legend));
         let drawn = DiskBlock { parts, free, lifted: self.pointed, home: cx.entity() };
         div()
@@ -132,15 +121,13 @@ impl Home {
     fn findings(&self, is_wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
         if model.loaded.is_none() {
-            let text = if model.is_loading { "Looking for what can go…" } else { "What can go isn't known yet." };
-            return div().child(surface(cx).p_4().child(quiet(text, cx)));
+            return div().child(surface(cx).p_4().child(quiet(words::not_yet(model.is_loading), cx)));
         }
         let is_busy = model.job.is_some();
         let (open, hidden) = (model.findings.clone(), model.put_off);
         let count = if self.shows_all { open.len() } else { open.len().min(SHORT_LIST) };
         let list = if open.is_empty() {
-            let text = format!("{} has room, and there's nothing worth cleaning.", platform::volume_name());
-            surface(cx).child(ui::empty("circle-check", "Nothing to do", &text, None, cx))
+            surface(cx).child(ui::empty("circle-check", words::NOTHING, &words::nothing_note(), None, cx))
         } else {
             let mut list = surface(cx).px_4();
             for (i, finding) in open.iter().take(count).enumerate() {
@@ -158,15 +145,17 @@ impl Home {
                     .flex()
                     .gap_3()
                     .when(more, |this| {
-                        let label =
-                            if self.shows_all { "Show Fewer".to_owned() } else { format!("Show All {}", open.len()) };
+                        let label = words::toggle(self.shows_all, open.len());
                         this.child(Button::new("show-all", label).link().on_click(cx.listener(|this, _, _, cx| {
                             this.shows_all = !this.shows_all;
                             cx.notify();
                         })))
                     })
                     .when(hidden > 0, |this| {
-                        this.child(quiet(format!("{hidden} put off with Not Now, for up to 30 days."), cx).px_1())
+                        let bring_back = Button::new("bring-back", words::bring_back(hidden)).link();
+                        this.child(bring_back.hint(words::BRING_BACK_HINT).on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, Ballast::bring_back);
+                        })))
                     }),
             )
         })
@@ -188,7 +177,7 @@ impl Home {
         };
         let (id, action) = (finding.id(), finding.action.clone());
         let act = Button::new(gpui::ElementId::Name(id.clone().into()), findings::button(&action).unwrap_or_default())
-            .disabled(is_busy)
+            .disabled(is_busy && findings::needs_idle_disk(&action))
             .on_click(cx.listener(move |this, _, _, cx| this.model.update(cx, |model, cx| model.act(&action, cx))));
         let act = if is_first { act.primary() } else { act };
         let text = div()
@@ -209,7 +198,7 @@ impl Home {
             this.child(
                 Button::new(gpui::ElementId::Name(format!("{id}-later").into()), "Not Now")
                     .icon_only("x")
-                    .hint("Not now: hides this for 30 days, or until it gets worse")
+                    .hint(words::LATER_HINT)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |model, cx| model.dismiss(&finding, cx));
                     })),
@@ -223,17 +212,8 @@ impl Home {
     }
 
     fn locked_note(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let locked = self.model.read(cx).loaded.as_ref()?.locked;
-        (locked > 0 && !CAN_SCAN_AS_ADMIN).then(|| {
-            quiet(
-                format!(
-                    "{} belong to the system or another account and couldn't be measured. Their space is in System and other.",
-                    crate::logic::text::plural(locked, "folder")
-                ),
-                cx,
-            )
-            .px_1()
-        })
+        let note = words::locked_note(self.model.read(cx).loaded.as_ref()?.locked)?;
+        Some(quiet(note, cx).px_1())
     }
 }
 

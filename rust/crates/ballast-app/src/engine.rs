@@ -3,6 +3,8 @@
 //! needs and lets go of it, so nothing holds the index between two clicks,
 //! and reads the settings itself, so a folder protected a moment ago is.
 
+use std::sync::Arc;
+
 use ballast_core::apps::Inventory;
 use ballast_core::catalog::{Catalog, CleanAction};
 use ballast_core::cleaner::{Cleaner, Outcome, PlanItem};
@@ -54,6 +56,18 @@ pub struct Loaded {
     pub inputs: Inputs,
     /// Folders the last scan couldn't read, which another account owns.
     pub locked: usize,
+}
+
+/// Free space again: one system call, for when the window comes back. Whether
+/// it's worth drawing: small changes happen all the time.
+pub fn refresh_free_space(loaded: &mut Arc<Loaded>) -> bool {
+    let Some(capacity) = status::capacity() else { return false };
+    let is_worth_it = (loaded.status.free_bytes - capacity.free).abs() > 50_000_000;
+    if is_worth_it {
+        let loaded = Arc::make_mut(loaded);
+        loaded.status = loaded.status.clone().updated(&capacity);
+    }
+    is_worth_it
 }
 
 pub fn has_index() -> bool {

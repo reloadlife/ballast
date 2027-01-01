@@ -19,6 +19,9 @@ pub struct Options {
     /// Show hidden ones too
     #[arg(long)]
     all: bool,
+    /// Stop hiding what --not-now hid; for you, at a terminal
+    #[arg(long, conflicts_with = "not_now")]
+    bring_back: bool,
 }
 
 #[derive(Serialize)]
@@ -79,9 +82,12 @@ fn command(action: &Action) -> Option<String> {
 }
 
 pub fn run(options: &Options, output: &Output) -> Result<()> {
-    if options.not_now.is_some() {
+    if options.not_now.is_some() || options.bring_back {
         person::required()?;
         platform::check_account()?;
+    }
+    if options.bring_back {
+        Dismissals::clear()?;
     }
     let session = Session::new()?;
     let low_space = session.preferences.low_space_threshold();
@@ -132,7 +138,7 @@ pub fn run(options: &Options, output: &Output) -> Result<()> {
             println!("Nothing needs doing.");
         }
         if a.hidden > 0 {
-            println!("{} hidden with --not-now; --all shows them.", a.hidden);
+            println!("{} hidden with --not-now; --all shows them, --bring-back stops hiding them.", a.hidden);
         }
         if !a.scanned {
             println!("The disk hasn't been scanned, so space isn't looked at. Run `ballast scan`.");

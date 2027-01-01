@@ -3,14 +3,32 @@
 
 use ballast_core::findings::{self, Action, Dismissals, Finding, Inputs, Kind};
 
-use super::engine::CAN_SCAN_AS_ADMIN;
+use ballast_core::preferences::Preferences;
+
+use super::engine::{CAN_SCAN_AS_ADMIN, Loaded};
 use super::text::TRASH;
 
+/// What the findings are worked out from, but for the health of the computer,
+/// which has to be asked for.
+pub fn inputs(loaded: &Loaded, preferences: &Preferences) -> Inputs {
+    Inputs {
+        free: loaded.status.free_bytes,
+        total: loaded.status.total_bytes,
+        low_space: if preferences.low_space_alert { preferences.low_space_threshold() } else { 0 },
+        ..loaded.inputs.clone()
+    }
+}
+
 /// The findings with something to do here, most pressing first, and how many
-/// of them were put off.
-pub fn shown(inputs: &Inputs, dismissals: &Dismissals, now: i64) -> (Vec<Finding>, usize) {
+/// of them were put off. `can` says which actions the app has a place for.
+pub fn shown(
+    inputs: &Inputs,
+    dismissals: &Dismissals,
+    now: i64,
+    can: impl Fn(&Action) -> bool,
+) -> (Vec<Finding>, usize) {
     let mut all = findings::all(inputs);
-    all.retain(|f| button(&f.action).is_some());
+    all.retain(|f| button(&f.action).is_some() && can(&f.action));
     let count = all.len();
     all.retain(|f| !dismissals.hides(f, now));
     let hidden = count - all.len();
@@ -35,6 +53,12 @@ pub fn button(action: &Action) -> Option<String> {
         | Action::FullDiskAccess
         | Action::RescanLocked => return None,
     })
+}
+
+/// Whether it has to wait while something else is going on. The rest only
+/// opens a page.
+pub fn needs_idle_disk(action: &Action) -> bool {
+    matches!(action, Action::EmptyTrash | Action::Installers | Action::AdminScan)
 }
 
 /// What stands for a finding without a verdict.
@@ -67,9 +91,11 @@ mod tests {
         let mut inputs = inputs();
         (inputs.ready, inputs.ready_count, inputs.trash) = (Reclaim::exactly(3 * GB), 2, 4 * GB);
         inputs.unused_apps = findings::Pile { count: 3, bytes: 9 * GB };
-        let (shown, hidden) = shown(&inputs, &Dismissals::default(), 0);
+        let (shown, hidden) = shown(&inputs, &Dismissals::default(), 0, |_| true);
         assert_eq!(shown.iter().map(|f| f.kind).collect::<Vec<_>>(), [Kind::Ready, Kind::Trash]);
         assert_eq!(hidden, 0);
+        let (shown, hidden) = super::shown(&inputs, &Dismissals::default(), 0, |a| *a != Action::EmptyTrash);
+        assert_eq!((shown.len(), hidden), (1, 0), "an app without a place for it says nothing");
     }
 
     #[test]
@@ -78,8 +104,8 @@ mod tests {
         inputs.trash = 4 * GB;
         let mut dismissals = Dismissals::default();
         dismissals.dismiss(&findings::all(&inputs)[0], 0);
-        assert_eq!(shown(&inputs, &dismissals, 86_400).1, 1);
+        assert_eq!(shown(&inputs, &dismissals, 86_400, |_| true).1, 1);
         inputs.trash = 6 * GB;
-        assert_eq!(shown(&inputs, &dismissals, 86_400).0.len(), 1, "clearly worse");
+        assert_eq!(shown(&inputs, &dismissals, 86_400, |_| true).0.len(), 1, "clearly worse");
     }
 }

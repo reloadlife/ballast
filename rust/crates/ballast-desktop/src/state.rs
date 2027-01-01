@@ -16,11 +16,12 @@ use ballast_core::{Error, Result, platform};
 use futures_channel::mpsc;
 use gpui::{Context, EventEmitter, Task};
 
-use crate::logic::cleanup::{Filter, View, can_tick};
+use crate::logic::cleanup::{View, can_tick};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use crate::logic::findings;
 use crate::logic::history::Returned;
+use crate::logic::home;
 use crate::logic::plan::Plan;
 pub use crate::logic::progress::Progress;
 use crate::logic::saved::Saved;
@@ -365,14 +366,9 @@ impl Ballast {
         .detach();
     }
 
-    /// Free space again: one system call, when the window comes back.
     pub fn refresh_free_space(&mut self, cx: &mut Context<Self>) {
         let (Some(loaded), None) = (&mut self.loaded, &self.job) else { return };
-        let Some(capacity) = ballast_core::status::capacity() else { return };
-        // Small changes happen all the time and aren't worth a redraw.
-        if (loaded.status.free_bytes - capacity.free).abs() > 50_000_000 {
-            let loaded = Arc::make_mut(loaded);
-            loaded.status = loaded.status.clone().updated(&capacity);
+        if engine::refresh_free_space(loaded) {
             self.find_what_to_do();
             cx.notify();
         }
@@ -380,12 +376,10 @@ impl Ballast {
 
     fn find_what_to_do(&mut self) {
         let Some(loaded) = &self.loaded else { return };
-        let mut inputs = loaded.inputs.clone();
-        (inputs.free, inputs.total) = (loaded.status.free_bytes, loaded.status.total_bytes);
-        inputs.low_space = if self.preferences.low_space_alert { self.preferences.low_space_threshold() } else { 0 };
+        let mut inputs = findings::inputs(loaded, &self.preferences);
         inputs.health = self.health.as_deref().cloned();
         inputs.vulnerabilities = self.vulnerabilities;
-        (self.findings, self.put_off) = findings::shown(&inputs, &Dismissals::load(), unix_now());
+        (self.findings, self.put_off) = findings::shown(&inputs, &Dismissals::load(), unix_now(), |_| true);
     }
 
     /// Asks the system about its drives and its security, in the background.
@@ -411,12 +405,14 @@ impl Ballast {
     pub fn act(&mut self, action: &Action, cx: &mut Context<Self>) {
         match action {
             Action::ReviewReady => {
-                self.view = View { filter: Filter::Ready, ..View::default() };
+                self.view = home::ready();
+                self.close_report(cx);
                 self.tick_safe(cx);
                 cx.emit(Event::Go(cleanup::PAGE.id));
             }
             Action::ReviewWaiting => {
-                self.view = View { filter: Filter::QuitFirst, ..View::default() };
+                self.view = home::waiting();
+                self.close_report(cx);
                 cx.emit(Event::Go(cleanup::PAGE.id));
             }
             Action::EmptyTrash => self.ask_to_empty_trash(cx),
@@ -492,6 +488,15 @@ impl Ballast {
 
     pub fn dismiss(&mut self, finding: &Finding, cx: &mut Context<Self>) {
         if let Err(error) = Dismissals::save(finding, unix_now()) {
+            self.error = Some(format!("This couldn't be saved: {error}"));
+        }
+        self.find_what_to_do();
+        cx.notify();
+    }
+
+    /// Everything put off with Not Now shows again.
+    pub fn bring_back(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = Dismissals::clear() {
             self.error = Some(format!("This couldn't be saved: {error}"));
         }
         self.find_what_to_do();
