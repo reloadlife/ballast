@@ -10,6 +10,7 @@ mod assets;
 mod cleanup;
 mod explorer;
 mod files;
+mod history;
 mod state;
 mod ui;
 

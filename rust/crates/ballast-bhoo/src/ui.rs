@@ -1,5 +1,7 @@
 //! What the pages draw with: Ballast's look on Libbhoo's parts.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use ballast_app::cleanup::Tick;
 use ballast_app::palette::{Palette, verdict_icon};
 use ballast_core::safety::Level;
@@ -138,6 +140,32 @@ pub fn icon(frame: &mut Frame<'_>, name: &str, place: Rect, size: f32, color: Co
 pub fn text(frame: &mut Frame<'_>, place: Rect, text: &str, style: TextStyle, color: Color) {
     let shown = frame.shortened_text(text, place.width, style);
     frame.styled_text(place, &shown, color, style);
+}
+
+/// Both ends of a path say what it is.
+pub fn shortened_in_the_middle(frame: &Frame<'_>, text: &str, width: f32, style: TextStyle) -> String {
+    if frame.text_width(text, style) <= width {
+        return text.to_owned();
+    }
+    let letters: Vec<char> = text.chars().collect();
+    let keep = |count: usize| -> String {
+        let (start, end) = (count.div_ceil(2), count / 2);
+        letters[..start].iter().chain(['…'].iter()).chain(&letters[letters.len() - end..]).collect()
+    };
+    let (mut fits, mut too_many) = (0, letters.len());
+    while too_many - fits > 1 {
+        let middle = (fits + too_many) / 2;
+        if frame.text_width(&keep(middle), style) <= width { fits = middle } else { too_many = middle }
+    }
+    keep(fits)
+}
+
+/// The same for a thing wherever its row is: what's under the pointer can
+/// move between a press and its release.
+pub fn id_of(what: &str, part: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (what, part).hash(&mut hasher);
+    hasher.finish()
 }
 
 #[derive(Clone, Copy, Default)]

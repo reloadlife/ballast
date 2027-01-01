@@ -14,6 +14,7 @@ pub mod editing;
 pub mod engine;
 pub mod explorer;
 pub mod findings;
+pub mod history;
 pub mod palette;
 pub mod performance;
 pub mod phone;
