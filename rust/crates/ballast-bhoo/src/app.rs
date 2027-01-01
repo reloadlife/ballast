@@ -5,10 +5,13 @@ use ballast_app::engine::DiskId;
 use ballast_app::welcome;
 use ballast_core::{dates, format, status};
 use bhoo::window::FrameAction;
-use bhoo::{Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShape, Rect, Role, TextStyle, Waker};
+use bhoo::{
+    Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShape, Rect, Response, Role, TextStyle, Waker,
+};
 
 use crate::cleanup::CleanUp;
 use crate::drives::Drives;
+use crate::duplicates::Duplicates;
 use crate::explorer::Explorer;
 use crate::growth::Growth;
 use crate::health::Health;
@@ -41,11 +44,12 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 8] = [
+const PAGES: [Entry; 9] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
+    Entry { id: PageId::Duplicates, title: "Duplicates", icon: "copy-check", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
@@ -67,6 +71,7 @@ pub struct App {
     cleanup: CleanUp,
     explorer: Explorer,
     growth: Growth,
+    duplicates: Duplicates,
     drives: Drives,
     history: History,
     performance: Performance,
@@ -96,6 +101,7 @@ impl App {
             cleanup: CleanUp::default(),
             explorer: Explorer::default(),
             growth: Growth::default(),
+            duplicates: Duplicates::default(),
             drives: Drives::default(),
             history: History::default(),
             performance: Performance::default(),
@@ -166,7 +172,7 @@ impl App {
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>) {
-        for (key, entry) in ('1'..='8').zip(&PAGES) {
+        for (key, entry) in ('1'..='9').zip(&PAGES) {
             if frame.pressed_key(Key::Shortcut(key)) {
                 self.go(frame, entry.id);
             }
@@ -201,7 +207,7 @@ impl App {
             PageId::Growth => self.growth.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::Health => self.state.keep_health_fresh(),
-            PageId::CleanUp | PageId::Explorer | PageId::Performance => {}
+            PageId::CleanUp | PageId::Explorer | PageId::Duplicates | PageId::Performance => {}
         }
     }
 
@@ -209,7 +215,7 @@ impl App {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
-            PageId::Home | PageId::Explorer | PageId::Growth => false,
+            PageId::Home | PageId::Explorer | PageId::Growth | PageId::Duplicates => false,
             PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
@@ -220,6 +226,7 @@ impl App {
             PageId::CleanUp => self.cleanup.show(frame, look, area, &mut self.state),
             PageId::Explorer => self.explorer.show(frame, look, area, &mut self.state),
             PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
+            PageId::Duplicates => self.duplicates.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
@@ -241,6 +248,7 @@ impl App {
         if most > 0. {
             frame.scroll_viewport(SIDE, list, &mut self.side, most);
         }
+        let mut names = Vec::new();
         frame.within(list, |frame| {
             let all = Rect { y: list.y - self.side, height: f32::MAX, ..list };
             let (mut space, mut group) = (Space(all).inset(8., 12.), "");
@@ -254,7 +262,7 @@ impl App {
                     }
                 }
                 let place = space.top(ROW - 1., 1.);
-                self.page_row(frame, look, i, place, is_narrow);
+                names.push((self.page_row(frame, look, i, place, is_narrow), entry.title));
                 if entry.id == self.page && std::mem::take(&mut self.is_row_wanted) {
                     let (over, under) = (list.y + 12. - place.y, place.y + ROW + 12. - list.y - list.height);
                     let by = if over > 0. { -over } else { under.max(0.) };
@@ -265,6 +273,10 @@ impl App {
                 }
             }
         });
+        // Out of the list, which has no room for them.
+        for (response, name) in names.into_iter().filter(|_| is_narrow) {
+            frame.tooltip(response.id ^ (1 << 40), response, name);
+        }
     }
 
     /// Up and Down from the open page's row. Before the rows are drawn: the
@@ -285,7 +297,7 @@ impl App {
         }
     }
 
-    fn page_row(&mut self, frame: &mut Frame<'_>, look: &Look, at: usize, place: Rect, is_narrow: bool) {
+    fn page_row(&mut self, frame: &mut Frame<'_>, look: &Look, at: usize, place: Rect, is_narrow: bool) -> Response {
         let p = &look.palette;
         let (entry, id) = (&PAGES[at], TABS + at as u64);
         let is_current = entry.id == self.page;
@@ -312,7 +324,6 @@ impl App {
                 let dot = Rect { x: place.x + place.width - 15., y: place.y + 5., width: 8., height: 8. };
                 frame.paint_rect(dot, 4., p.accent);
             }
-            frame.tooltip(id ^ (1 << 40), response, entry.title);
         } else {
             let mut line = Space(place).inset(12., 0.);
             let left = line.left(17., GAP);
@@ -333,6 +344,7 @@ impl App {
         if is_current {
             self.is_sidebar_walked = is_walked;
         }
+        response
     }
 
     /// The scan that's running, or how old the figures are and a way to renew
@@ -626,12 +638,14 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{explorer, growth, health, performance};
+    use crate::{duplicates, explorer, growth, health, performance};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
     use ballast_app::palette::Palette;
+    use ballast_app::text::TRASH;
     use ballast_core::artifacts::ArtifactKind;
     use ballast_core::catalog::{Category, CleanAction, Found, Target};
     use ballast_core::cleaner::{Outcome, PlanItem};
@@ -767,21 +781,20 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for page in '1'..='8' {
-                window.press(Key::Shortcut(page));
-                if page == '4' {
-                    window.app.growth = growth::tests::still();
-                }
-                if page == '5' {
-                    window.app.state.drives = Some(other_drives());
-                }
-                if page == '6' {
-                    window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
-                    window.rest();
-                    window.click("Show Items");
-                }
-                if page == '7' {
-                    window.app.performance = performance::tests::still();
+            for (key, entry) in ('1'..='9').zip(&PAGES) {
+                window.press(Key::Shortcut(key));
+                assert!(window.app.page == entry.id);
+                match entry.id {
+                    PageId::Growth => window.app.growth = growth::tests::still(),
+                    PageId::Duplicates => window.app.state.copies = Some(Copies::new(duplicates::tests::found(40))),
+                    PageId::Drives => window.app.state.drives = Some(other_drives()),
+                    PageId::History => {
+                        window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
+                        window.rest();
+                        window.click("Show Items");
+                    }
+                    PageId::Performance => window.app.performance = performance::tests::still(),
+                    _ => {}
                 }
                 window.rest();
                 for node in window.ui.semantics() {
@@ -1197,7 +1210,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('6'));
+        window.press(Key::Shortcut('7'));
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
@@ -1270,13 +1283,14 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in '1'..='8' {
+        for page in '1'..='9' {
             window.press(Key::Shortcut(page));
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
             window.app.history = still(vec![past("a", 3, (3, 2))]);
             window.app.state.explore = None;
             window.app.state.drives = Some(other_drives());
+            window.app.state.copies = Some(Copies::new(duplicates::tests::found(40)));
             for _ in 0..60 {
                 window.draw(Input::default());
             }
@@ -1332,12 +1346,130 @@ mod tests {
             window.find(name).filter(|row| row.height >= ROW - 1. && row.y + row.height <= limit)
         };
         assert!(row(&window, "Home").is_some() && row(&window, "Health").is_none(), "there isn't room for all");
-        window.press(Key::Shortcut('8'));
+        window.press(Key::Shortcut('9'));
         window.rest();
         assert!(row(&window, "Health").is_some(), "{:?}", window.find("Health"));
         window.press(Key::Shortcut('1'));
         window.rest();
         assert!(row(&window, "Home").is_some());
+    }
+
+    fn on_duplicates(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.state.copies = Some(Copies::new(duplicates::tests::found(3)));
+        window.app.page = PageId::Duplicates;
+        window.rest();
+        window
+    }
+
+    fn going(window: &Window) -> Vec<String> {
+        let plan = window.app.state.copies.as_ref().unwrap().plan();
+        plan.into_iter().flat_map(|planned| planned.remove).map(|(path, _)| path).collect()
+    }
+
+    #[test]
+    fn a_copy_goes_only_when_it_is_ticked_and_another_stays() {
+        for size in [(1080., 1200.), (480., 1600.)] {
+            let mut window = on_duplicates(size);
+            assert!(says(&mut window, "3 sets of copies, 10 MB to gain") && says(&mut window, "Nothing ticked"));
+            // The one that stays has no box, and neither has what's in the Trash.
+            assert!(window.find("Remove /h/0/a/film.mov").is_none());
+            assert!(window.find("Remove /h/0/.Trash/film.mov").is_none());
+            window.click("Tick All Other Copies");
+            window.rest();
+            // In the last group a person has to say which stays.
+            assert_eq!(going(&window).len(), 2);
+            assert!(says(&mut window, "2 copies, 10 MB") && says(&mut window, "Pick the one that stays"));
+            window.click("Untick All");
+            window.click("All other copies of film.mov");
+            window.rest();
+            assert_eq!(going(&window).len(), 1);
+            // Keeping the one that was to go takes it off.
+            window.click("Keep This One");
+            window.rest();
+            assert!(going(&window).is_empty());
+            assert!(window.find("Remove /h/0/a/film.mov").is_some());
+        }
+    }
+
+    #[test]
+    fn the_keyboard_does_the_same_with_the_copies() {
+        let mut window = on_duplicates((1080., 900.));
+        // The first group, the copy that stays, and another.
+        for _ in 0..3 {
+            window.press(Key::Down);
+        }
+        window.press(Key::Space);
+        assert_eq!(going(&window).len(), 1);
+        window.press(Key::Character('k'));
+        assert!(going(&window).is_empty() && window.find("Remove /h/0/a/film.mov").is_some());
+        window.press(Key::Enter);
+        window.rest();
+        assert_eq!(window.app.page, PageId::Explorer);
+    }
+
+    #[test]
+    fn copies_are_only_moved_after_a_yes_and_leave_the_list_then() {
+        let mut window = on_duplicates((1080., 900.));
+        window.click("Tick All Other Copies");
+        let label = format!("Move to {TRASH}…");
+        window.click(&label);
+        for _ in 0..400 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            window.draw(Input::default());
+            if window.app.state.question.is_some() {
+                break;
+            }
+        }
+        window.rest();
+        let title = window.app.state.question.as_ref().unwrap().title.clone();
+        assert_eq!(title, format!("Move 2 copies to the {TRASH}?"));
+        window.click("Cancel");
+        window.rest();
+        assert!(window.app.state.job.is_none() && going(&window).len() == 2);
+
+        let outcome = |path: &str, error: Option<String>| {
+            let item = suggestion(path, Category::Caches, 1, Safety::safe("")).item;
+            Outcome { item, error, note: None, moves: Vec::new() }
+        };
+        let gone = going(&window);
+        let outcomes = vec![outcome(&gone[0], None), outcome(&gone[1], Some("It changed".into()))];
+        let report = CleanReport { outcomes, record: None, problem: None, freed: 0 };
+        window.app.state.copies.as_mut().unwrap().took(&report);
+        window.rest();
+        let left = &window.app.state.copies.as_ref().unwrap().report.groups;
+        assert_eq!(left.iter().map(|group| group.copies.len()).collect::<Vec<_>>(), [2, 3, 3]);
+        assert!(going(&window).is_empty());
+    }
+
+    #[test]
+    fn what_was_ticked_while_the_copies_were_checked_is_not_asked_about() {
+        let mut window = on_duplicates((1080., 900.));
+        window.click("All other copies of film.mov");
+        window.app.state.check_copies();
+        window.app.state.copies = Some(Copies::new(duplicates::tests::found(3)));
+        for _ in 0..400 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            window.draw(Input::default());
+            if window.app.state.job.is_none() {
+                break;
+            }
+        }
+        assert!(window.app.state.job.is_none() && window.app.state.question.is_none());
+    }
+
+    #[test]
+    fn nothing_is_compared_before_someone_asks() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = Window::new(size);
+            window.press(Key::Shortcut('5'));
+            window.rest();
+            assert!(window.app.state.job.is_none() && window.find("Compare Large Files").is_some());
+            window.app.state.copies = Some(Copies::new(duplicates::tests::found(0)));
+            window.rest();
+            let again = window.find("Compare Again").unwrap();
+            assert!(says(&mut window, "No copies left over") && again.y + again.height <= size.1, "{again:?}");
+        }
     }
 
     fn on_performance(size: (f32, f32)) -> Window {
@@ -1437,6 +1569,24 @@ mod tests {
     fn says(window: &mut Window, text: &str) -> bool {
         let commands = window.draw(Input::default());
         commands.iter().any(|c| matches!(c, DrawCommand::Text { text: shown, .. } if shown.contains(text)))
+    }
+
+    #[test]
+    fn the_names_beside_a_narrow_sidebar_are_all_there() {
+        let mut window = Window::new((480., 420.));
+        window.press(Key::Shortcut('8'));
+        window.press(Key::Tab);
+        window.press(Key::Tab);
+        window.rest();
+        let commands = window.draw(Input::default());
+        let size = |c: &DrawCommand| match c {
+            DrawCommand::Text { text, bounds, style, .. } if text.as_ref() == "Performance" && style.size == 12. => {
+                Some(bounds.width)
+            }
+            _ => None,
+        };
+        let width = commands.iter().find_map(size).expect("the page's name");
+        assert!(width > 70., "{width}");
     }
 
     #[test]
