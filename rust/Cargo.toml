@@ -5,7 +5,7 @@ members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-ffi", "c
 default-members = ["crates/ballast-core", "crates/ballast-cli", "crates/ballast-ffi"]
 
 [workspace.package]
-version = "0.20.1"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.89"
 license = "AGPL-3.0-only"

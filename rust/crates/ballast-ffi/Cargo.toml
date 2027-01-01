@@ -15,6 +15,7 @@ crate-type = ["staticlib", "rlib"]
 workspace = true
 
 [dependencies]
+ballast-cli = { path = "../ballast-cli" }
 ballast-core = { path = "../ballast-core" }
 rusqlite = "0.41"
 serde = { version = "1", features = ["derive"] }

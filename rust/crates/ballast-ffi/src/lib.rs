@@ -3,6 +3,7 @@
 
 mod boundary;
 mod clean;
+mod command;
 mod job;
 mod read;
 mod rules;
@@ -10,6 +11,7 @@ mod scan;
 
 pub use boundary::{Code, ballast_string_free};
 pub use clean::{BallastCleaning, BallastVerdict, ballast_clean, ballast_put_back, ballast_verdict_set};
+pub use command::{BallastOpinion, ballast_command_line, command_line};
 pub use job::{
     BallastCancel, BallastJob, BallastProgress, ballast_cancel_free, ballast_cancel_new, ballast_cancel_set,
 };

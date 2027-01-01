@@ -42,7 +42,10 @@ impl PlanItem {
     pub fn assess(name: &str, path: &str, bytes: i64, action: CleanAction, rules: &Rules) -> Self {
         let info = std::fs::symlink_metadata(paths::native(path));
         let is_directory = !matches!(action, CleanAction::Vacuum { .. }) && info.map_or(true, |m| m.is_dir());
-        let safety = Self::verdict(path, &action, is_directory, rules);
+        let mut safety = Self::verdict(path, &action, is_directory, rules);
+        if let Some(other) = rules.other_opinion(path, &action) {
+            safety = safety.stricter(other);
+        }
         let reclaim = Reclaim::unmeasured(bytes, &action);
         let included = safety.level == Level::Safe;
         Self { name: name.to_owned(), path: path.to_owned(), bytes, action, is_directory, safety, included, reclaim }

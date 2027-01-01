@@ -3,6 +3,11 @@ import Foundation
 
 let arguments = CommandLine.arguments
 
+// For people and agents: `Ballast status`, `duplicates`, `clean`, `mcp`…
+if RustEngine.CommandLine.takes(arguments) {
+    exit(RustEngine.CommandLine.main())
+}
+
 // The same binary doubles as the privileged scanner: AdminScan relaunches it
 // as root with `--admin-scan <output> <paths…>`.
 if arguments.count >= 3, arguments[1] == AdminScan.flag {
@@ -36,7 +41,7 @@ if arguments.count == 3, arguments[1] == "--index" {
     }
 }
 
-// For people and agents: `Ballast status`, `list`, `clean`, `mcp`…
+// The Swift engine's commands, while part of the Rust one is turned off.
 if arguments.count >= 2, AgentCommands.names.contains(arguments[1]) {
     exit(AgentCommands.main(Array(arguments.dropFirst())))
 }

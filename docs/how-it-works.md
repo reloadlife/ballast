@@ -28,7 +28,7 @@ Ballast updates itself with [Sparkle](https://sparkle-project.org). The second t
 
 ## Command line
 
-The app binary doubles as a CLI. To call it `ballast`:
+The app is also the `ballast` command, with the same commands as on Linux and Windows. To call it by that name:
 
 ```sh
 sudo ln -s /Applications/Ballast.app/Contents/MacOS/Ballast /usr/local/bin/ballast
@@ -45,7 +45,18 @@ ballast undo                       # put back the last cleanup made here
 ballast scan                       # bring the index up to date
 ```
 
-Add `--json` for output a program can read. `clean` takes less than the app does: only what `list` shows as safe, checked again right before it moves, and only to the Trash. What needs a look first, an app quit, a tool's own command (`docker system prune`) or a permanent delete is listed with the reason and stays in the app. So the space comes back when you empty the Trash. Cleanups made here are in Cleanup History too.
+The app's other pages are commands too. `ballast help` lists all of them, and `ballast help <command>` explains one:
+
+| To | Commands |
+|---|---|
+| Find what takes space | `next`, `overview`, `search`, `large`, `hotspots`, `grew`, `duplicates`, `system-data`, `open-deleted`, `disks`, `export` |
+| Look after apps and projects | `apps`, `uninstall`, `installers`, `media`, `projects`, `worktrees`, `brew`, `phone` |
+| See how the Mac is doing | `monitor`, `top`, `alerts`, `sensors`, `fans`, `health` |
+| Set it up, and look back | `settings`, `auto-clean`, `history`, `put-back` |
+
+Add `--json` for output a program can read. `clean` with paths or `--safe` takes only what `list` shows as safe, checked again right before it moves, and only to the Trash, so the space comes back when you empty it. What needs a look first, an app quit, a tool's own command (`docker system prune`) or a permanent delete is listed with the reason. A person at a terminal can go through those with `clean --review`; an AI agent can't, nor can it change settings or uninstall anything. Cleanups made here are in Cleanup History too.
+
+It's the app's own program, so there's nothing else to install or update, and both engines check every path here as well.
 
 ### AI agents (MCP)
 
@@ -63,12 +74,14 @@ Other clients take the same command in their settings:
 
 | Tool | What it does |
 |---|---|
-| `disk_status`, `list_cleanable`, `folder_sizes`, `explain_path` | Read only |
+| `disk_status`, `list_cleanable`, `folder_sizes`, `explain_path`, `what_next` | Read only: the disk, and what could go |
+| `find_folders`, `largest_files`, `space_hotspots`, `what_grew`, `find_duplicates`, `system_data`, `open_deleted_files`, `list_snapshots`, `list_disks` | Read only: where the space went |
+| `list_projects`, `list_worktrees`, `list_apps`, `system_load`, `check_health`, `cleanup_history`, `connected_phones` | Read only: projects, apps and the Mac itself |
 | `clean` | A preview, until called with `confirm`; then moves safe items to the Trash |
 | `put_back` | Undoes the last cleanup made this way |
 | `update_index` | Rescans; needs Full Disk Access for the app that runs the agent |
 
-`confirm` is the agent's word that you agreed, so keep your client's own permission prompt on for `clean`. Folders you protected in Settings are refused here too. The answers contain folder names and sizes, and go to whichever AI service your agent uses.
+A cleanup needs a preview of the same paths first. `confirm` is the agent's word that you agreed, so keep your client's own permission prompt on for `clean`. Folders you protected in Settings are refused here too. The answers contain folder names and sizes, and go to whichever AI service your agent uses.
 
 ### Background runs
 

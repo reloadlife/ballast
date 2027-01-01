@@ -191,7 +191,8 @@ impl<'a> Cleaner<'a> {
                 self.rules.apps = self.rules.apps.refreshed();
             }
             let mut moves = Moves { item, list: Vec::new(), moved: moved.as_mut(), problem: None };
-            let allowed = self.check.as_mut().map_or(Ok(()), |check| check(item));
+            let allowed =
+                self.other_engine_allows(item).and_then(|()| self.check.as_mut().map_or(Ok(()), |check| check(item)));
             let result = allowed.and_then(|()| self.clean_one(item, &purge, &mut moves));
             let Moves { list: moves, problem, .. } = moves;
             // Whatever did reach the Trash can be put back even on failure.
@@ -227,6 +228,14 @@ impl<'a> Cleaner<'a> {
             outcome.note = Some(outcome.note.take().map_or(extra.to_owned(), |note| format!("{note}. {extra}")));
         }
         outcomes
+    }
+
+    fn other_engine_allows(&self, item: &PlanItem) -> Attempt<()> {
+        match self.rules.other_opinion(&item.path, &item.action) {
+            Some(now) if now.stops() => Err(now.reason),
+            Some(now) if now.level == Level::Caution && item.safety.level != Level::Caution => Err(NEEDS_REVIEW.into()),
+            _ => Ok(()),
+        }
     }
 
     fn clean_one(&self, item: &PlanItem, purge: &purge::Purge, moves: &mut Moves) -> Attempt<Option<String>> {

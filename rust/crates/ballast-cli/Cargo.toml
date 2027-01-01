@@ -7,9 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+
 [[bin]]
 name = "ballast"
 path = "src/main.rs"
+# The library has the same documentation, and the name of the folder.
+doc = false
 
 [lints]
 workspace = true
