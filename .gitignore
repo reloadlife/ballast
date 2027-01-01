@@ -12,3 +12,5 @@ scripts/signing.local
 .impeccable/brief-body.md
 .impeccable/questions/
 rust/target/
+rust/crates/ballast-bhoo/target/
+rust/crates/ballast-bhoo/libbhoo

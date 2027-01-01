@@ -6,8 +6,12 @@ Ballast's engine is moving to Rust so that one implementation serves macOS, Linu
 rust/crates/ballast-core   the engine: scanner, index, safety rules, cleaning
 rust/crates/ballast-cli    `ballast`, on all three systems
 rust/crates/ballast-ffi    the C interface the Mac app links
-rust/crates/ballast-desktop  the app for Linux and Windows
+rust/crates/ballast-app    what the apps for Linux and Windows decide and say
+rust/crates/ballast-desktop  the app for Linux and Windows, drawn with GPUI
+rust/crates/ballast-bhoo   the next one, drawn with Libbhoo
 ```
+
+`ballast-bhoo` gets the pages one at a time and takes over once it has them all. It's a workspace of its own, which [its README](../rust/crates/ballast-bhoo/README.md) tells how to build.
 
 The Swift engine in `Sources/Ballast/Engine` is what it's checked against. On macOS both use the same files in `~/Library/Application Support/Ballast`, in the same formats and under the same lock. `BALLAST_DATA_DIR` points the command line somewhere else for trials.
 
@@ -171,7 +175,7 @@ BALLAST_WRITE_KNOWLEDGE=1 swift test --filter KnowledgeTableTests
 
 1. **Core and command line**, with every engine feature of the Mac app.
 2. **Mac app uses the core**, by default since 0.20.0. The Swift engine goes once that has proved itself.
-3. **Linux app** in GPUI: overview, explorer, build-folder cleanup.
+3. **Linux app** in GPUI: overview, explorer, build-folder cleanup. Its next version is drawn with Libbhoo.
 4. **Windows app**, from the same code, with faster updates from the NTFS journal.
 
 ## Differences from the Swift engine

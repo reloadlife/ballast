@@ -73,6 +73,53 @@ jobs:
   desktop:
     uses: ./.github/workflows/desktop.yml
 
+  next-desktop:
+    # Not in a release yet, so it's only tried here.
+    name: App with Libbhoo (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust/crates/ballast-bhoo
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: ./fetch-libbhoo.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/crates/ballast-bhoo
+      - run: cargo fmt --check
+      # Libbhoo's own warnings are shown, not counted.
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - name: Draw a frame on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends xvfb libegl1 libgles2 libgl1-mesa-dri libegl-mesa0 \
+            libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
+          timeout 60 xvfb-run -a target/debug/ballast-bhoo --check
+      # These machines have no graphics card, and ANGLE draws without one.
+      # Electron 43 is the last that has it as files of its own.
+      - name: Draw a frame on Windows
+        if: runner.os == 'Windows'
+        env:
+          ELECTRON: "43.10.1"
+          SHA256: ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a
+        run: |
+          zip="$(cygpath "$RUNNER_TEMP")/electron.zip"
+          curl --fail --silent --show-error --location --retry 5 --output "$zip" \
+            "https://github.com/electron/electron/releases/download/v$ELECTRON/electron-v$ELECTRON-win32-x64.zip"
+          echo "$SHA256 *$zip" | sha256sum --check
+          unzip -q -j "$zip" libEGL.dll libGLESv2.dll -d target/debug
+          timeout 60 target/debug/ballast-bhoo.exe --check
+
   parity:
     # The same folders measured by both walkers: totals have to be equal.
     name: Rust and Swift agree
