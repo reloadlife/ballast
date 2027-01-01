@@ -20,6 +20,7 @@ pub mod growth;
 pub mod health;
 pub mod history;
 pub mod home;
+pub mod media;
 pub mod palette;
 pub mod past_load;
 pub mod performance;

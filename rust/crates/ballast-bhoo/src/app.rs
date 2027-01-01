@@ -19,6 +19,7 @@ use crate::growth::Growth;
 use crate::health::Health;
 use crate::history::History;
 use crate::home::Home;
+use crate::media::Media;
 use crate::performance::Performance;
 use crate::state::{PageId, Question, State, Work};
 use crate::ui::{
@@ -48,13 +49,14 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 10] = [
+const PAGES: [Entry; 11] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
     Entry { id: PageId::Duplicates, title: "Duplicates", icon: "copy-check", group: "Storage" },
     Entry { id: PageId::Apps, title: "Unused Apps", icon: "app-window", group: "Storage" },
+    Entry { id: PageId::Media, title: "Media", icon: "music", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
@@ -80,6 +82,7 @@ pub struct App {
     growth: Growth,
     duplicates: Duplicates,
     apps: Apps,
+    media: Media,
     drives: Drives,
     history: History,
     performance: Performance,
@@ -115,6 +118,7 @@ impl App {
             growth: Growth::default(),
             duplicates: Duplicates::default(),
             apps: Apps::default(),
+            media: Media::default(),
             drives: Drives::default(),
             history: History::default(),
             performance: Performance::default(),
@@ -222,6 +226,7 @@ impl App {
             PageId::Drives => self.state.look_for_drives(),
             PageId::Apps if self.state.apps.is_none() => self.state.look_for_apps(),
             PageId::Growth => self.growth.look_again(),
+            PageId::Media => self.media.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::Health => self.state.keep_health_fresh(),
             PageId::CleanUp | PageId::Explorer | PageId::Duplicates | PageId::Apps | PageId::Performance => {}
@@ -232,7 +237,7 @@ impl App {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_cleaning() || self.state.report.is_some(),
-            PageId::Home | PageId::Explorer | PageId::Growth | PageId::Duplicates => false,
+            PageId::Home | PageId::Explorer | PageId::Growth | PageId::Duplicates | PageId::Media => false,
             PageId::Apps | PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
@@ -245,6 +250,7 @@ impl App {
             PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
             PageId::Duplicates => self.duplicates.show(frame, look, area, &mut self.state),
             PageId::Apps => self.apps.show(frame, look, area, &mut self.state),
+            PageId::Media => self.media.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
@@ -729,7 +735,7 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{apps, duplicates, explorer, growth, health, performance};
+    use crate::{apps, duplicates, explorer, growth, health, media, performance};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -877,6 +883,7 @@ mod tests {
                 window.rest();
                 match entry.id {
                     PageId::Growth => window.app.growth = growth::tests::still(),
+                    PageId::Media => window.app.media = media::tests::still(),
                     PageId::Duplicates => window.app.state.copies = Some(Copies::new(duplicates::tests::found(40))),
                     PageId::Drives => window.app.state.drives = Some(other_drives()),
                     PageId::History => {
@@ -1242,6 +1249,46 @@ mod tests {
         }
     }
 
+    fn on_media(size: (f32, f32), media: Media) -> Window {
+        let mut window = Window::new(size);
+        window.app.media = media;
+        window.app.page = PageId::Media;
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn what_media_apps_keep_is_cleaned_one_at_a_time() {
+        for size in [(1080., 760.), (700., 760.), (480., 760.)] {
+            let mut window = on_media(size, media::tests::still());
+            assert!(says(&mut window, "2 GB") && says(&mut window, "2 GB more is listed on its own."));
+            // One can't be cleaned here at all, one not while its app is open.
+            let cleans: Vec<_> =
+                window.ui.semantics().iter().filter(|node| node.label.as_ref() == "Clean…").map(|n| n.bounds).collect();
+            assert_eq!(cleans.len(), 2, "{size:?}");
+            window.click_at(cleans[1].x + 5., cleans[1].y + 5.);
+            assert!(window.app.state.question.is_none());
+            window.click_at(cleans[0].x + 5., cleans[0].y + 5.);
+            let question = window.app.state.question.as_ref().unwrap();
+            assert!(!question.is_irreversible && window.app.state.plan.chosen.is_empty(), "to the Trash, and alone");
+            window.press(Key::Escape);
+            window.rest();
+            assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+
+            window.app.explorer = explorer::tests::still();
+            window.click("Show in Explorer");
+            assert_eq!(window.app.page, PageId::Explorer);
+        }
+    }
+
+    #[test]
+    fn with_nothing_big_the_page_says_which_apps_it_knows() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = on_media(size, media::tests::empty());
+            assert!(says(&mut window, "Nothing big here") && window.find("Clean…").is_none());
+        }
+    }
+
     #[test]
     fn pointing_at_the_chart_says_what_was_free() {
         let mut window = on_growth((1080., 1000.));
@@ -1301,7 +1348,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('8'));
+        window.press(Key::Shortcut('9'));
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
@@ -1786,7 +1833,7 @@ mod tests {
     #[test]
     fn the_names_beside_a_narrow_sidebar_are_all_there() {
         let mut window = Window::new((480., 420.));
-        window.press(Key::Shortcut('9'));
+        window.app.go_to(PageId::Performance);
         window.press(Key::Tab);
         window.press(Key::Tab);
         window.rest();
