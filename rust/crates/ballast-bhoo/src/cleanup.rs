@@ -1,7 +1,6 @@
 //! Everything that can go, on one page: tick, clean, see what came back.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use ballast_app::cleanup::{self, Filter, Line, Tick, View};
@@ -79,6 +78,7 @@ enum Action {
     Done,
     PutBack(String),
     EmptyTrash,
+    History,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -170,6 +170,7 @@ impl CleanUp {
             Action::Done => state.close_report(),
             Action::PutBack(record) => state.put_back(record),
             Action::EmptyTrash => state.ask_to_empty_trash(),
+            Action::History => state.go = Some(PageId::History),
         }
     }
 
@@ -591,7 +592,7 @@ impl CleanUp {
         let list = state.list();
         let tick = state.plan.ticks.state(items.iter().map(|i| &list[*i].item));
         let square = space.left(TICK, BETWEEN);
-        if ui::tick_box(frame, look, id_of(kind.key(), 0), square, &format!("All {}", kind.title()), tick, false) {
+        if ui::tick_box(frame, look, ui::id_of(kind.key(), 0), square, &format!("All {}", kind.title()), tick, false) {
             actions.extend(self.toggle(row, state));
         }
         let chevron = space.left(VERDICT, BETWEEN);
@@ -664,7 +665,8 @@ impl CleanUp {
     fn result(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect, state: &State, actions: &mut Vec<Action>) {
         let p = &look.palette;
         let Some(report) = &state.report else { return };
-        let told = told(report, state.put_back.as_ref());
+        let put_back = report.record.as_ref().and_then(|id| state.returned.of(id));
+        let told = told(report, put_back);
         self.scroll.show(frame, RESULT, area, state.are_arrows_free, |frame, mut space| {
             let (mark, color) = if told.has_problem { ("triangle-alert", p.caution) } else { ("circle-check", p.safe) };
             let mut line = Space(space.top(LINE, 4.));
@@ -683,7 +685,7 @@ impl CleanUp {
             }
             space.top(16., 0.);
 
-            if let Some(put_back) = &state.put_back {
+            if let Some(put_back) = put_back {
                 let title = restored(put_back);
                 let inside = space.inset(16., 0.).0.width;
                 let lines = |text: &String| frame.paragraph_lines(text, inside, TEXT).max(1) as f32 * LINE + 4.;
@@ -731,18 +733,21 @@ impl CleanUp {
             }
 
             let empty = format!("Empty {TRASH}…");
-            let mut buttons = vec![Button { label: "Done", is_primary: true, ..Button::default() }];
+            let is_disabled = state.job.is_some();
+            let done = Button { label: "Done", is_primary: true, ..Button::default() };
+            let back = Button { label: "Put Back", icon: Some("undo-2"), is_disabled, ..Button::default() };
+            let empty = Button { label: &empty, is_disabled, ..Button::default() };
+            let history = Button { label: "History", is_link: true, ..Button::default() };
+            let mut buttons = vec![(AFTER, done)];
             if told.can_put_back {
-                buttons.push(Button { label: "Put Back", icon: Some("undo-2"), ..Button::default() });
-                buttons.push(Button { label: &empty, ..Button::default() });
+                buttons.extend([(AFTER + 1, back), (AFTER + 2, empty)]);
             }
-            let is_busy = state.job.is_some();
-            buttons.iter_mut().skip(1).for_each(|button| button.is_disabled = is_busy);
-            let buttons: Vec<(u64, Button<'_>)> = (AFTER..).zip(buttons).collect();
-            actions.extend(ui::flow(frame, look, &mut space, &buttons).map(|button| match button {
+            buttons.push((AFTER + 3, history));
+            actions.extend(ui::flow(frame, look, &mut space, &buttons).map(|button| match buttons[button].0 - AFTER {
                 0 => Action::Done,
                 1 => Action::PutBack(report.record.clone().unwrap_or_default()),
-                _ => Action::EmptyTrash,
+                2 => Action::EmptyTrash,
+                _ => Action::History,
             }));
             space
         });
@@ -850,14 +855,6 @@ fn footer(
 
 // MARK: Parts of the rows
 
-/// The same for a thing wherever its row is: what's under the pointer can
-/// move between a press and its release.
-fn id_of(what: &str, part: u64) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    (what, part).hash(&mut hasher);
-    hasher.finish()
-}
-
 fn size_width(frame: &Frame<'_>, figure: &str) -> f32 {
     (frame.text_width(figure, SIZE).ceil() + 1.).max(76.)
 }
@@ -932,12 +929,12 @@ fn item_row(
         let is_on = state.plan.ticks.has(item);
         let tick = if is_on { Tick::On } else { Tick::Off };
         let label = format!("{}, {verdict}", item.name);
-        if ui::tick_box(frame, look, id_of(&item.path, 0), square, &label, tick, false) {
+        if ui::tick_box(frame, look, ui::id_of(&item.path, 0), square, &label, tick, false) {
             actions.push(Action::Tick(vec![item.clone()], !is_on));
         }
     }
     let mark = on_line(space.left(VERDICT, BETWEEN), TICK);
-    let id = id_of(&item.path, 1);
+    let id = ui::id_of(&item.path, 1);
     let response = frame.control(id, mark, verdict, ControlOptions { tab_stop: false, ..ControlOptions::default() });
     ui::verdict(frame, look, level, mark, VERDICT);
     frame.tooltip(id ^ (1 << 40), response, verdict);
@@ -945,7 +942,7 @@ fn item_row(
     let button = on_line(space.right(CONTROL, BETWEEN), CONTROL);
     let (label, name) = if is_picked { ("Take Off the List", "x") } else { ("Show in Explorer", "folder-tree") };
     let way = Button { label, icon: Some(name), is_icon_only: true, ..Button::default() };
-    if way.in_row(frame, look, id_of(&item.path, 2), button) {
+    if way.in_row(frame, look, ui::id_of(&item.path, 2), button) {
         let path = item.path.clone();
         actions.push(if is_picked { Action::Unpick(path) } else { Action::Explore(path) });
     }
@@ -958,7 +955,7 @@ fn item_row(
     let line = space.top(LINE, 0.);
     // Folders found by their place are named by it already.
     if item.name.contains('/') {
-        let name = shortened_in_the_middle(frame, &text::path(&item.name), line.width, MEDIUM);
+        let name = ui::shortened_in_the_middle(frame, &text::path(&item.name), line.width, MEDIUM);
         ui::text(frame, line, &name, MEDIUM, p.text);
     } else {
         ui::text(frame, line, &item.name, MEDIUM, p.text);
@@ -966,22 +963,4 @@ fn item_row(
         ui::text(frame, line, &text::path(&item.path), TEXT, p.quiet);
     }
     frame.paragraph(space.0, &cleanup::reason(item), p.quiet, TEXT, LINE);
-}
-
-/// Both ends of a path say what it is.
-fn shortened_in_the_middle(frame: &Frame<'_>, text: &str, width: f32, style: TextStyle) -> String {
-    if frame.text_width(text, style) <= width {
-        return text.to_owned();
-    }
-    let letters: Vec<char> = text.chars().collect();
-    let keep = |count: usize| -> String {
-        let (start, end) = (count.div_ceil(2), count / 2);
-        letters[..start].iter().chain(['…'].iter()).chain(&letters[letters.len() - end..]).collect()
-    };
-    let (mut fits, mut too_many) = (0, letters.len());
-    while too_many - fits > 1 {
-        let middle = (fits + too_many) / 2;
-        if frame.text_width(&keep(middle), style) <= width { fits = middle } else { too_many = middle }
-    }
-    keep(fits)
 }

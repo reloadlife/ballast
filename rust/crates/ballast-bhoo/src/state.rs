@@ -6,6 +6,7 @@ use std::sync::Arc;
 use ballast_app::cleanup::View;
 use ballast_app::consequences::Consequences;
 use ballast_app::engine::{self, CleanReport, DiskId, Loaded, Place, PutBack};
+use ballast_app::history::Returned;
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
 use ballast_app::text::{TRASH, plural};
@@ -26,6 +27,7 @@ const PROGRESS: f64 = 0.2;
 pub enum PageId {
     CleanUp,
     Explorer,
+    History,
 }
 
 /// Work a person started.
@@ -102,12 +104,15 @@ pub struct State {
     status: Option<Status>,
     loading: Option<Background<Result<Loaded>>>,
     pub job: Option<Job>,
+    /// How much work has ended, one way or another.
+    pub ended: u64,
     pub error: Option<String>,
 
     pub view: View,
     pub plan: Plan,
     pub report: Option<CleanReport>,
-    pub put_back: Option<PutBack>,
+    /// How Put Back went, for each cleanup.
+    pub returned: Returned,
     pub question: Option<Question>,
 
     /// The page to go to next.
@@ -131,11 +136,12 @@ impl State {
             status: None,
             loading: None,
             job: None,
+            ended: 0,
             error: None,
             view: View::default(),
             plan: Plan::default(),
             report: None,
-            put_back: None,
+            returned: Returned::default(),
             question: None,
             go: None,
             explore: None,
@@ -176,6 +182,11 @@ impl State {
         self.job = Some(Job { work, progress, items: Arc::default(), done: 0, cancel, news, look_at: 0. });
     }
 
+    /// Reads something short for a page, whatever else is going on.
+    pub fn read<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Background<T> {
+        Background::start(self.waker.clone(), move |report| report.send(work()))
+    }
+
     /// Takes in what other threads have done since the last frame.
     pub fn listen(&mut self, frame: &mut Frame<'_>) {
         if let Some(result) = self.loading.as_ref().and_then(Background::take) {
@@ -203,11 +214,11 @@ impl State {
                     job.look_at = frame.time() + PROGRESS;
                 }
                 Some(result) => {
-                    self.job = None;
+                    (self.job, self.ended) = (None, self.ended + 1);
                     self.finish(result);
                 }
                 None if job.news.is_done() => {
-                    self.job = None;
+                    (self.job, self.ended) = (None, self.ended + 1);
                     self.fail(None);
                 }
                 None => return,
@@ -242,7 +253,7 @@ impl State {
             }
             News::PutBack(put_back, loaded) => {
                 match put_back {
-                    Ok(put_back) => self.put_back = Some(put_back),
+                    Ok(put_back) => self.returned.add(put_back),
                     Err(error) => self.fail(Some(error)),
                 }
                 loaded.into_iter().for_each(|loaded| self.take(loaded));
@@ -367,7 +378,7 @@ impl State {
             return;
         }
         let Question { items, permanently, .. } = question;
-        (self.report, self.put_back) = (None, None);
+        (self.report, self.returned) = (None, Returned::default());
         let (list, drives, cancel) = (Arc::new(items), self.plan.picked_on.clone(), CancelFlag::new());
         let (items, flag) = (list.clone(), cancel.clone());
         self.begin(Work::Clean, "Cleaning", Some(cancel), move |report| {
@@ -381,7 +392,10 @@ impl State {
     }
 
     pub fn put_back(&mut self, id: String) {
-        self.put_back = None;
+        if self.job.is_some() {
+            return;
+        }
+        self.returned.forget(&id);
         self.begin(Work::PutBack, "Putting back", None, move |_| {
             News::PutBack(engine::put_back(&id), engine::reload())
         });
@@ -391,7 +405,7 @@ impl State {
     }
 
     pub fn close_report(&mut self) {
-        (self.report, self.put_back) = (None, None);
+        (self.report, self.returned) = (None, Returned::default());
     }
 }
 

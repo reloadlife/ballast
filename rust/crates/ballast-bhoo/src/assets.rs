@@ -15,8 +15,8 @@ macro_rules! icons {
 
 icons! {
     "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause" "copy"
-    "download" "external-link" "file" "flame" "folder" "folder-open" "folder-tree" "info" "layout-grid" "lock" "minus"
-    "plus" "refresh-cw" "search" "sparkles" "triangle-alert" "undo-2" "x"
+    "download" "external-link" "file" "flame" "folder" "folder-open" "folder-tree" "history" "info" "layout-grid" "lock" "minus"
+    "plus" "refresh-cw" "search" "sparkles" "terminal" "trash-2" "triangle-alert" "undo-2" "x"
 }
 
 thread_local! {
