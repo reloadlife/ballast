@@ -8,7 +8,7 @@ use crate::{Error, Result, paths};
 /// process is writing it, the Swift app included. Released when the process
 /// exits, however it exits.
 #[derive(Debug)]
-pub struct IndexLock(#[allow(dead_code)] File);
+pub struct IndexLock(File);
 
 /// About as long as a full scan takes.
 const LONG_WAIT: Duration = Duration::from_secs(30 * 60);
@@ -50,5 +50,32 @@ impl IndexLock {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+}
+
+impl Drop for IndexLock {
+    /// Closing the file isn't enough: a program another thread is starting
+    /// has a copy of it for a moment, and would keep the lock.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_being_started_does_not_keep_the_lock() {
+        let folder = tempfile::tempdir().unwrap();
+        let index = paths::join(folder.path().to_str().unwrap(), "index.sqlite");
+        let job = Job { wait: false, ..Job::default() };
+        let lock = IndexLock::acquire(&index, &job).unwrap();
+        // What a child has between its fork and its exec.
+        let inherited = lock.0.try_clone().unwrap();
+        assert!(matches!(IndexLock::acquire(&index, &job), Err(Error::Busy)));
+        drop(lock);
+        IndexLock::acquire(&index, &job).expect("let go of with its owner");
+        drop(inherited);
     }
 }
