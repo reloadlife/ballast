@@ -39,6 +39,8 @@ const BOX: f32 = 18.;
 /// A button, and everything in a line with one.
 pub const CONTROL: f32 = 30.;
 pub const GAP: f32 = 12.;
+/// Buttons of one group.
+const BETWEEN: f32 = 6.;
 const CLEAR: Color = Color(0, 0, 0, 0);
 
 pub fn color(hex: u32, opacity: f32) -> Color {
@@ -298,10 +300,22 @@ pub fn empty(frame: &mut Frame<'_>, look: &Look, place: Rect, name: &str, title:
     space.0
 }
 
+/// The height of buttons side by side, in as many lines as they take.
+pub fn flow_height(frame: &Frame<'_>, width: f32, buttons: &[(u64, Button<'_>)]) -> f32 {
+    let (mut lines, mut used) = (1., 0.);
+    for (_, button) in buttons {
+        let button = button.width(frame);
+        if used > 0. && used + button > width + 0.5 {
+            (lines, used) = (lines + 1., 0.);
+        }
+        used += button + BETWEEN;
+    }
+    lines * (CONTROL + BETWEEN) - BETWEEN
+}
+
 /// Buttons side by side, in as many lines as they take. Returns the clicked
 /// one's place among them.
 pub fn flow(frame: &mut Frame<'_>, look: &Look, space: &mut Space, buttons: &[(u64, Button<'_>)]) -> Option<usize> {
-    const BETWEEN: f32 = 6.;
     let mut clicked = None;
     let mut line = Space(space.top(CONTROL, GAP));
     for (i, (id, button)) in buttons.iter().enumerate() {
@@ -321,7 +335,7 @@ pub fn flow(frame: &mut Frame<'_>, look: &Look, space: &mut Space, buttons: &[(u
 
 /// The width of buttons side by side.
 pub fn flow_width(frame: &Frame<'_>, buttons: &[(u64, Button<'_>)]) -> f32 {
-    buttons.iter().map(|(_, button)| button.width(frame) + 6.).sum::<f32>() - 6.
+    buttons.iter().map(|(_, button)| button.width(frame) + BETWEEN).sum::<f32>() - BETWEEN
 }
 
 /// A box to tick, in the middle of `place`. Whether it was clicked.

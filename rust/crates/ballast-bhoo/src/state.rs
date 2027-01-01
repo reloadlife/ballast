@@ -6,7 +6,8 @@ use std::sync::Arc;
 use ballast_app::block::Part;
 use ballast_app::cleanup::View;
 use ballast_app::consequences::Consequences;
-use ballast_app::engine::{self, CleanReport, DiskId, Loaded, Place, PutBack};
+use ballast_app::drives;
+use ballast_app::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use ballast_app::findings;
 use ballast_app::history::Returned;
 use ballast_app::home::{self, Leads};
@@ -20,6 +21,7 @@ use ballast_core::preferences::Preferences;
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
+use ballast_core::volumes::{Disk, MountedVolume};
 use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, Waker};
 
@@ -32,6 +34,7 @@ pub enum PageId {
     Home,
     CleanUp,
     Explorer,
+    Drives,
     History,
 }
 
@@ -51,14 +54,18 @@ enum News {
     Done(usize),
     Scanned(Result<Option<Loaded>>),
     Measured(Result<Loaded>),
-    /// To look through on Clean Up.
-    Found(Result<Vec<PlanItem>>),
+    /// To look through on Clean Up, and the drive it was found on.
+    Found(Result<Vec<PlanItem>>, Option<MountedVolume>),
+    /// A drive's index is gone.
+    Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
     PutBack(Result<PutBack>, Result<Loaded>),
 }
 
 pub struct Job {
     pub work: Work,
+    /// The disk a scan is of.
+    pub disk: Option<DiskId>,
     pub progress: Progress,
     /// What a cleanup is working through, and how many are done.
     pub items: Arc<Vec<PlanItem>>,
@@ -76,20 +83,30 @@ impl Job {
     }
 }
 
-/// A question that has to be answered before anything is cleaned. What's
-/// confirmed is what's cleaned, even if the list changes meanwhile.
+/// A question that has to be answered first.
 pub struct Question {
-    pub consequences: Consequences,
+    pub title: String,
+    pub texts: Vec<String>,
+    /// What the button that says yes is called.
+    pub confirm: String,
+    pub is_irreversible: bool,
     /// The box that has to be ticked when something can't be undone.
     pub is_understood: bool,
-    items: Vec<PlanItem>,
-    permanently: bool,
+    yes: Yes,
+}
+
+/// What a yes does.
+enum Yes {
+    /// What's confirmed is what's cleaned, even if the list changes meanwhile.
+    Clean { items: Vec<PlanItem>, permanently: bool },
+    /// The index of the drive with this identifier, and this name.
+    Forget { id: String, name: String },
 }
 
 impl Question {
     /// Whether a yes counts yet.
     pub fn is_ready(&self) -> bool {
-        !self.consequences.is_irreversible() || self.is_understood
+        !self.is_irreversible || self.is_understood
     }
 }
 
@@ -127,9 +144,15 @@ pub struct State {
     pub put_off: usize,
     dismissals: Dismissals,
 
+    /// The other disks, once Drives was opened.
+    pub drives: Option<Drives>,
+    looking: Option<Background<Result<Drives>>>,
+
     /// The page to go to next.
     pub go: Option<PageId>,
-    /// Where the Explorer should open, until it has.
+    /// The disk the Explorer shows.
+    pub disk: DiskId,
+    /// Where the Explorer should open on it, until it has.
     pub explore: Option<Place>,
     /// And whether with its large files.
     pub show_large_files: bool,
@@ -160,7 +183,10 @@ impl State {
             findings: Vec::new(),
             put_off: 0,
             dismissals: Dismissals::default(),
+            drives: None,
+            looking: None,
             go: None,
+            disk: DiskId::Startup,
             explore: None,
             show_large_files: false,
             are_arrows_free: false,
@@ -197,7 +223,7 @@ impl State {
         self.error = None;
         let news = Background::start(self.waker.clone(), move |report| report.send(task(report)));
         let progress = Progress { title: title.into(), ..Progress::default() };
-        self.job = Some(Job { work, progress, items: Arc::default(), done: 0, cancel, news, look_at: 0. });
+        self.job = Some(Job { work, disk: None, progress, items: Arc::default(), done: 0, cancel, news, look_at: 0. });
     }
 
     /// Reads something short for a page, whatever else is going on.
@@ -217,6 +243,17 @@ impl State {
             self.loading = None;
             self.fail(None);
         }
+        if let Some(looking) = &self.looking {
+            let (drives, is_done) = (looking.take(), looking.is_done());
+            if drives.is_some() || is_done {
+                self.looking = None;
+            }
+            match drives {
+                Some(Ok(drives)) => self.drives = Some(drives),
+                Some(Err(error)) => self.fail(Some(error)),
+                None => {}
+            }
+        }
         while let Some(job) = &mut self.job {
             if job.look_at > frame.time() {
                 frame.wake_at(job.look_at);
@@ -231,15 +268,18 @@ impl State {
                     job.advance(count);
                     job.look_at = frame.time() + PROGRESS;
                 }
-                Some(result) => {
+                result if result.is_some() || job.news.is_done() => {
+                    let was_on_drive = matches!(job.disk, Some(DiskId::Drive(_)));
                     (self.job, self.ended) = (None, self.ended + 1);
-                    self.finish(result);
+                    match result {
+                        Some(result) => self.finish(result),
+                        None => self.fail(None),
+                    }
+                    if was_on_drive {
+                        self.look_for_drives();
+                    }
                 }
-                None if job.news.is_done() => {
-                    (self.job, self.ended) = (None, self.ended + 1);
-                    self.fail(None);
-                }
-                None => return,
+                _ => return,
             }
         }
     }
@@ -269,14 +309,24 @@ impl State {
                 self.plan.permanently = false;
                 self.index += 1;
             }
-            News::Found(Ok(found)) if found.is_empty() => {
-                self.error = Some("There's nothing to clean there any more.".into());
+            News::Found(Ok(found), drive) if found.is_empty() => {
+                let on_this = "There's nothing to clean there any more.";
+                self.error = Some(if drive.is_some() { drives::NOTHING_TO_CLEAN } else { on_this }.into());
             }
-            News::Found(Ok(found)) => {
-                self.change_plan(|plan, list| plan.look_through(found, None, list));
+            News::Found(Ok(found), drive) => {
+                self.change_plan(|plan, list| plan.look_through(found, drive, list));
                 self.open_clean_up(View::default());
             }
-            News::Found(Err(error)) => self.fail(Some(error)),
+            News::Found(Err(error), _) => self.fail(Some(error)),
+            News::Forgot(id, result) => {
+                if let Err(error) = result {
+                    self.fail(Some(error));
+                } else if self.disk == DiskId::Drive(id) {
+                    self.disk = DiskId::Startup;
+                }
+                self.index += 1;
+                self.look_for_drives();
+            }
             News::PutBack(put_back, loaded) => {
                 match put_back {
                     Ok(put_back) => self.returned.add(put_back),
@@ -377,10 +427,10 @@ impl State {
             Action::EmptyTrash => self.ask_to_empty_trash(),
             Action::LargestFiles => {
                 self.show_large_files = true;
-                self.open_folder(Place::Top);
+                self.open_folder(DiskId::Startup, Place::Top);
             }
             Action::Installers => {
-                self.begin(Work::Read, "Looking for installers", None, |_| News::Found(engine::installers()));
+                self.begin(Work::Read, "Looking for installers", None, |_| News::Found(engine::installers(), None));
             }
             Action::AdminScan => self.scan_locked(),
             // Not offered here.
@@ -396,13 +446,18 @@ impl State {
 
     pub fn open_part(&mut self, part: Part) {
         match home::leads(part) {
-            Leads::ToFolder(place) => self.open_folder(place),
+            Leads::ToFolder(place) => self.open_folder(DiskId::Startup, place),
             Leads::ToReady => self.open_clean_up(home::ready()),
         }
     }
 
-    fn open_folder(&mut self, place: Place) {
-        (self.explore, self.go) = (Some(place), Some(PageId::Explorer));
+    fn open_folder(&mut self, disk: DiskId, place: Place) {
+        (self.disk, self.explore, self.go) = (disk, Some(place), Some(PageId::Explorer));
+    }
+
+    /// Something on the list, which is all on the disk Ballast runs on.
+    pub fn show_in_explorer(&mut self, path: String) {
+        self.open_folder(DiskId::Startup, Place::Path(path));
     }
 
     /// The list, and not what came of the last cleanup.
@@ -430,14 +485,23 @@ impl State {
         self.loading = Some(Background::start(self.waker.clone(), move |report| report.send(engine::load(live))));
     }
 
-    pub fn scan(&mut self) {
-        let used = status::capacity().map(|c| c.total - c.free);
+    pub fn scan(&mut self, disk: DiskId) {
+        if self.job.is_some() {
+            return;
+        }
+        let used = match &disk {
+            DiskId::Startup => status::capacity().map(|c| c.total - c.free),
+            DiskId::Drive(id) => self.drives.as_ref().and_then(|drives| drives.used(id)),
+        };
         let cancel = CancelFlag::new();
-        let flag = cancel.clone();
+        let (flag, scanned) = (cancel.clone(), disk.clone());
         self.begin(Work::Scan, "Scanning", Some(cancel), move |report| {
             let tell = |status| report.update(News::Progress(Progress::of(status, used)));
-            News::Scanned(engine::scan(&DiskId::Startup, &tell, flag))
+            News::Scanned(engine::scan(&scanned, &tell, flag))
         });
+        if let Some(job) = &mut self.job {
+            job.disk = Some(disk);
+        }
     }
 
     /// Measures what only an administrator can read. The system asks for the
@@ -468,6 +532,47 @@ impl State {
         });
     }
 
+    // MARK: Other drives
+
+    /// Asks the system which are connected, and looks which have an index.
+    pub fn look_for_drives(&mut self) {
+        self.looking = Some(self.read(engine::drives));
+    }
+
+    pub fn is_looking_for_drives(&self) -> bool {
+        self.looking.is_some()
+    }
+
+    /// None for the disk Ballast runs on, and for one that isn't connected.
+    pub fn volume(&self, disk: &DiskId) -> Option<MountedVolume> {
+        let DiskId::Drive(id) = disk else { return None };
+        self.drives.as_ref()?.find(id)?.mounted.clone()
+    }
+
+    pub fn open_drive(&mut self, disk: &Disk) {
+        self.open_folder(DiskId::Drive(disk.id.clone()), Place::Top);
+    }
+
+    /// Lists its build folders on Clean Up, unticked, for a person to look at.
+    pub fn look_through(&mut self, disk: &Disk) {
+        let (id, volume) = (disk.id.clone(), disk.mounted.clone());
+        self.begin(Work::Read, drives::LOOKING_THROUGH, None, move |_| News::Found(engine::on_drive(&id), volume));
+    }
+
+    pub fn ask_to_forget(&mut self, disk: &Disk) {
+        if self.job.is_none() {
+            let (title, text) = drives::forget(&disk.name);
+            self.question = Some(Question {
+                title,
+                texts: vec![text.into()],
+                confirm: "Forget".into(),
+                is_irreversible: false,
+                is_understood: false,
+                yes: Yes::Forget { id: disk.id.clone(), name: disk.name.clone() },
+            });
+        }
+    }
+
     // MARK: Cleaning
 
     pub fn change_plan(&mut self, change: impl FnOnce(&mut Plan, &[Suggestion])) {
@@ -486,7 +591,14 @@ impl State {
     fn ask(&mut self, items: Vec<PlanItem>, permanently: bool) {
         if !items.is_empty() && self.job.is_none() && self.settings_error.is_none() {
             let consequences = Consequences::of(&items, permanently);
-            self.question = Some(Question { consequences, is_understood: false, items, permanently });
+            self.question = Some(Question {
+                title: consequences.question(),
+                texts: consequences.details().into_iter().chain([consequences.undo()]).collect(),
+                confirm: consequences.confirm(),
+                is_irreversible: consequences.is_irreversible(),
+                is_understood: false,
+                yes: Yes::Clean { items, permanently },
+            });
         }
     }
 
@@ -496,7 +608,19 @@ impl State {
         if self.job.is_some() {
             return;
         }
-        let Question { items, permanently, .. } = question;
+        match question.yes {
+            Yes::Clean { items, permanently } => self.clean(items, permanently),
+            Yes::Forget { id, name } => {
+                let title = format!("Forgetting {name}");
+                self.begin(Work::Read, &title, None, move |_| {
+                    let result = engine::forget(&id);
+                    News::Forgot(id, result)
+                });
+            }
+        }
+    }
+
+    fn clean(&mut self, items: Vec<PlanItem>, permanently: bool) {
         (self.report, self.returned) = (None, Returned::default());
         let (list, drives, cancel) = (Arc::new(items), self.plan.picked_on.clone(), CancelFlag::new());
         let (items, flag) = (list.clone(), cancel.clone());

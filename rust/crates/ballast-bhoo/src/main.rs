@@ -8,6 +8,7 @@
 mod app;
 mod assets;
 mod cleanup;
+mod drives;
 mod explorer;
 mod files;
 mod history;

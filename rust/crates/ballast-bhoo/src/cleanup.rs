@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ballast_app::cleanup::{self, Filter, Line, Tick, View};
 use ballast_app::consequences::Consequences;
-use ballast_app::engine::{Loaded, Place};
+use ballast_app::engine::Loaded;
 use ballast_app::report::{restored, told};
 use ballast_app::text::{self, TRASH, plural};
 use ballast_core::artifacts::ArtifactKind;
@@ -164,10 +164,7 @@ impl CleanUp {
             }
             Action::Unpick(path) => state.change_plan(|plan, list| plan.unpick(&path, list)),
             Action::UnpickAll => state.change_plan(|plan, list| plan.unpick_all(list)),
-            Action::Explore(path) => {
-                state.explore = Some(Place::Path(path));
-                state.go = Some(PageId::Explorer);
-            }
+            Action::Explore(path) => state.show_in_explorer(path),
             Action::Permanently(permanently) => state.plan.permanently = permanently,
             Action::Clean => state.ask_to_clean(),
             Action::Stop => state.stop(),
@@ -578,7 +575,7 @@ impl CleanUp {
         ui::text(frame, right, &count, TEXT, p.quiet);
         let line = space.top(TALL, 0.);
         ui::text(frame, line, "To look through", HEADING, p.text);
-        ui::text(frame, space.0, "Added from the Explorer. Tick what can go.", TEXT, p.quiet);
+        ui::text(frame, space.0, "Added from the Explorer, a drive or Home. Tick what can go.", TEXT, p.quiet);
     }
 
     fn fold_row(
