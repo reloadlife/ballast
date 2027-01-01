@@ -8,6 +8,7 @@ pub mod apps;
 pub mod block;
 pub mod cleanup;
 pub mod consequences;
+pub mod drives;
 pub mod due;
 pub mod duplicates;
 pub mod editing;

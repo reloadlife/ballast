@@ -449,10 +449,7 @@ impl Explorer {
             DiskId::Startup => {
                 model.status().map(|s| s.volume_name.clone()).unwrap_or_else(ballast_core::platform::volume_name)
             }
-            DiskId::Drive(id) => {
-                let drives = model.drives.iter().flat_map(|d| &d.disks);
-                drives.filter(|d| d.id == *id).map(|d| d.name.clone()).next().unwrap_or_else(|| "Drive".into())
-            }
+            drive => model.drives.as_ref().and_then(|d| d.name(drive)).unwrap_or("Drive").to_owned(),
         }
     }
 
