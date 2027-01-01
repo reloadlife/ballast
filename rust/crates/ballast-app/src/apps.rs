@@ -9,6 +9,12 @@ use ballast_core::safety::Rules;
 use ballast_core::text::plain;
 use ballast_core::{Error, Result, dates, format, platform};
 
+use super::text::plural;
+
+pub const READING: &str = "Reading what's installed…";
+/// After whoever was asked for the administrator's password said no.
+pub const NOT_GIVEN: &str = "Nothing was changed: the administrator's password wasn't given.";
+
 pub fn list() -> Listing {
     Programs::current().list(Reader::startup().ok().as_ref())
 }
@@ -57,8 +63,70 @@ pub fn shown(programs: &[Program], show: Show, query: &str, months: i64, now: i6
 }
 
 /// How many could be unused without anybody knowing.
-pub fn without_record(programs: &[Program]) -> usize {
+fn without_record(programs: &[Program]) -> usize {
     programs.iter().filter(|p| !p.last_opened.as_ref().is_some_and(|o| o.is_complete)).count()
+}
+
+/// What the two ways to show them are called.
+pub fn choices(listing: Option<&Listing>, months: i64) -> [(Show, String); 2] {
+    let all = listing.map_or(0, |listing| listing.programs.len());
+    [(Show::Unused, format!("Not Opened for {}", span(months))), (Show::All, format!("All {all}"))]
+}
+
+fn span(months: i64) -> String {
+    plural(months.max(0) as usize, "month")
+}
+
+/// Who says when apps were open.
+pub fn record(listing: Option<&Listing>) -> String {
+    let programs = listing.map_or(&[][..], |listing| &listing.programs);
+    match programs.iter().find_map(|p| p.last_opened.as_ref()) {
+        Some(opened) => format!("When apps were open is from {}.", opened.from),
+        None => "Ballast only goes by the system's own record of apps being opened.".into(),
+    }
+}
+
+/// What isn't on show, and why.
+pub fn notes(listing: &Listing, show: Show) -> Vec<String> {
+    let mut lines: Vec<String> = listing.problems.iter().map(|p| plain(p)).collect();
+    let hidden = without_record(&listing.programs);
+    if show == Show::Unused && hidden > 0 {
+        let apps = plural(hidden, "more app");
+        lines.push(format!("{apps}: nothing records well enough when they were opened. All lists them."));
+    }
+    lines
+}
+
+/// In place of the list when nothing is on show.
+pub fn nothing(listing: Option<&Listing>, show: Show, query: &str, months: i64) -> String {
+    match listing {
+        None => READING.into(),
+        Some(_) if !query.trim().is_empty() => "No app matches.".into(),
+        Some(_) if show == Show::Unused => format!("No app here is known to be unopened for {}.", span(months)),
+        Some(_) => "There are no apps Ballast could uninstall.".into(),
+    }
+}
+
+/// The apps that go with it, being in the same package.
+pub fn others(program: &Program) -> Option<String> {
+    (!program.others.is_empty()).then(|| format!("with {}", plain(&program.others.join(", "))))
+}
+
+/// Why it can't be uninstalled now.
+pub fn blocked(program: &Program) -> Option<String> {
+    match (&program.refusal, program.is_open) {
+        (Some(refusal), _) => Some(plain(refusal)),
+        (None, true) => Some(format!("{} is open. Quit it first.", plain(&program.name))),
+        (None, false) => None,
+    }
+}
+
+pub fn asking(program: &Program) -> String {
+    format!("Asking what goes with {}", plain(&program.name))
+}
+
+pub fn uninstalling(program: &Program) -> String {
+    format!("Uninstalling {}", plain(&program.name))
 }
 
 fn source(source: Source) -> &'static str {
@@ -156,6 +224,29 @@ mod tests {
         assert_eq!(title(&preview), "Uninstall GIMP (300 MB)?");
         assert!(by_hand(&preview).starts_with("These need it and go too: gimp-gmic, krita. "));
         assert_eq!(text(&preview)[..2], ["Settings stay.", "Runs: pkexec apt-get"]);
+    }
+
+    #[test]
+    fn an_app_that_cannot_go_says_why() {
+        let mut app = Program::example("GIMP", "gimp");
+        assert_eq!((blocked(&app), others(&app)), (None, None));
+        (app.is_open, app.others) = (true, vec!["Help".into(), "Tips".into()]);
+        assert_eq!(blocked(&app).unwrap(), "GIMP is open. Quit it first.");
+        assert_eq!(others(&app).unwrap(), "with Help, Tips");
+        app.refusal = Some("The system needs it.".into());
+        assert_eq!(blocked(&app).unwrap(), "The system needs it.");
+    }
+
+    #[test]
+    fn what_is_not_on_show_is_explained() {
+        let listing = Listing { programs: vec![Program::example("A", "a")], problems: vec!["rpm failed.".into()] };
+        assert_eq!(notes(&listing, Show::All), ["rpm failed."]);
+        assert!(notes(&listing, Show::Unused)[1].starts_with("1 more app: nothing records"));
+        assert_eq!(nothing(None, Show::All, "", 6), READING);
+        assert_eq!(nothing(Some(&listing), Show::Unused, "x", 6), "No app matches.");
+        assert!(nothing(Some(&listing), Show::Unused, " ", 1).ends_with("unopened for 1 month."));
+        let titles = choices(Some(&listing), 6).map(|(_, title)| title);
+        assert_eq!(titles, ["Not Opened for 6 months", "All 1"]);
     }
 
     #[test]

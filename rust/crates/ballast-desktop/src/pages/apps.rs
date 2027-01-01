@@ -14,7 +14,6 @@ use gpui::{
 
 use super::Page;
 use crate::logic::apps::{self as logic, Show};
-use crate::logic::text::plural;
 use crate::state::{Ballast, Question, Typed, Work, read};
 use crate::ui::input::{Field, FieldEvent};
 use crate::ui::scrollbar::scrollbar;
@@ -89,7 +88,7 @@ impl Apps {
     fn ask(&mut self, program: Program, cx: &mut Context<Self>) {
         let Some(listing) = self.listing.clone() else { return };
         self.by_hand = None;
-        let (this, title) = (cx.weak_entity(), format!("Asking what goes with {}", plain(&program.name)));
+        let (this, title) = (cx.weak_entity(), logic::asking(&program));
         let known = listing.clone();
         self.model.update(cx, |model, cx| {
             let look = move |_: &(dyn Fn(_) + Sync)| logic::preview(&program, &known);
@@ -126,12 +125,7 @@ impl Apps {
         };
         let t = theme(cx);
         let is_busy = self.model.read(cx).job.is_some() || self.reading.is_some();
-        let why = match (&program.refusal, program.is_open) {
-            (Some(refusal), _) => Some(plain(refusal)),
-            (None, true) => Some(format!("{} is open. Quit it first.", plain(&program.name))),
-            (None, false) => None,
-        };
-        let others = (!program.others.is_empty()).then(|| format!("with {}", plain(&program.others.join(", "))));
+        let (why, others) = (logic::blocked(program), logic::others(program));
         let asked = program.clone();
         let button = Button::new(("uninstall-app", at), "Uninstall…")
             .disabled(is_busy || why.is_some())
@@ -171,17 +165,9 @@ impl Apps {
     fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_busy = self.model.read(cx).job.is_some() || self.reading.is_some();
         let months = self.model.read(cx).preferences.stale_months;
-        let programs = self.listing.as_ref().map_or(&[][..], |l| &l.programs);
-        let from = programs.iter().find_map(|p| p.last_opened.as_ref()).map(|o| o.from);
-        let note = match from {
-            Some(from) => format!("When apps were open is from {from}."),
-            None => "Ballast only goes by the system's own record of apps being opened.".into(),
-        };
-        let choices = [
-            (Show::Unused, format!("Not Opened for {}", plural(months.max(0) as usize, "month"))),
-            (Show::All, format!("All {}", programs.len())),
-        ]
-        .map(|(show, title)| {
+        let listing = self.listing.as_deref();
+        let note = logic::record(listing);
+        let choices = logic::choices(listing, months).map(|(show, title)| {
             Button::new(if show == Show::All { "all-apps" } else { "unused-apps" }, title)
                 .chosen(self.show == show)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -225,15 +211,7 @@ impl Apps {
 
     /// What isn't in the list, and why.
     fn notes(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let listing = self.listing.as_ref()?;
-        let mut lines: Vec<String> = listing.problems.iter().map(|p| plain(p)).collect();
-        let hidden = logic::without_record(&listing.programs);
-        if self.show == Show::Unused && hidden > 0 {
-            lines.push(format!(
-                "{}: nothing records well enough when they were opened. All lists them.",
-                plural(hidden, "more app")
-            ));
-        }
+        let lines = logic::notes(self.listing.as_ref()?, self.show);
         (!lines.is_empty()).then(|| {
             let t = theme(cx);
             let lines = lines.into_iter().map(|line| {
@@ -249,13 +227,8 @@ impl Apps {
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let months = plural(self.model.read(cx).preferences.stale_months.max(0) as usize, "month");
-        let text = match &self.listing {
-            None => "Reading what's installed…".to_owned(),
-            Some(_) if !self.search.read(cx).text().trim().is_empty() => "No app matches.".into(),
-            Some(_) if self.show == Show::Unused => format!("No app here is known to be unopened for {months}."),
-            Some(_) => "There are no apps Ballast could uninstall.".into(),
-        };
+        let months = self.model.read(cx).preferences.stale_months;
+        let text = logic::nothing(self.listing.as_deref(), self.show, self.search.read(cx).text(), months);
         surface(cx).p_4().child(quiet(text, cx))
     }
 }
@@ -268,11 +241,11 @@ fn uninstall(
     page: gpui::WeakEntity<Apps>,
     cx: &mut Context<Ballast>,
 ) {
-    let title = format!("Uninstalling {}", plain(&preview.program.name));
+    let title = logic::uninstalling(&preview.program);
     let task = move |_: &(dyn Fn(_) + Sync)| logic::uninstall(&preview, &listing);
     model.begin(Work::Change, &title, None, cx, task, move |model, result, cx| {
         match result {
-            Ok(None) => model.notice = Some("Nothing was changed: the administrator's password wasn't given.".into()),
+            Ok(None) => model.notice = Some(logic::NOT_GIVEN.into()),
             Ok(Some((removed, left))) => {
                 let text = plain(&removed.message);
                 if removed.is_gone {

@@ -41,6 +41,9 @@ pub fn known(unix: i64) -> Option<i64> {
     Some(unix).filter(|at| *at >= 631_152_000)
 }
 
+/// Before the word a question asks for, when a yes is typed out.
+pub const TO_TYPE: &str = "This can't be undone. To do it, type ";
+
 /// Whether what was typed is the word a question asks for, as the command
 /// line takes it.
 pub fn is_typed(word: &str, typed: &str) -> bool {
