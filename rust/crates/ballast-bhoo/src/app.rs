@@ -2,6 +2,7 @@
 
 use ballast_app::cleanup::Tick;
 use ballast_app::engine::DiskId;
+use ballast_app::text::TO_TYPE;
 use ballast_app::welcome;
 use ballast_core::{dates, format, status};
 use bhoo::window::FrameAction;
@@ -9,6 +10,7 @@ use bhoo::{
     Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShape, Rect, Response, Role, TextStyle, Waker,
 };
 
+use crate::apps::Apps;
 use crate::cleanup::CleanUp;
 use crate::drives::Drives;
 use crate::duplicates::Duplicates;
@@ -18,7 +20,7 @@ use crate::health::Health;
 use crate::history::History;
 use crate::home::Home;
 use crate::performance::Performance;
-use crate::state::{PageId, State, Work};
+use crate::state::{PageId, Question, State, Work};
 use crate::ui::{
     self, BOLD, Button, CONTROL, GAP, HEADING, HERO, LINE, Look, MARGIN, MEDIUM, SMALL, Scroller, Space, TALL, TEXT,
     TICK,
@@ -35,6 +37,8 @@ const UNDERSTOOD_LABEL: u64 = 5106;
 const QUIT: u64 = 5107;
 const WELCOME: u64 = 5108;
 const SIDE: u64 = 5109;
+const QUESTION: u64 = 5110;
+const WORD: u64 = 5111;
 
 /// A page in the sidebar.
 struct Entry {
@@ -44,12 +48,13 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 9] = [
+const PAGES: [Entry; 10] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
     Entry { id: PageId::Duplicates, title: "Duplicates", icon: "copy-check", group: "Storage" },
+    Entry { id: PageId::Apps, title: "Unused Apps", icon: "app-window", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
@@ -63,6 +68,8 @@ const NARROW: f32 = 760.;
 const ROW: f32 = 30.;
 const GROUP: f32 = 36.;
 const IN_BETWEEN: f32 = 14.;
+/// Of the list of what goes for good.
+const GOES: f32 = 26.;
 
 pub struct App {
     state: State,
@@ -72,11 +79,16 @@ pub struct App {
     explorer: Explorer,
     growth: Growth,
     duplicates: Duplicates,
+    apps: Apps,
     drives: Drives,
     history: History,
     performance: Performance,
     health: Health,
     modal: ModalState,
+    /// How far the question's words are scrolled.
+    asked: Scroller,
+    /// The question was just opened, and asks for a word.
+    is_word_wanted: bool,
     scroll: Scroller,
     /// How far the sidebar is scrolled, in a window too low for all of it.
     side: f32,
@@ -102,11 +114,14 @@ impl App {
             explorer: Explorer::default(),
             growth: Growth::default(),
             duplicates: Duplicates::default(),
+            apps: Apps::default(),
             drives: Drives::default(),
             history: History::default(),
             performance: Performance::default(),
             health: Health::default(),
             modal: ModalState::default(),
+            asked: Scroller::default(),
+            is_word_wanted: false,
             scroll: Scroller::default(),
             side: 0.,
             is_row_wanted: true,
@@ -185,6 +200,7 @@ impl App {
         if frame.pressed_key(Key::Shortcut('f')) {
             match self.page {
                 PageId::Performance => self.performance.find(frame),
+                PageId::Apps => self.apps.find(frame),
                 _ if !self.state.has_index => {}
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
@@ -204,19 +220,20 @@ impl App {
         (self.page, self.is_row_wanted) = (page, true);
         match page {
             PageId::Drives => self.state.look_for_drives(),
+            PageId::Apps if self.state.apps.is_none() => self.state.look_for_apps(),
             PageId::Growth => self.growth.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::Health => self.state.keep_health_fresh(),
-            PageId::CleanUp | PageId::Explorer | PageId::Duplicates | PageId::Performance => {}
+            PageId::CleanUp | PageId::Explorer | PageId::Duplicates | PageId::Apps | PageId::Performance => {}
         }
     }
 
     fn content(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect) {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
-            PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
+            PageId::CleanUp => self.state.is_cleaning() || self.state.report.is_some(),
             PageId::Home | PageId::Explorer | PageId::Growth | PageId::Duplicates => false,
-            PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
+            PageId::Apps | PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
             return self.welcome(frame, look, area);
@@ -227,6 +244,7 @@ impl App {
             PageId::Explorer => self.explorer.show(frame, look, area, &mut self.state),
             PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
             PageId::Duplicates => self.duplicates.show(frame, look, area, &mut self.state),
+            PageId::Apps => self.apps.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
@@ -422,8 +440,8 @@ impl App {
             Some(error) => format!(
                 "{error}. Nothing can be cleaned until it's fixed, because it says which folders are protected."
             ),
-            None => match &self.state.error {
-                Some(error) => error.clone(),
+            None => match self.state.error.as_ref().or(self.state.notice.as_ref()) {
+                Some(text) => text.clone(),
                 None => return,
             },
         };
@@ -436,13 +454,15 @@ impl App {
         ui::hairline(frame, look, Rect { y: place.y + place.height - 1., ..place });
         let mut line = Space(Rect { height: height + 16., ..place }).inset(MARGIN, 8.);
         let left = line.left(17., GAP);
-        ui::icon(frame, "circle-alert", left, 17., p.hazard);
+        let is_wrong = !can_dismiss || self.state.error.is_some();
+        let (mark, color) = if is_wrong { ("circle-alert", p.hazard) } else { ("info", p.quiet) };
+        ui::icon(frame, mark, left, 17., color);
         if can_dismiss {
             let dismiss = Button { label: "Dismiss", icon: Some("x"), is_icon_only: true, ..Button::default() };
             let right = line.right(CONTROL, GAP);
             let right = Rect { y: right.y + (right.height - CONTROL) / 2., height: CONTROL, ..right };
             if dismiss.show(frame, look, DISMISS, right) {
-                self.state.error = None;
+                (self.state.error, self.state.notice) = (None, None);
                 frame.request_animation();
             }
         }
@@ -508,47 +528,91 @@ impl App {
 
     fn ask(&mut self, frame: &mut Frame<'_>, look: &Look, window: Rect) {
         let p = &look.palette;
-        let Some(question) = &self.state.question else {
+        let Some(question) = &mut self.state.question else {
             self.modal.close();
             frame.modal(&mut self.modal, "", modal_look(look, [0., 0.]), |_| {});
             return;
         };
         if !self.modal.is_open() {
             frame.open_modal(&mut self.modal);
+            self.asked.rewind();
+            self.is_word_wanted = question.typed.is_some();
             return;
         }
-        let (title, texts, is_irreversible) = (&question.title, &question.texts, question.is_irreversible);
+        let is_ready = question.is_ready();
+        let Question { title, texts, confirm, is_irreversible, is_understood, typed, .. } = question;
+        let has_box = *is_irreversible && typed.is_none();
         let confirm = Button {
-            label: &question.confirm,
-            is_primary: !is_irreversible,
-            is_destructive: is_irreversible,
-            is_disabled: !question.is_ready(),
+            label: confirm,
+            is_primary: !*is_irreversible,
+            is_destructive: *is_irreversible,
+            is_disabled: !is_ready,
             ..Button::default()
         };
         let cancel = Button { label: "Cancel", ..Button::default() };
         const PADDING: f32 = 20.;
-        let width = (window.width - 48.).min(460.);
+        let width = (window.width - 48.).min(if typed.is_some() { 560. } else { 460. });
         let inner = width - PADDING * 2.;
-        let lines = |text: &str, style| frame.paragraph_lines(text, inner, style).max(1) as f32;
-        let words: f32 = texts.iter().map(|text| lines(text, TEXT) * LINE + GAP).sum();
-        let box_height = if is_irreversible { TICK + GAP } else { 0. };
+        let height_of = |text: &str, style, line| frame.paragraph_lines(text, inner, style).max(1) as f32 * line;
         let (yes, no) = (confirm.width(frame), cancel.width(frame));
         // Long words on the button go under each other in a narrow window.
         let is_stacked = yes + no + 8. > inner;
         let buttons = if is_stacked { CONTROL * 2. + 8. } else { CONTROL };
-        let height = PADDING * 2. + lines(title, HEADING) * TALL + GAP + words + box_height + 8. + buttons;
+        // What to type stays in sight, unless it's the names of many packages.
+        let word = typed.as_ref().map_or(0., |typed| LINE + height_of(&typed.word, BOLD, LINE) + GAP);
+        let is_word_long = word > LINE * 4.;
+        let below = if has_box { TICK + GAP } else { 0. }
+            + if typed.is_some() { CONTROL + GAP } else { 0. }
+            + if is_word_long { 0. } else { word }
+            + 8.
+            + buttons;
+        let words = texts.iter().map(|text| height_of(text, TEXT, LINE) + GAP).sum::<f32>()
+            + height_of(title, HEADING, TALL)
+            + GAP
+            + if is_word_long { word } else { 0. };
+        let count = typed.as_ref().map_or(0, |typed| typed.items.len()) as f32;
+        let listed = if count > 0. { (count * GOES + 2.).min(GOES * 9.5) + GAP } else { 0. };
+        // In a small window the words scroll, and the answer stays in sight.
+        let most = window.height - 24. - PADDING * 2. - below;
+        let above = (words + listed).min(most.max(LINE * 3.));
+        let height = PADDING * 2. + above + below;
 
-        let (mut answer, mut is_flipped) = (None, false);
+        let (mut answer, mut is_flipped, mut is_typing) = (None, false, false);
+        let (asked, is_word_wanted) = (&mut self.asked, &mut self.is_word_wanted);
         let left = frame.modal(&mut self.modal, title, modal_look(look, [width, height]), |frame| {
             let mut space = Space(middle_of(window, width, height)).inset(PADDING, PADDING);
-            space.paragraph(frame, title, HEADING, p.text, GAP);
-            for text in texts {
-                space.paragraph(frame, text, TEXT, p.quiet, GAP);
+            // The scrollbar goes beside the words.
+            let area = space.top(above, 0.);
+            let area = Rect { width: inner + PADDING - 4., ..area };
+            asked.roll(frame, QUESTION, area, (0., false), |frame, mut space| {
+                space.0.width = inner;
+                space.paragraph(frame, title, HEADING, p.text, GAP);
+                for text in texts.iter() {
+                    space.paragraph(frame, text, TEXT, p.quiet, GAP);
+                }
+                if let Some(typed) = typed.as_ref() {
+                    if is_word_long {
+                        to_type(frame, look, &mut space, &typed.word);
+                    }
+                    goes(frame, look, &mut space, area, &typed.items);
+                }
+                space
+            });
+            if let Some(typed) = typed.as_mut() {
+                if !is_word_long {
+                    to_type(frame, look, &mut space, &typed.word);
+                }
+                let place = space.top(CONTROL, GAP);
+                if std::mem::take(is_word_wanted) {
+                    frame.request_focus(WORD);
+                }
+                let label = format!("{TO_TYPE}{}", typed.word);
+                is_typing = ui::text_field(frame, look, WORD, place, (&label, "Type it here"), &mut typed.editor);
             }
-            if is_irreversible {
+            if has_box {
                 const LABEL: &str = "I understand this can't be undone";
                 let mut line = Space(space.top(TICK, GAP));
-                let tick = if question.is_understood { Tick::On } else { Tick::Off };
+                let tick = if *is_understood { Tick::On } else { Tick::Off };
                 let square = line.left(TICK, 4.);
                 is_flipped = ui::tick_box(frame, look, UNDERSTOOD, square, LABEL, tick, true);
                 let options = ControlOptions { tab_stop: false, ..ControlOptions::default() };
@@ -575,8 +639,8 @@ impl App {
                 answer = Some(true);
             }
         });
-        if is_flipped && let Some(question) = &mut self.state.question {
-            question.is_understood = !question.is_understood;
+        *is_understood ^= is_flipped;
+        if is_flipped || is_typing {
             frame.request_animation();
         }
         match answer {
@@ -587,6 +651,31 @@ impl App {
         }
         self.modal.close();
         frame.request_animation();
+    }
+}
+
+/// What to type for a yes. It can be the names of many packages.
+fn to_type(frame: &mut Frame<'_>, look: &Look, space: &mut Space, word: &str) {
+    let line = space.top(LINE, 0.);
+    ui::text(frame, line, TO_TYPE.trim_end(), TEXT, look.palette.text);
+    space.paragraph(frame, word, BOLD, look.palette.text, GAP);
+}
+
+/// Everything that goes for good, however many there are.
+fn goes(frame: &mut Frame<'_>, look: &Look, space: &mut Space, area: Rect, items: &[[String; 2]]) {
+    let p = &look.palette;
+    let place = space.top(items.len() as f32 * GOES + 2., GAP);
+    frame.paint_outline(place, 6., 1., p.contour);
+    let mut rows = Space(place).inset(GAP, 1.);
+    for [name, facts] in items {
+        let row = rows.top(GOES, 0.);
+        if ui::is_seen(row, area) {
+            let mut row = Space(row);
+            let width = (frame.text_width(facts, SMALL).ceil() + 1.).min(row.0.width * 0.6);
+            let right = row.right(width, GAP);
+            ui::text(frame, right, facts, SMALL, p.quiet);
+            ui::text(frame, row.0, name, SMALL, p.text);
+        }
     }
 }
 
@@ -640,7 +729,7 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{duplicates, explorer, growth, health, performance};
+    use crate::{apps, duplicates, explorer, growth, health, performance};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -651,6 +740,7 @@ mod tests {
     use ballast_core::cleaner::{Outcome, PlanItem};
     use ballast_core::findings::{Action, Inputs, Pile};
     use ballast_core::history::TrashMove;
+    use ballast_core::programs::Removed;
     use ballast_core::reclaim::Reclaim;
     use ballast_core::safety::Safety;
     use ballast_core::status::{Kind, Segment, Status};
@@ -720,6 +810,7 @@ mod tests {
         fn with(mut state: State, size: (f32, f32)) -> Self {
             // No test asks the system.
             state.health = Some(health::tests::report(0));
+            state.apps = Some(Arc::new(apps::tests::listing(40)));
             let app = App { page: PageId::CleanUp, health: health::tests::still(), ..App::with(state) };
             // Nobody looks, so nothing is measured.
             let mut ui = Ui::default();
@@ -781,9 +872,9 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for (key, entry) in ('1'..='9').zip(&PAGES) {
-                window.press(Key::Shortcut(key));
-                assert!(window.app.page == entry.id);
+            for entry in &PAGES {
+                window.app.go_to(entry.id);
+                window.rest();
                 match entry.id {
                     PageId::Growth => window.app.growth = growth::tests::still(),
                     PageId::Duplicates => window.app.state.copies = Some(Copies::new(duplicates::tests::found(40))),
@@ -1210,7 +1301,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('7'));
+        window.press(Key::Shortcut('8'));
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
@@ -1283,8 +1374,8 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in '1'..='9' {
-            window.press(Key::Shortcut(page));
+        for entry in &PAGES {
+            window.app.go_to(entry.id);
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
             window.app.history = still(vec![past("a", 3, (3, 2))]);
@@ -1294,7 +1385,7 @@ mod tests {
             for _ in 0..60 {
                 window.draw(Input::default());
             }
-            assert!(!window.ui.needs_redraw() && window.ui.next_wakeup().is_none(), "page {page}");
+            assert!(!window.ui.needs_redraw() && window.ui.next_wakeup().is_none(), "{}", entry.title);
         }
         assert!(matches!(window.action, FrameAction::Wait));
         window.press(Key::Tab);
@@ -1346,12 +1437,133 @@ mod tests {
             window.find(name).filter(|row| row.height >= ROW - 1. && row.y + row.height <= limit)
         };
         assert!(row(&window, "Home").is_some() && row(&window, "Health").is_none(), "there isn't room for all");
-        window.press(Key::Shortcut('9'));
+        window.app.go_to(PageId::Health);
         window.rest();
         assert!(row(&window, "Health").is_some(), "{:?}", window.find("Health"));
         window.press(Key::Shortcut('1'));
         window.rest();
         assert!(row(&window, "Home").is_some());
+    }
+
+    fn on_apps(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.go_to(PageId::Apps);
+        window.rest();
+        window
+    }
+
+    fn type_in(window: &mut Window, text: &str) {
+        for c in text.chars() {
+            window.press(if c == ' ' { Key::Space } else { Key::Character(c) });
+        }
+        window.rest();
+    }
+
+    /// Asks about the first app in the list, which takes so many others along.
+    fn ask_about_the_first(window: &mut Window, also: usize, can_ask: bool) {
+        let listing = window.app.state.apps.clone().unwrap();
+        let preview = apps::tests::preview(&listing.programs[0], also, can_ask);
+        window.app.state.ask_to_uninstall(preview, listing);
+        window.rest();
+    }
+
+    #[test]
+    fn apps_show_with_when_they_were_opened_and_why_they_stay() {
+        for size in [(1080., 760.), (480., 900.)] {
+            let mut window = on_apps(size);
+            assert!(says(&mut window, "Old Editor") && says(&mut window, "Last seen open 1 year ago"));
+            assert!(says(&mut window, "1 more app: nothing records") && !says(&mut window, "Browser"));
+            window.click("All 43");
+            window.rest();
+            assert!(says(&mut window, "Browser is open."));
+            // That row's button does nothing.
+            let button = window.find("Uninstall…").unwrap();
+            window.click_at(button.x + 5., button.y + 5.);
+            assert!(window.app.state.job.is_none());
+            window.press(Key::Shortcut('f'));
+            type_in(&mut window, "files");
+            assert!(says(&mut window, "The desktop needs this one") && !says(&mut window, "Browser"));
+            type_in(&mut window, "zzz");
+            assert!(says(&mut window, "No app matches."));
+            window.press(Key::Escape);
+            window.rest();
+            assert!(says(&mut window, "Browser"));
+        }
+    }
+
+    #[test]
+    fn an_app_goes_only_after_its_name_was_typed() {
+        let mut window = on_apps((1080., 760.));
+        ask_about_the_first(&mut window, 2, true);
+        assert!(says(&mut window, "Uninstall Old Editor (300 MB)?") && says(&mut window, "plugin-1"));
+        window.click("Uninstall");
+        assert!(window.app.state.question.is_some(), "nothing was typed");
+        // The field has the keys from the start.
+        type_in(&mut window, "old editor plugin-0");
+        assert!(!window.app.state.question.as_ref().unwrap().is_ready());
+        type_in(&mut window, " plugin-1");
+        assert!(window.app.state.question.as_ref().unwrap().is_ready());
+        window.press(Key::Escape);
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+        // Another question starts with an empty field.
+        ask_about_the_first(&mut window, 0, true);
+        assert!(!window.app.state.question.as_ref().unwrap().is_ready());
+    }
+
+    #[test]
+    fn the_answer_stays_in_sight_however_much_goes() {
+        for (size, also) in [((480., 420.), 0), ((480., 420.), 60), ((1080., 760.), 60), ((700., 500.), 3)] {
+            let mut window = on_apps(size);
+            ask_about_the_first(&mut window, also, true);
+            for name in ["Cancel", "Uninstall"] {
+                let b = window.find(name).unwrap_or_else(|| panic!("{name} in {size:?}"));
+                assert!(b.y > 0. && b.y + b.height <= size.1 - 12., "{name} {b:?} in {size:?} with {also}");
+            }
+            assert!(says(&mut window, "To do it, type") || also > 9);
+        }
+    }
+
+    #[test]
+    fn without_a_way_to_ask_for_the_password_there_is_the_command() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = on_apps(size);
+            ask_about_the_first(&mut window, 0, false);
+            assert!(window.app.state.question.is_none());
+            assert!(says(&mut window, "sudo apt-get remove old editor") && window.find("Copy the Command").is_some());
+        }
+    }
+
+    #[test]
+    fn what_an_app_leaves_behind_is_a_question_of_its_own() {
+        let removed = |is_gone| Removed { is_gone, message: "Old Editor is uninstalled.".into() };
+        let mut window = on_apps((1080., 760.));
+        let data = suggestion("/h/.var/app/old", Category::AppData, 5_000_000, Safety::caution("Its settings.")).item;
+        window.app.state.uninstalled(Ok(Some((removed(true), Some(data)))));
+        window.rest();
+        let question = window.app.state.question.as_ref().unwrap();
+        assert!(!question.is_irreversible && question.typed.is_none(), "it goes to the Trash");
+        assert!(says(&mut window, "Old Editor is uninstalled."));
+        window.press(Key::Escape);
+
+        window.app.state.uninstalled(Ok(None));
+        window.rest();
+        assert!(says(&mut window, "the administrator's password wasn't given") && window.app.state.error.is_none());
+        window.app.state.uninstalled(Ok(Some((removed(false), None))));
+        assert!(window.app.state.error.is_some() && window.app.state.question.is_none());
+    }
+
+    #[test]
+    fn what_is_told_goes_with_the_next_thing_that_starts() {
+        let mut window = on_apps((1080., 760.));
+        window.app.state.notice = Some("Old Editor is uninstalled.".into());
+        assert!(says(&mut window, "Old Editor is uninstalled."));
+        window.click("Dismiss");
+        window.rest();
+        assert!(!says(&mut window, "Old Editor is uninstalled."));
+        window.app.state.notice = Some("Again.".into());
+        window.app.state.scan_nothing();
+        assert!(window.app.state.notice.is_none());
     }
 
     fn on_duplicates(size: (f32, f32)) -> Window {
@@ -1574,7 +1786,7 @@ mod tests {
     #[test]
     fn the_names_beside_a_narrow_sidebar_are_all_there() {
         let mut window = Window::new((480., 420.));
-        window.press(Key::Shortcut('8'));
+        window.press(Key::Shortcut('9'));
         window.press(Key::Tab);
         window.press(Key::Tab);
         window.rest();

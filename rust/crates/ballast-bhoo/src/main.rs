@@ -6,6 +6,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod apps;
 mod assets;
 mod chart;
 mod cleanup;
