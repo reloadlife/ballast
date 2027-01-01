@@ -7,6 +7,7 @@ use ballast_app::block::Part;
 use ballast_app::cleanup::View;
 use ballast_app::consequences::Consequences;
 use ballast_app::drives;
+use ballast_app::duplicates::{self as copies, Planned};
 use ballast_app::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use ballast_app::findings;
 use ballast_app::health as health_words;
@@ -18,6 +19,7 @@ use ballast_app::progress::Progress;
 use ballast_app::text::{TRASH, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
+use ballast_core::duplicates::Report as Found;
 use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::health;
 use ballast_core::monitor::groups::Group;
@@ -31,6 +33,8 @@ use ballast_core::vulnerabilities::{self, Inventory};
 use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, Waker};
 
+use crate::duplicates::Copies;
+
 /// Seconds between two looks at how far something is. The window has better
 /// things to do.
 const PROGRESS: f64 = 0.2;
@@ -41,6 +45,7 @@ pub enum PageId {
     CleanUp,
     Explorer,
     Growth,
+    Duplicates,
     Drives,
     History,
     Performance,
@@ -65,6 +70,10 @@ enum News {
     Measured(Result<Loaded>),
     /// To look through on Clean Up, and the drive it was found on.
     Found(Result<Vec<PlanItem>>, Option<MountedVolume>),
+    /// Large files with the same contents.
+    Compared(Result<Found>),
+    /// The copies that were picked, and what's known about each now.
+    Judged(Vec<Planned>, Result<Vec<Vec<PlanItem>>>),
     /// A drive's index is gone.
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
@@ -110,6 +119,8 @@ pub struct Question {
 enum Yes {
     /// What's confirmed is what's cleaned, even if the list changes meanwhile.
     Clean { items: Vec<PlanItem>, permanently: bool },
+    /// Copies of these files, each while the one that's kept is there.
+    Remove { found: Arc<Found>, planned: Vec<(Planned, Vec<PlanItem>)> },
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
@@ -153,6 +164,8 @@ pub struct State {
     /// How Put Back went, for each cleanup.
     pub returned: Returned,
     pub question: Option<Question>,
+    /// Files that are there twice, once they were compared.
+    pub copies: Option<Copies>,
     /// An app that's being asked to go.
     ending: Option<Background<Result<()>>>,
 
@@ -203,6 +216,7 @@ impl State {
             report: None,
             returned: Returned::default(),
             question: None,
+            copies: None,
             ending: None,
             findings: Vec::new(),
             put_off: 0,
@@ -349,6 +363,9 @@ impl State {
                 match report {
                     Ok(report) => {
                         self.change_plan(|plan, list| plan.took(&report, list));
+                        if let Some(copies) = &mut self.copies {
+                            copies.took(&report);
+                        }
                         self.report = Some(report);
                     }
                     Err(error) => self.fail(Some(error)),
@@ -369,6 +386,9 @@ impl State {
                 self.open_clean_up(View::default());
             }
             News::Found(Err(error), _) => self.fail(Some(error)),
+            News::Compared(Ok(found)) => self.copies = Some(Copies::new(found)),
+            News::Judged(planned, Ok(items)) => self.ask_to_remove(planned, items),
+            News::Compared(Err(error)) | News::Judged(_, Err(error)) => self.fail(Some(error)),
             News::Forgot(id, result) => {
                 if let Err(error) = result {
                     self.fail(Some(error));
@@ -673,6 +693,39 @@ impl State {
         }
     }
 
+    // MARK: Copies
+
+    pub fn compare_files(&mut self) {
+        let cancel = CancelFlag::new();
+        let flag = cancel.clone();
+        self.begin(Work::Read, copies::COMPARING, Some(cancel), move |report| {
+            News::Compared(tools::find_duplicates(&flag, |at| {
+                let (detail, fraction) = copies::progress(at);
+                report.update(News::Progress(Progress { title: copies::COMPARING.into(), detail, fraction }));
+            }))
+        });
+    }
+
+    /// Looks the picked copies up as things are now, then asks.
+    pub fn check_copies(&mut self) {
+        let Some(copies) = self.copies.as_ref().filter(|_| self.settings_error.is_none()) else { return };
+        let planned = copies.plan();
+        if !planned.is_empty() {
+            self.begin(Work::Read, copies::CHECKING, None, move |_| {
+                let items = tools::judge_copies(&planned);
+                News::Judged(planned, items)
+            });
+        }
+    }
+
+    fn ask_to_remove(&mut self, planned: Vec<Planned>, items: Vec<Vec<PlanItem>>) {
+        // What was ticked meanwhile is for another question.
+        let Some(copies) = self.copies.as_ref().filter(|copies| copies.plan() == planned) else { return };
+        let (title, texts, confirm) = copies::question(copies::total(&planned));
+        let yes = Yes::Remove { found: copies.report.clone(), planned: planned.into_iter().zip(items).collect() };
+        self.question = Some(Question { title, texts, confirm, is_irreversible: false, is_understood: false, yes });
+    }
+
     // MARK: Cleaning
 
     pub fn change_plan(&mut self, change: impl FnOnce(&mut Plan, &[Suggestion])) {
@@ -716,6 +769,10 @@ impl State {
         match question.yes {
             Yes::End(..) => {}
             Yes::Clean { items, permanently } => self.clean(items, permanently),
+            Yes::Remove { found, planned } => {
+                let items = planned.iter().flat_map(|(_, items)| items.clone()).collect();
+                self.remove(items, move |cancel, done| tools::remove_duplicates(&found, &planned, cancel, done));
+            }
             Yes::Send(packages) => {
                 let cancel = CancelFlag::new();
                 let flag = cancel.clone();
@@ -734,15 +791,25 @@ impl State {
     }
 
     fn clean(&mut self, items: Vec<PlanItem>, permanently: bool) {
+        let (list, drives) = (items.clone(), self.plan.picked_on.clone());
+        self.remove(items, move |cancel, done| engine::clean(&list, drives, permanently, cancel, done));
+    }
+
+    /// Shows how far it is on Clean Up, and then what came of it.
+    fn remove(
+        &mut self,
+        items: Vec<PlanItem>,
+        task: impl FnOnce(CancelFlag, &dyn Fn(usize)) -> Result<CleanReport> + Send + 'static,
+    ) {
         (self.report, self.returned) = (None, Returned::default());
-        let (list, drives, cancel) = (Arc::new(items), self.plan.picked_on.clone(), CancelFlag::new());
-        let (items, flag) = (list.clone(), cancel.clone());
+        let cancel = CancelFlag::new();
+        let flag = cancel.clone();
         self.begin(Work::Clean, "Cleaning", Some(cancel), move |report| {
-            let result = engine::clean(&items, drives, permanently, flag, |done| report.update(News::Done(done)));
+            let result = task(flag, &|done| report.update(News::Done(done)));
             News::Cleaned(Box::new((result, engine::reload())))
         });
         if let Some(job) = &mut self.job {
-            (job.items, job.progress.fraction) = (list, Some(0.));
+            (job.items, job.progress.fraction) = (Arc::new(items), Some(0.));
         }
         self.go = Some(PageId::CleanUp);
     }

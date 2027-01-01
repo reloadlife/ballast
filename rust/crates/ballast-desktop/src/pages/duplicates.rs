@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use ballast_core::duplicates::{Copy, Group, Report};
 use ballast_core::sync::CancelFlag;
-use ballast_core::{format, paths};
 use gpui::{
     AnyElement, AnyView, ClickEvent, Context, Entity, FontWeight, IntoElement, ListAlignment, ListState, ParentElement,
     Render, ScrollHandle, Styled, Window, div, list, prelude::*, px,
@@ -13,8 +12,8 @@ use gpui::{
 
 use super::Page;
 use crate::logic::cleanup::Tick;
-use crate::logic::duplicates::{self, Choices, cant_keep};
-use crate::logic::text::{self, TRASH, plural};
+use crate::logic::duplicates::{self, COMPARING, Choices, cant_keep};
+use crate::logic::text::TRASH;
 use crate::logic::tools;
 use crate::state::{Ballast, Progress, Question, Work};
 use crate::ui::scrollbar::scrollbar;
@@ -29,8 +28,6 @@ pub const PAGE: Page = Page {
     badge: |_| 0,
     open: |model, _, cx| AnyView::from(cx.new(|cx| Duplicates::new(model, cx))),
 };
-
-const TITLE: &str = "Comparing large files";
 
 struct Duplicates {
     model: Entity<Ballast>,
@@ -87,13 +84,13 @@ impl Duplicates {
         self.model.update(cx, |model, cx| {
             model.begin(
                 Work::Read,
-                TITLE,
+                COMPARING,
                 Some(cancel.clone()),
                 cx,
                 move |report| {
                     tools::find_duplicates(&cancel, |at| {
                         let (detail, fraction) = duplicates::progress(at);
-                        report(Progress { title: TITLE.into(), detail, fraction });
+                        report(Progress { title: COMPARING.into(), detail, fraction });
                     })
                 },
                 move |model, result, cx| match result {
@@ -113,11 +110,12 @@ impl Duplicates {
     fn ask(&mut self, cx: &mut Context<Self>) {
         let Some(report) = self.report.clone() else { return };
         let planned = self.choices.plan(&report.groups);
+        let (title, text, confirm) = duplicates::question(duplicates::total(&planned));
         self.model.update(cx, |model, cx| {
             let judged = planned.clone();
             model.begin(
                 Work::Read,
-                "Checking the copies",
+                duplicates::CHECKING,
                 None,
                 cx,
                 move |_| tools::judge_copies(&judged),
@@ -125,18 +123,10 @@ impl Duplicates {
                     Ok(items) => {
                         let planned: Vec<_> = planned.into_iter().zip(items).collect();
                         let all: Vec<_> = planned.iter().flat_map(|(_, items)| items.clone()).collect();
-                        let bytes = planned.iter().flat_map(|(p, _)| &p.remove).map(|(_, bytes)| bytes).sum();
                         let question = Question {
-                            title: format!("Move {} to the {TRASH}?", plural(all.len(), "copy")),
-                            text: vec![
-                                "One copy of each stays. Ballast checks that it's still the same right before another goes."
-                                    .into(),
-                                format!(
-                                    "Emptying the {TRASH} then frees {}. Until then, Put Back returns them.",
-                                    format::bytes(bytes)
-                                ),
-                            ],
-                            confirm: format!("Move to {TRASH}"),
+                            title,
+                            text,
+                            confirm,
                             is_irreversible: false,
                             typed: None,
                             action: Box::new(move |model, cx| {
@@ -156,13 +146,8 @@ impl Duplicates {
     fn row(&mut self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(report) = self.report.clone() else { return div().into_any_element() };
         let Some(group) = report.groups.get(at) else { return div().into_any_element() };
-        let gain = match self.choices.kept(at, group) {
-            Some(kept) => format!("{} to gain", format::bytes(group.reclaimable(kept))),
-            // All of them are where a cleanup may take them.
-            None => "Pick the one that stays".into(),
-        };
-        let title = format!("{} of {}", plural(group.copies.len(), "copy"), format::bytes(group.size));
-        let name = paths::name(&group.copies[0].path).to_owned();
+        let (name, title) = (duplicates::name(group).to_owned(), duplicates::count(group));
+        let gain = self.choices.gain(at, group);
         let mut card = surface(cx).px_3().py_2().child(
             div()
                 .flex()
@@ -219,18 +204,14 @@ impl Duplicates {
             }
             cx.notify();
         });
-        // The set is named after its first copy.
-        let has_same_name = paths::name(&copy.path) == paths::name(&group.copies[0].path);
-        let place = if has_same_name { paths::parent(&copy.path).unwrap_or("/") } else { &copy.path };
-        let changed = format!("changed {}", text::changed(copy.modified));
-        let note = blocked.map_or(changed, str::to_owned);
+        let (place, note) = (duplicates::place(group, copy), self.choices.note(at, group, copy));
         div()
             .flex()
             .items_center()
             .gap_2()
             .py_1()
             .child(mark)
-            .child(div().flex_1().min_w_0().child(div().truncate().child(text::path(place))).child(quiet(note, cx)))
+            .child(div().flex_1().min_w_0().child(div().truncate().child(place)).child(quiet(note, cx)))
             .child(if is_kept {
                 div()
                     .flex()
@@ -254,14 +235,15 @@ impl Duplicates {
 
     fn intro(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let working = model.job.as_ref().filter(|j| j.title == TITLE).map(|j| ui::working(j, self.model.clone(), cx));
+        let working =
+            model.job.as_ref().filter(|j| j.title == COMPARING).map(|j| ui::working(j, self.model.clone(), cx));
         let is_busy = model.job.is_some();
         let body = match working {
             Some(working) => working,
             None => surface(cx).child(ui::empty(
                 "copy-check",
-                "Find files you have twice",
-                "Ballast compares the large files from the last scan. It reads as little as it can, one file at a time, and changes nothing.",
+                duplicates::FIND,
+                duplicates::FIND_NOTE,
                 Some(
                     Button::new("compare", "Compare Large Files")
                         .primary()
@@ -277,8 +259,7 @@ impl Duplicates {
 
     fn head(&self, report: &Report, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_busy = self.model.read(cx).job.is_some();
-        let sets = plural(report.groups.len(), "set");
-        let notes = report.notes().join(" ");
+        let gain = self.choices.reclaimable(&report.groups);
         div()
             .flex()
             .flex_wrap()
@@ -288,8 +269,8 @@ impl Duplicates {
                 div()
                     .flex_1()
                     .min_w(px(260.))
-                    .child(ui::heading(format!("{sets} of copies, {} to gain", format::bytes(report.reclaimable()))))
-                    .child(quiet(format!("Among {}. {notes}", plural(report.checked, "large file")), cx)),
+                    .child(ui::heading(duplicates::headline(report.groups.len(), gain)))
+                    .child(quiet(duplicates::details(report), cx)),
             )
             .child(
                 div()
@@ -321,24 +302,19 @@ impl Duplicates {
     fn footer(&self, report: &Report, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let is_busy = model.job.is_some() || model.settings_error.is_some();
-        let plan = self.choices.plan(&report.groups);
-        let copies: Vec<_> = plan.iter().flat_map(|p| &p.remove).collect();
-        let bytes = copies.iter().map(|(_, bytes)| bytes).sum();
-        let text = if copies.is_empty() {
-            "Nothing ticked".to_owned()
-        } else {
-            format!("{}, {}", plural(copies.len(), "copy"), format::bytes(bytes))
-        };
+        let total = duplicates::total(&self.choices.plan(&report.groups));
         let go = Button::new("remove-copies", format!("Move to {TRASH}…"))
             .primary()
-            .disabled(copies.is_empty() || is_busy)
+            .disabled(total.0 == 0 || is_busy)
             .on_click(cx.listener(|this, _, _, cx| this.ask(cx)));
         ui::in_column(
             div()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(tabular(div().flex_1().text_lg().font_weight(FontWeight::SEMIBOLD).child(text)))
+                .child(tabular(
+                    div().flex_1().text_lg().font_weight(FontWeight::SEMIBOLD).child(duplicates::summary(total)),
+                ))
                 .child(go),
         )
         .py_3()
@@ -349,15 +325,14 @@ impl Duplicates {
 
 impl Render for Duplicates {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_comparing = self.model.read(cx).job.as_ref().is_some_and(|j| j.title == TITLE);
+        let is_comparing = self.model.read(cx).job.as_ref().is_some_and(|j| j.title == COMPARING);
         let Some(report) = self.report.clone().filter(|_| !is_comparing) else { return self.intro(cx) };
         if report.groups.is_empty() {
-            let notes = report.notes().join(" ");
-            let text = format!("Compared {}. {notes}", plural(report.checked, "large file"));
+            let text = duplicates::none(&report);
             let again = Button::new("compare-again", "Compare Again")
                 .on_click(cx.listener(|this, _, _, cx| this.compare(cx)))
                 .into_any_element();
-            let nothing = surface(cx).child(ui::empty("circle-check", "No copies left over", &text, Some(again), cx));
+            let nothing = surface(cx).child(ui::empty("circle-check", duplicates::NONE, &text, Some(again), cx));
             return ui::page("no-duplicates", &self.scroll, nothing).into_any_element();
         }
         let entity = cx.entity();

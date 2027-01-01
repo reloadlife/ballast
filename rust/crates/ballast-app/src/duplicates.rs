@@ -4,9 +4,16 @@
 use std::collections::{HashMap, HashSet};
 
 use ballast_core::duplicates::{Copy, Group, Progress, Report, Stage};
-use ballast_core::format;
+use ballast_core::{format, paths};
 
-use super::text::plural;
+use super::cleanup::Tick;
+use super::text::{self, TRASH, plural};
+
+pub const COMPARING: &str = "Comparing large files";
+pub const CHECKING: &str = "Checking the copies";
+pub const FIND: &str = "Find files you have twice";
+pub const FIND_NOTE: &str = "Ballast compares the large files from the last scan. It reads as little as it can, one file at a time, and changes nothing.";
+pub const NONE: &str = "No copies left over";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Choices {
@@ -65,13 +72,67 @@ impl Choices {
         }
     }
 
+    /// Every copy in one group but the one that stays, if that's known.
+    pub fn set_group(&mut self, at: usize, group: &Group, goes: bool) {
+        for copy in &group.copies {
+            self.set(at, group, &copy.path, goes);
+        }
+    }
+
+    /// How many of a group's other copies go. None when none of them can.
+    pub fn tick(&self, at: usize, group: &Group) -> Option<Tick> {
+        let others = || group.copies.iter().filter(|c| self.can_go(at, group, c));
+        let (count, going) = (others().count(), others().filter(|c| self.goes(at, &c.path)).count());
+        (count > 0).then_some(match going {
+            0 => Tick::Off,
+            _ if going == count => Tick::On,
+            _ => Tick::Some,
+        })
+    }
+
     /// Every copy but the one that stays, wherever that's known.
     pub fn pick_all(&mut self, groups: &[Group]) {
         for (at, group) in groups.iter().enumerate() {
-            for copy in &group.copies {
-                self.set(at, group, &copy.path, true);
-            }
+            self.set_group(at, group, true);
         }
+    }
+
+    /// What the copies that can go would free. Those in the Trash only do
+    /// once it's emptied, which isn't done here.
+    fn saving(&self, at: usize, group: &Group) -> i64 {
+        let Some(kept) = self.kept(at, group) else { return 0 };
+        let freed = group.freed(kept);
+        let others = group.copies.iter().filter(|c| self.can_go(at, group, c));
+        others.filter_map(|c| freed.get(c.path.as_str())).sum()
+    }
+
+    /// What there is to gain, with the copies that stay now.
+    pub fn reclaimable(&self, groups: &[Group]) -> i64 {
+        groups.iter().enumerate().map(|(at, group)| self.saving(at, group)).sum()
+    }
+
+    /// The same for one group, in words.
+    pub fn gain(&self, at: usize, group: &Group) -> String {
+        match self.kept(at, group) {
+            // All of them are where a cleanup may take them.
+            None => "Pick the one that stays".into(),
+            Some(_) if self.tick(at, group).is_none() => "The rest is in the Trash".into(),
+            Some(_) => match self.saving(at, group) {
+                0 => "Nothing to gain".into(),
+                bytes => format!("{} to gain", format::bytes(bytes)),
+            },
+        }
+    }
+
+    /// Under a copy: why it can't be kept, or how old it is and whether it's
+    /// worth anything.
+    pub fn note(&self, at: usize, group: &Group, copy: &Copy) -> String {
+        if let Some(blocked) = cant_keep(group, copy) {
+            return blocked.into();
+        }
+        let changed = format!("changed {}", text::changed(copy.modified));
+        let freed = self.kept(at, group).and_then(|kept| group.freed(kept).get(copy.path.as_str()).copied());
+        if freed == Some(0) { format!("{changed} · shares its storage, so it frees nothing") } else { changed }
     }
 
     pub fn clear(&mut self) {
@@ -105,6 +166,62 @@ pub fn without(report: &Report, gone: &HashSet<&str>) -> Report {
         protected_files: report.protected_files,
         checked: report.checked,
     }
+}
+
+/// "12 sets of copies, 3.4 GB to gain"
+pub fn headline(sets: usize, gain: i64) -> String {
+    format!("{} of copies, {} to gain", plural(sets, "set"), format::bytes(gain))
+}
+
+/// What was compared, what was left out, and which copy is kept.
+pub fn details(report: &Report) -> String {
+    let compared = format!("Among {}.", plural(report.checked, "large file"));
+    let kept = "The oldest copy outside Downloads, the Desktop and the Trash stays, unless you pick another.";
+    [compared, kept.into()].into_iter().chain(report.notes()).collect::<Vec<_>>().join(" ")
+}
+
+/// When no copies were found.
+pub fn none(report: &Report) -> String {
+    let compared = format!("Compared {}.", plural(report.checked, "large file"));
+    std::iter::once(compared).chain(report.notes()).collect::<Vec<_>>().join(" ")
+}
+
+/// "3 copies of 1.2 GB"
+pub fn count(group: &Group) -> String {
+    format!("{} of {}", plural(group.copies.len(), "copy"), format::bytes(group.size))
+}
+
+/// A group is named after its first copy.
+pub fn name(group: &Group) -> &str {
+    paths::name(&group.copies[0].path)
+}
+
+/// Where a copy is, with its own name only if that's another one.
+pub fn place(group: &Group, copy: &Copy) -> String {
+    let has_same_name = paths::name(&copy.path) == name(group);
+    text::path(if has_same_name { paths::parent(&copy.path).unwrap_or("/") } else { &copy.path })
+}
+
+/// How many copies go, and what they give back.
+pub fn total(planned: &[Planned]) -> (usize, i64) {
+    let copies = planned.iter().flat_map(|p| &p.remove);
+    copies.fold((0, 0), |(count, bytes), (_, freed)| (count + 1, bytes + freed))
+}
+
+pub fn summary((count, bytes): (usize, i64)) -> String {
+    if count == 0 { "Nothing ticked".into() } else { format!("{}, {}", plural(count, "copy"), format::bytes(bytes)) }
+}
+
+/// What to ask before they go: a title, what it means, and the button.
+pub fn question((count, bytes): (usize, i64)) -> (String, Vec<String>, String) {
+    let stays = "One copy of each stays. Ballast checks that it's still the same right before another goes.";
+    let frees = if bytes > 0 {
+        format!("Emptying the {TRASH} then frees {}. Until then, Put Back returns them.", format::bytes(bytes))
+    } else {
+        "Their storage is shared, so this frees nothing. Put Back returns them.".into()
+    };
+    let title = format!("Move {} to the {TRASH}?", plural(count, "copy"));
+    (title, vec![stays.into(), frees], format!("Move to {TRASH}"))
 }
 
 /// How far a comparison is, and in words.
@@ -174,6 +291,59 @@ mod tests {
         choices.keep(0, &groups[0], "/h/.cache/b");
         choices.pick_all(&groups);
         assert_eq!(choices.plan(&groups)[0].remove[0].0, "/h/.cache/a");
+    }
+
+    #[test]
+    fn a_whole_group_is_ticked_at_once_and_says_how_much_of_it_is() {
+        let (_dir, group) = group(&[("/h/a", false), ("/h/b", false), ("/h/c", false), ("/h/.Trash/d", false)]);
+        let mut choices = Choices::default();
+        assert_eq!(choices.tick(0, &group), Some(Tick::Off));
+        choices.set(0, &group, "/h/b", true);
+        assert_eq!(choices.tick(0, &group), Some(Tick::Some));
+        choices.set_group(0, &group, true);
+        assert_eq!(choices.tick(0, &group), Some(Tick::On));
+        let groups = [group];
+        assert_eq!(summary(total(&choices.plan(&groups))), "2 copies, 200 bytes");
+        choices.set_group(0, &groups[0], false);
+        assert_eq!(summary(total(&choices.plan(&groups))), "Nothing ticked");
+    }
+
+    #[test]
+    fn a_group_nobody_decided_about_has_nothing_to_tick_or_to_gain() {
+        let (_dir, group) = group(&[("/h/.cache/a", true), ("/h/.cache/b", true)]);
+        let groups = [group];
+        let mut choices = Choices::default();
+        assert_eq!((choices.tick(0, &groups[0]), choices.reclaimable(&groups)), (None, 0));
+        assert_eq!(choices.gain(0, &groups[0]), "Pick the one that stays");
+        choices.keep(0, &groups[0], "/h/.cache/b");
+        assert_eq!((choices.tick(0, &groups[0]), choices.reclaimable(&groups)), (Some(Tick::Off), 100));
+    }
+
+    #[test]
+    fn what_is_in_the_trash_already_is_nothing_to_gain() {
+        let (_dir, first) = group(&[("/h/a", false), ("/h/b", false), ("/h/.Trash/c", false)]);
+        let (_dir, second) = group(&[("/h/a", false), ("/h/.Trash/c", false)]);
+        let groups = [first, second];
+        let mut choices = Choices::default();
+        assert_eq!(choices.gain(1, &groups[1]), "The rest is in the Trash");
+        let gain = choices.reclaimable(&groups);
+        choices.pick_all(&groups);
+        assert_eq!((gain, total(&choices.plan(&groups))), (100, (1, 100)));
+    }
+
+    #[test]
+    fn a_copy_that_frees_nothing_says_so() {
+        let (_dir, mut group) = group(&[("/h/a/x", false), ("/h/b/x", false), ("/h/b/y", false)]);
+        group.copies[1].stamp.identity.links = 2;
+        let choices = Choices::default();
+        assert!(choices.note(0, &group, &group.copies[1]).ends_with("so it frees nothing"));
+        assert!(!choices.note(0, &group, &group.copies[2]).contains("nothing"));
+        // The one that stays isn't about to free anything.
+        assert!(!choices.note(0, &group, &group.copies[0]).contains("nothing"));
+        let places = [1, 2].map(|i| place(&group, &group.copies[i]).replace('\\', "/"));
+        assert_eq!(places, ["/h/b", "/h/b/y"]);
+        assert!(question((1, 0)).1[1].contains("frees nothing"));
+        assert!(question((2, 5_000_000)).1[1].contains("frees 5"));
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod assets;
 mod chart;
 mod cleanup;
 mod drives;
+mod duplicates;
 mod explorer;
 mod files;
 mod growth;
