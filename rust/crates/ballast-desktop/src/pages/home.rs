@@ -13,8 +13,7 @@ use super::{Page, cleanup};
 use crate::logic::block::{self, Part, Scene};
 use crate::logic::cleanup::{Filter, View};
 use crate::logic::engine::{CAN_SCAN_AS_ADMIN, DiskId, Place};
-use crate::logic::findings;
-use crate::logic::text::TRASH;
+use crate::logic::{findings, welcome as first};
 use crate::state::{Ballast, Event};
 use crate::ui::{self, Button, HERO, Theme, hairline, icon, quiet, surface, tabular, theme, verdict_icon};
 
@@ -407,26 +406,8 @@ pub fn welcome(model: &Entity<Ballast>, _: &Window, cx: &mut App) -> impl IntoEl
                 .child(quiet(text, cx)),
         )
     };
-    let facts = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .max_w(px(480.))
-        .child(fact(
-            "folder-tree",
-            "It only reads",
-            "A scan looks at names and sizes, never inside your files, and changes nothing on the disk but Ballast's own index.".into(),
-        ))
-        .child(fact(
-            "circle-check",
-            "Everything gets a verdict",
-            "Each item says whether it's safe to clean and why. Your documents, keys and app data are protected.".into(),
-        ))
-        .child(fact(
-            "undo-2",
-            "You can change your mind",
-            format!("Cleaning moves things to the {TRASH} unless you say otherwise, and Put Back returns them."),
-        ));
+    let facts = div().flex().flex_col().gap_4().max_w(px(480.));
+    let facts = facts.children(first::facts().map(|(name, title, text)| fact(name, title, text)));
     div().id("welcome").size_full().overflow_y_scroll().child(
         div()
             .min_h_full()
@@ -458,13 +439,11 @@ pub fn welcome(model: &Entity<Ballast>, _: &Window, cx: &mut App) -> impl IntoEl
                     .items_center()
                     .gap_2()
                     .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).text_center().child(if is_scanning {
-                        "Measuring your disk…"
+                        first::SCANNING
                     } else {
-                        "See what's taking up space"
+                        first::TITLE
                     }))
-                    .child(div().max_w(px(480.)).text_center().text_color(t.quiet).child(
-                        "Ballast measures every folder once, which takes a minute or two on most disks. After that it opens at once, and scans again only when you ask.",
-                    )),
+                    .child(div().max_w(px(480.)).text_center().text_color(t.quiet).child(first::NOTE)),
             )
             .child(action)
             .child(facts),

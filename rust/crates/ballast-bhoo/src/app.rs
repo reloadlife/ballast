@@ -1,0 +1,880 @@
+//! The window: the sidebar, the open page, and the questions over it.
+
+use ballast_app::cleanup::Tick;
+use ballast_app::welcome;
+use ballast_core::{dates, format, status};
+use bhoo::window::FrameAction;
+use bhoo::{Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShape, Rect, Role, TextStyle, Waker};
+
+use crate::cleanup::CleanUp;
+use crate::explorer::Explorer;
+use crate::state::{PageId, State, Work};
+use crate::ui::{
+    self, BOLD, Button, CONTROL, GAP, HEADING, HERO, LINE, Look, MARGIN, MEDIUM, SMALL, Scroller, Space, TALL, TEXT,
+    TICK,
+};
+
+const TABS: u64 = 5000;
+const SCAN: u64 = 5100;
+const STOP: u64 = 5101;
+const DISMISS: u64 = 5102;
+const CONFIRM: u64 = 5103;
+const CANCEL: u64 = 5104;
+const UNDERSTOOD: u64 = 5105;
+const UNDERSTOOD_LABEL: u64 = 5106;
+const QUIT: u64 = 5107;
+const WELCOME: u64 = 5108;
+
+/// A page in the sidebar.
+struct Entry {
+    id: PageId,
+    title: &'static str,
+    icon: &'static str,
+    group: &'static str,
+}
+
+const PAGES: [Entry; 2] = [
+    Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
+    Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
+];
+
+/// Below this the sidebar is only its icons.
+const NARROW: f32 = 760.;
+
+pub struct App {
+    state: State,
+    page: PageId,
+    cleanup: CleanUp,
+    explorer: Explorer,
+    modal: ModalState,
+    scroll: Scroller,
+    /// The keys go through the sidebar, and not only the focus.
+    is_sidebar_walked: bool,
+    /// The window was closed during a cleanup: it goes when that's done.
+    is_closing: bool,
+}
+
+impl App {
+    pub fn new(waker: Waker) -> Self {
+        Self::with(State::new(waker))
+    }
+
+    fn with(state: State) -> Self {
+        Self {
+            state,
+            page: PAGES[0].id,
+            cleanup: CleanUp::default(),
+            explorer: Explorer::default(),
+            modal: ModalState::default(),
+            scroll: Scroller::default(),
+            is_sidebar_walked: false,
+            is_closing: false,
+        }
+    }
+
+    pub fn show(&mut self, frame: &mut Frame<'_>, look: &Look, window: Rect) -> FrameAction {
+        if let Some(refusal) = self.state.refusal.clone() {
+            return refused(frame, look, window, &refusal);
+        }
+        self.state.listen(frame);
+        let mut wants_to_close = frame.close_requested() || frame.pressed_key(Key::Shortcut('q'));
+        let is_free = !self.modal.is_open() && !self.is_closing;
+        frame.with_enabled(is_free, |frame| {
+            frame.within(window, |frame| {
+                let mut space = Space(window);
+                let side = space.left(if window.width < NARROW { 56. } else { 204. }, 0.);
+                self.state.are_arrows_free = match frame.focused_id() {
+                    None => true,
+                    Some(id) => (TABS..TABS + PAGES.len() as u64).contains(&id) && !self.is_sidebar_walked,
+                };
+                self.sidebar(frame, look, side);
+                self.keys(frame);
+                self.banner(frame, look, &mut space);
+                self.content(frame, look, space.0);
+            });
+        });
+        self.ask(frame, look, window);
+        if let Some(page) = self.state.go.take() {
+            self.page = page;
+            frame.request_animation();
+        }
+        if wants_to_close && is_free {
+            self.state.stop();
+        }
+        wants_to_close |= self.is_closing;
+        // A cleanup is never cut off halfway through an item.
+        if self.state.is_changing_files() {
+            if wants_to_close && !self.is_closing {
+                self.is_closing = true;
+                frame.request_animation();
+            }
+            if self.is_closing {
+                closing(frame, look, window);
+            }
+            return FrameAction::BlockClose;
+        }
+        if wants_to_close { FrameAction::Exit } else { FrameAction::Wait }
+    }
+
+    fn keys(&mut self, frame: &mut Frame<'_>) {
+        for (key, entry) in ['1', '2'].into_iter().zip(&PAGES) {
+            if frame.pressed_key(Key::Shortcut(key)) {
+                self.go(frame, entry.id);
+            }
+        }
+        if frame.pressed_key(Key::Shortcut('r')) || frame.pressed_key(Key::Function(5)) {
+            self.state.scan();
+            frame.request_animation();
+        }
+        // The open page's own search.
+        if frame.pressed_key(Key::Shortcut('f')) && self.state.has_index {
+            match self.page {
+                PageId::CleanUp => self.cleanup.find(frame, &self.state),
+                PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
+            }
+        }
+    }
+
+    fn go(&mut self, frame: &mut Frame<'_>, page: PageId) {
+        if self.page != page {
+            self.page = page;
+            frame.request_animation();
+        }
+    }
+
+    fn content(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect) {
+        // A cleanup can go on without an index: the Trash needs none.
+        let has_own = self.page == PageId::CleanUp && (self.state.is_changing_files() || self.state.report.is_some());
+        if !self.state.has_index && !has_own {
+            return self.welcome(frame, look, area);
+        }
+        match self.page {
+            PageId::CleanUp => self.cleanup.show(frame, look, area, &mut self.state),
+            PageId::Explorer => self.explorer.show(frame, look, area, &mut self.state),
+        }
+    }
+
+    // MARK: Sidebar
+
+    fn sidebar(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect) {
+        let is_narrow = area.width < 100.;
+        frame.paint_rect(area, 0., look.palette.sidebar);
+        let mut space = Space(area);
+        self.scan_status(frame, look, &mut space, is_narrow);
+        space = space.inset(8., 12.);
+        let mut group = "";
+        for (i, entry) in PAGES.iter().enumerate() {
+            if entry.group != group {
+                group = entry.group;
+                let line = space.top(if is_narrow { 14. } else { 36. }, 0.);
+                if !is_narrow {
+                    let text = Space(Rect { y: line.y + 12., height: LINE, ..line }).inset(12., 0.).0;
+                    ui::text(frame, text, group, TEXT, look.palette.quiet);
+                }
+            }
+            let place = space.top(29., 1.);
+            self.page_row(frame, look, i, place, is_narrow);
+        }
+    }
+
+    fn page_row(&mut self, frame: &mut Frame<'_>, look: &Look, at: usize, place: Rect, is_narrow: bool) {
+        let p = &look.palette;
+        let (entry, id) = (&PAGES[at], TABS + at as u64);
+        let is_current = entry.id == self.page;
+        // One stop for Tab, and from there Up and Down.
+        let options = ControlOptions { role: Role::Tab, tab_stop: is_current, ..ControlOptions::default() };
+        let response = frame.control(id, place, entry.title, options);
+        if response.hovered {
+            frame.set_pointer_shape(PointerShape::Hand);
+        }
+        if is_current {
+            frame.paint_rect(place, 6., p.ink());
+        } else if response.hovered {
+            frame.paint_rect(place, 6., p.contour);
+        }
+        let is_walked = frame.keyboard_focused(response);
+        if is_walked {
+            frame.paint_outline(place, 6., 2., p.depth[2]);
+        }
+        let ink = if is_current { p.on_ink } else { p.text };
+        let count = if entry.id == PageId::CleanUp { self.state.plan.chosen.len() } else { 0 };
+        if is_narrow {
+            ui::icon(frame, entry.icon, place, 17., ink);
+            if count > 0 {
+                let dot = Rect { x: place.x + place.width - 15., y: place.y + 5., width: 8., height: 8. };
+                frame.paint_rect(dot, 4., p.accent);
+            }
+            frame.tooltip(id ^ (1 << 40), response, entry.title);
+        } else {
+            let mut line = Space(place).inset(12., 0.);
+            let left = line.left(17., GAP);
+            ui::icon(frame, entry.icon, left, 17., ink);
+            if count > 0 {
+                let (count, style) = (count.to_string(), TextStyle { weight: 600, align: 1, ..SMALL });
+                let width = frame.text_width(&count, style).ceil() + 12.;
+                let badge = line.right(width, 8.);
+                let badge = Rect { y: badge.y + 6., height: 17., ..badge };
+                frame.paint_rect(badge, 4., p.accent);
+                ui::text(frame, badge, &count, style, p.on_accent);
+            }
+            ui::text(frame, line.0, entry.title, MEDIUM, ink);
+        }
+        if response.clicked {
+            self.go(frame, entry.id);
+        }
+        if is_current {
+            self.is_sidebar_walked = is_walked;
+            let to = if frame.pressed_key(Key::Down) { Some(at + 1) } else { None };
+            let to = if frame.pressed_key(Key::Up) { at.checked_sub(1) } else { to };
+            if let Some(to) = to.filter(|to| is_walked && *to < PAGES.len()) {
+                self.go(frame, PAGES[to].id);
+                frame.request_focus(TABS + to as u64);
+            }
+        }
+    }
+
+    /// The scan that's running, or how old the figures are and a way to renew
+    /// them. Always there, whatever page is open.
+    fn scan_status(&mut self, frame: &mut Frame<'_>, look: &Look, space: &mut Space, is_narrow: bool) {
+        let p = &look.palette;
+        let stop = Button { label: "Stop", ..Button::default() };
+        let again = Button {
+            label: "Scan Again",
+            icon: Some("refresh-cw"),
+            hint: "Measure every folder again (Ctrl+R)",
+            ..Button::default()
+        };
+        let parts = |height: f32, space: &mut Space, frame: &mut Frame<'_>| {
+            let place = space.bottom(height + GAP * 2., 0.);
+            ui::hairline(frame, look, place);
+            Space(place).inset(GAP, GAP)
+        };
+        if let Some(job) = &self.state.job {
+            let can_stop = job.cancel.is_some() && !job.is_stopping();
+            let detail = if matches!(job.work, Work::Scan | Work::Read) { job.progress.detail.as_str() } else { "" };
+            let has_detail = !detail.is_empty() && !is_narrow;
+            let title = if job.is_stopping() { "Stopping…" } else { &job.progress.title };
+            let lines = [(LINE + 8., !is_narrow), (4., true), (8. + 16., has_detail), (8. + CONTROL, can_stop)];
+            let height = lines.iter().filter(|(_, is_there)| *is_there).map(|(height, _)| height).sum();
+            let mut inner = parts(height, space, frame);
+            if !is_narrow {
+                let line = inner.top(LINE, 8.);
+                ui::text(frame, line, title, MEDIUM, p.text);
+            }
+            let bar = inner.top(4., 8.);
+            ui::progress(frame, look, bar, job.progress.fraction);
+            if has_detail {
+                let line = inner.top(16., 8.);
+                ui::text(frame, line, detail, SMALL, p.quiet);
+            }
+            if can_stop {
+                let line = inner.top(CONTROL, 0.);
+                let button = if is_narrow { Button { icon: Some("x"), is_icon_only: true, ..stop } } else { stop };
+                let width = button.width(frame);
+                if button.show(frame, look, STOP, Rect { width, ..line }) {
+                    self.state.stop();
+                    frame.request_animation();
+                }
+            }
+            return;
+        }
+        if !self.state.has_index {
+            return;
+        }
+        let (button, height) =
+            if is_narrow { (Button { is_icon_only: true, ..again }, CONTROL) } else { (again, 16. + 8. + CONTROL) };
+        let mut inner = parts(height, space, frame);
+        if !is_narrow {
+            let line = inner.top(16., 8.);
+            let age = match self.state.status().and_then(|s| s.scanned_at) {
+                Some(at) => format!("Scanned {}", dates::ago(at)),
+                None => "Not scanned completely".into(),
+            };
+            ui::text(frame, line, &age, SMALL, p.quiet);
+        }
+        let line = inner.top(CONTROL, 0.);
+        if button.show(frame, look, SCAN, line) {
+            self.state.scan();
+            frame.request_animation();
+        }
+    }
+
+    // MARK: Around the page
+
+    /// What went wrong, over the page. Broken settings stay until they work.
+    fn banner(&mut self, frame: &mut Frame<'_>, look: &Look, space: &mut Space) {
+        let p = &look.palette;
+        let text = match &self.state.settings_error {
+            Some(error) => format!(
+                "{error}. Nothing can be cleaned until it's fixed, because it says which folders are protected."
+            ),
+            None => match &self.state.error {
+                Some(error) => error.clone(),
+                None => return,
+            },
+        };
+        let can_dismiss = self.state.settings_error.is_none();
+        let side = if can_dismiss { CONTROL + GAP } else { 0. };
+        let width = space.0.width - MARGIN * 2. - 17. - GAP - side;
+        let height = (frame.paragraph_lines(&text, width, TEXT).max(1) as f32 * LINE).max(CONTROL - 8.);
+        let place = space.top(height + 16. + 1., 0.);
+        frame.paint_rect(place, 0., p.shoal);
+        ui::hairline(frame, look, Rect { y: place.y + place.height - 1., ..place });
+        let mut line = Space(Rect { height: height + 16., ..place }).inset(MARGIN, 8.);
+        let left = line.left(17., GAP);
+        ui::icon(frame, "circle-alert", left, 17., p.hazard);
+        if can_dismiss {
+            let dismiss = Button { label: "Dismiss", icon: Some("x"), is_icon_only: true, ..Button::default() };
+            let right = line.right(CONTROL, GAP);
+            let right = Rect { y: right.y + (right.height - CONTROL) / 2., height: CONTROL, ..right };
+            if dismiss.show(frame, look, DISMISS, right) {
+                self.state.error = None;
+                frame.request_animation();
+            }
+        }
+        let lines = line.0;
+        let words = frame.paragraph_lines(&text, lines.width, TEXT).max(1) as f32 * LINE;
+        let lines = Rect { y: lines.y + (lines.height - words) / 2., height: words, ..lines };
+        frame.paragraph(lines, &text, p.text, TEXT, LINE);
+    }
+
+    /// Before the first scan there's nothing to show.
+    fn welcome(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect) {
+        let p = &look.palette;
+        let (state, mut is_clicked) = (&self.state, false);
+        self.scroll.show(frame, WELCOME, area, state.are_arrows_free, |frame, mut space| {
+            let middle = TextStyle { align: 1, ..TEXT };
+            space = Space(ui::centered(space.0, space.0.width.min(480.)));
+            space.top(8., 0.);
+            if let Some(capacity) = status::capacity() {
+                let line = space.top(76., 0.);
+                let figure = TextStyle { size: 72., align: 1, ..HERO };
+                ui::text(frame, line, &format::bytes(capacity.free), figure, p.text);
+                let line = space.top(LINE, 24.);
+                ui::text(frame, line, &format!("free of {}", format::bytes(capacity.total)), middle, p.quiet);
+            }
+            let title = if state.job.is_some() { welcome::SCANNING } else { welcome::TITLE };
+            let line = space.top(32., 8.);
+            ui::text(frame, line, title, TextStyle { size: 24., align: 1, ..BOLD }, p.text);
+            space.paragraph(frame, welcome::NOTE, middle, p.quiet, 24.);
+            if let Some(job) = &state.job {
+                let bar = space.top(4., GAP);
+                let bar = ui::centered(bar, bar.width.min(360.));
+                ui::progress(frame, look, bar, job.progress.fraction);
+                let text = match &job.progress {
+                    _ if job.is_stopping() => "Stopping…",
+                    progress if progress.detail.is_empty() => &progress.title,
+                    progress => &progress.detail,
+                };
+                let line = space.top(LINE, 24.);
+                ui::text(frame, line, text, middle, p.quiet);
+            } else {
+                let start = Button { label: "Scan This Disk", is_primary: true, ..Button::default() };
+                let (line, width) = (space.top(CONTROL, 24.), start.width(frame));
+                is_clicked = start.show(frame, look, SCAN, ui::centered(line, width));
+            }
+            for (name, title, text) in welcome::facts() {
+                let mut line = space;
+                let left = Rect { height: LINE, ..line.left(18., GAP) };
+                ui::icon(frame, name, left, 18., p.depth[3]);
+                let first = line.top(LINE, 0.);
+                ui::text(frame, first, title, MEDIUM, p.text);
+                line.paragraph(frame, &text, TEXT, p.quiet, 16.);
+                space.top(line.0.y - space.0.y, 0.);
+            }
+            space
+        });
+        if is_clicked {
+            self.state.scan();
+            frame.request_animation();
+        }
+    }
+
+    // MARK: Questions
+
+    fn ask(&mut self, frame: &mut Frame<'_>, look: &Look, window: Rect) {
+        let p = &look.palette;
+        let Some(question) = &self.state.question else {
+            self.modal.close();
+            frame.modal(&mut self.modal, "", modal_look(look, [0., 0.]), |_| {});
+            return;
+        };
+        if !self.modal.is_open() {
+            frame.open_modal(&mut self.modal);
+            return;
+        }
+        let consequences = &question.consequences;
+        let title = consequences.question();
+        let texts: Vec<String> = consequences.details().into_iter().chain([consequences.undo()]).collect();
+        let confirm = consequences.confirm();
+        let is_irreversible = consequences.is_irreversible();
+        let confirm = Button {
+            label: &confirm,
+            is_primary: !is_irreversible,
+            is_destructive: is_irreversible,
+            is_disabled: !question.is_ready(),
+            ..Button::default()
+        };
+        let cancel = Button { label: "Cancel", ..Button::default() };
+        const PADDING: f32 = 20.;
+        let width = (window.width - 48.).min(460.);
+        let inner = width - PADDING * 2.;
+        let lines = |text: &str, style| frame.paragraph_lines(text, inner, style).max(1) as f32;
+        let words: f32 = texts.iter().map(|text| lines(text, TEXT) * LINE + GAP).sum();
+        let box_height = if is_irreversible { TICK + GAP } else { 0. };
+        let (yes, no) = (confirm.width(frame), cancel.width(frame));
+        // Long words on the button go under each other in a narrow window.
+        let is_stacked = yes + no + 8. > inner;
+        let buttons = if is_stacked { CONTROL * 2. + 8. } else { CONTROL };
+        let height = PADDING * 2. + lines(&title, HEADING) * TALL + GAP + words + box_height + 8. + buttons;
+
+        let (mut answer, mut is_flipped) = (None, false);
+        let left = frame.modal(&mut self.modal, &title, modal_look(look, [width, height]), |frame| {
+            let mut space = Space(middle_of(window, width, height)).inset(PADDING, PADDING);
+            space.paragraph(frame, &title, HEADING, p.text, GAP);
+            for text in &texts {
+                space.paragraph(frame, text, TEXT, p.quiet, GAP);
+            }
+            if is_irreversible {
+                const LABEL: &str = "I understand this can't be undone";
+                let mut line = Space(space.top(TICK, GAP));
+                let tick = if question.is_understood { Tick::On } else { Tick::Off };
+                let square = line.left(TICK, 4.);
+                is_flipped = ui::tick_box(frame, look, UNDERSTOOD, square, LABEL, tick, true);
+                let options = ControlOptions { tab_stop: false, ..ControlOptions::default() };
+                let label = Rect { width: frame.text_width(LABEL, TEXT) + 4., ..line.0 };
+                let response = frame.control(UNDERSTOOD_LABEL, label, LABEL, options);
+                if response.hovered {
+                    frame.set_pointer_shape(PointerShape::Hand);
+                }
+                is_flipped |= response.clicked;
+                ui::text(frame, line.0, LABEL, TEXT, p.text);
+            }
+            space.top(8., 0.);
+            let (first, second) = if is_stacked {
+                (space.top(CONTROL, 8.), space.top(CONTROL, 0.))
+            } else {
+                let mut line = Space(space.top(CONTROL, 0.));
+                let second = line.right(yes, 8.);
+                (line.right(no, 0.), second)
+            };
+            if cancel.show(frame, look, CANCEL, first) {
+                answer = Some(false);
+            }
+            if confirm.show(frame, look, CONFIRM, second) {
+                answer = Some(true);
+            }
+        });
+        if is_flipped && let Some(question) = &mut self.state.question {
+            question.is_understood = !question.is_understood;
+            frame.request_animation();
+        }
+        match answer {
+            Some(true) => self.state.confirm(),
+            Some(false) => self.state.question = None,
+            None if left => self.state.question = None,
+            None => return,
+        }
+        self.modal.close();
+        frame.request_animation();
+    }
+}
+
+fn modal_look(look: &Look, size: [f32; 2]) -> ModalLook {
+    let p = &look.palette;
+    let scrim = Color(0, 0, 0, if p.is_dark { 140 } else { 90 });
+    ModalLook { size, radius: 12., background: p.shoal, border: p.contour, scrim }
+}
+
+fn middle_of(window: Rect, width: f32, height: f32) -> Rect {
+    Rect {
+        x: (window.x + (window.width - width) / 2.).round(),
+        y: (window.y + (window.height - height) / 2.).round(),
+        width,
+        height,
+    }
+}
+
+/// What closing during a cleanup waits for.
+fn closing(frame: &mut Frame<'_>, look: &Look, window: Rect) {
+    const TEXTS: &str = "Finishing what's under way, then closing…";
+    let p = &look.palette;
+    frame.paint_rect(window, 0., Color(0, 0, 0, 128));
+    let place = middle_of(window, frame.text_width(TEXTS, TEXT).ceil() + 44., LINE + 40.);
+    frame.paint_rect(place, 12., p.shoal);
+    ui::text(frame, place, TEXTS, TextStyle { align: 1, ..TEXT }, p.text);
+}
+
+fn refused(frame: &mut Frame<'_>, look: &Look, window: Rect, refusal: &str) -> FrameAction {
+    let quit = Button { label: "Quit", is_primary: true, ..Button::default() };
+    let mut is_clicked = frame.pressed_key(Key::Shortcut('q'));
+    frame.within(window, |frame| {
+        let room = Space(window).inset(MARGIN, 0.).0;
+        let under = ui::empty(frame, look, room, "lock", "Not this account's files", refusal);
+        let width = quit.width(frame);
+        is_clicked |= quit.show(frame, look, QUIT, ui::centered(Rect { height: CONTROL, ..under }, width));
+    });
+    if is_clicked { FrameAction::Exit } else { FrameAction::Wait }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::explorer;
+    use ballast_app::engine::{CleanReport, Loaded, Place};
+    use ballast_app::palette::Palette;
+    use ballast_core::artifacts::ArtifactKind;
+    use ballast_core::catalog::{Category, CleanAction, Found, Target};
+    use ballast_core::cleaner::{Outcome, PlanItem};
+    use ballast_core::findings::Inputs;
+    use ballast_core::reclaim::Reclaim;
+    use ballast_core::safety::Safety;
+    use ballast_core::status::Status;
+    use ballast_core::suggestions::Suggestion;
+    use ballast_core::system::System;
+    use bhoo::{DrawCommand, Input, KeyInput, Ui};
+
+    fn suggestion(path: &str, category: Category, bytes: i64, safety: Safety) -> Suggestion {
+        let action = CleanAction::Remove;
+        let item = PlanItem {
+            name: ballast_core::paths::name(path).into(),
+            path: path.into(),
+            bytes,
+            reclaim: Reclaim::exactly(bytes),
+            action: action.clone(),
+            is_directory: true,
+            safety,
+            included: false,
+        };
+        let mut found = Found::new(Target::new(path, path, category, Some(action)), bytes);
+        found.kind = path.ends_with("node_modules").then_some(ArtifactKind::NodeModules);
+        Suggestion { found, item }
+    }
+
+    fn loaded() -> Loaded {
+        let safe = || Safety::safe("Comes back the next time an app needs it");
+        let list = vec![
+            suggestion("/h/.cache/pip", Category::Caches, 3_000_000, safe()),
+            suggestion("/h/.cache/yarn", Category::Caches, 2_000_000, Safety::blocked("Protected in Settings")),
+            suggestion("/h/a/node_modules", Category::Artifacts, 9_000_000, safe()),
+            suggestion("/h/b/node_modules", Category::Artifacts, 5_000_000, safe()),
+            suggestion("/h/old", Category::Stale, 1_000_000, Safety::caution("Not opened for a year")),
+        ];
+        let status = Status {
+            date: 0,
+            volume_name: "Disk".into(),
+            total_bytes: 100,
+            free_bytes: 50,
+            segments: Vec::new(),
+            safe_to_clean: 0,
+            safe_to_clean_up_to: None,
+            freed_last_week: 0,
+            scanned_at: Some(0),
+        };
+        Loaded { status, list, trash: 0, inputs: Inputs::new(System::Linux), locked: 0 }
+    }
+
+    /// The app in a window that isn't there.
+    struct Window {
+        ui: Ui,
+        app: App,
+        size: (f32, f32),
+        time: f64,
+        action: FrameAction,
+    }
+
+    impl Window {
+        fn new(size: (f32, f32)) -> Self {
+            let mut state = State::empty(Waker::new(|| {}));
+            state.take(loaded());
+            Self::with(state, size)
+        }
+
+        fn with(state: State, size: (f32, f32)) -> Self {
+            let app = App::with(state);
+            let mut window = Self { ui: Ui::default(), app, size, time: 1., action: FrameAction::Wait };
+            window.rest();
+            window
+        }
+
+        fn draw(&mut self, input: Input) -> Vec<DrawCommand> {
+            self.time += 0.05;
+            let window = Rect { x: 0., y: 0., width: self.size.0, height: self.size.1 };
+            let look = Look { palette: Palette::new(false, ui::color) };
+            let (app, action) = (&mut self.app, &mut self.action);
+            let input = Input { time: self.time, ..input };
+            self.ui.frame(input, window, 0., |frame| *action = app.show(frame, &look, window)).to_vec()
+        }
+
+        fn rest(&mut self) {
+            for _ in 0..12 {
+                self.draw(Input::default());
+            }
+        }
+
+        fn press(&mut self, key: Key) {
+            let key = Some(KeyInput { key, pressed: true, repeat: false, shift: false });
+            self.draw(Input { key, ..Input::default() });
+            let key = key.map(|key| KeyInput { pressed: false, ..key });
+            self.draw(Input { key, ..Input::default() });
+            self.draw(Input::default());
+        }
+
+        fn find(&self, name: &str) -> Option<Rect> {
+            self.ui.semantics().iter().find(|node| node.label.as_ref() == name).map(|node| node.bounds)
+        }
+
+        fn click_at(&mut self, x: f32, y: f32) {
+            let pointer = Some([x, y]);
+            self.draw(Input { pointer, ..Input::default() });
+            self.draw(Input { pointer, pressed: true, ..Input::default() });
+            self.draw(Input { pointer, released: true, ..Input::default() });
+            self.draw(Input { pointer, ..Input::default() });
+        }
+
+        fn click(&mut self, name: &str) {
+            let b = self.find(name).unwrap_or_else(|| panic!("{name} isn't there"));
+            self.click_at(b.x + b.width / 2., b.y + b.height / 2.);
+        }
+
+        fn chosen(&self) -> Vec<&str> {
+            self.app.state.plan.chosen.iter().map(|item| item.path.as_str()).collect()
+        }
+    }
+
+    #[test]
+    fn everything_stays_inside_windows_of_any_size() {
+        for size in [(1080., 760.), (900., 600.), (700., 560.), (480., 420.), (2000., 1400.)] {
+            let mut window = Window::new(size);
+            window.click("Tick All Safe");
+            let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
+            assert!(row.is_some() || size.1 < 760., "{size:?}");
+            for page in ['1', '2'] {
+                window.press(Key::Shortcut(page));
+                window.rest();
+                for node in window.ui.semantics() {
+                    let b = node.bounds;
+                    let is_inside = b.x >= 0. && b.x + b.width <= size.0 + 0.1;
+                    assert!(is_inside, "{} is at {b:?} in {size:?}", node.label);
+                }
+            }
+            window.press(Key::Shortcut('1'));
+            window.click("Delete Now");
+            window.click("Clean…");
+            window.rest();
+            let yes = window.find("Delete Permanently").unwrap_or_else(|| panic!("no question in {size:?}"));
+            assert!(yes.y + yes.height <= size.1 && yes.x + yes.width <= size.0, "{yes:?} in {size:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_ticked_is_what_is_asked_about() {
+        let mut window = Window::new((1080., 760.));
+        window.click("Tick All Safe");
+        assert_eq!(window.chosen(), ["/h/a/node_modules", "/h/b/node_modules", "/h/.cache/pip"]);
+        window.click("All Node modules");
+        assert_eq!(window.chosen(), ["/h/.cache/pip"]);
+        // What's protected has no box.
+        assert!(window.find("yarn, Protected").is_none() && window.find("old, Check first").is_some());
+
+        window.click("Clean…");
+        window.rest();
+        let question = window.app.state.question.as_ref().unwrap();
+        assert!(question.is_ready() && question.consequences.count == 1);
+        // No key goes past it.
+        window.press(Key::Shortcut('2'));
+        assert!(window.app.page == PageId::CleanUp && window.app.state.question.is_some());
+        // A click beside it is a no, and does nothing else.
+        window.click("Untick All");
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.chosen().len() == 1);
+        window.click("Clean…");
+        window.rest();
+        window.press(Key::Escape);
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+    }
+
+    #[test]
+    fn deleting_for_good_needs_a_tick_first() {
+        let mut window = Window::new((1080., 760.));
+        window.click("Tick All Safe");
+        window.click("Delete Now");
+        window.click("Clean…");
+        window.rest();
+        window.click("Delete Permanently");
+        assert!(window.app.state.question.is_some() && window.app.state.job.is_none());
+        window.click("I understand this can't be undone");
+        assert!(window.app.state.question.as_ref().unwrap().is_ready());
+        window.click("Cancel");
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+        // Asked anew the next time.
+        window.click("Clean…");
+        window.rest();
+        assert!(!window.app.state.question.as_ref().unwrap().is_ready());
+    }
+
+    #[test]
+    fn the_keys_go_through_the_list() {
+        let mut window = Window::new((1080., 760.));
+        // By size: the build folders' category comes where the catalog has it.
+        window.press(Key::Down);
+        window.press(Key::Space);
+        let first = window.chosen().len();
+        assert!(first > 0, "Space ticks");
+        window.press(Key::Space);
+        assert!(window.chosen().is_empty());
+        for _ in 0..5 {
+            window.press(Key::Down);
+        }
+        window.press(Key::Home);
+        let is_open = |window: &Window| !window.app.state.view.open.is_empty();
+        for _ in 0..5 {
+            window.press(Key::Right);
+            if is_open(&window) {
+                break;
+            }
+            window.press(Key::Down);
+        }
+        assert!(is_open(&window), "Right opens what's folded");
+        // From inside, Left goes to the fold, and then closes it.
+        window.press(Key::Down);
+        window.press(Key::Left);
+        assert!(is_open(&window));
+        window.press(Key::Left);
+        assert!(!is_open(&window));
+    }
+
+    #[test]
+    fn a_thing_opens_in_the_explorer_and_comes_back_on_the_list() {
+        let mut window = Window::new((1080., 760.));
+        window.click("Show in Explorer");
+        assert_eq!(window.app.page, PageId::Explorer);
+        window.app.state.explore = Some(Place::Top);
+        window.press(Key::Shortcut('1'));
+        assert!(window.app.state.explore.is_some(), "kept until the Explorer shows it");
+
+        // By hand, something that isn't listed.
+        let item = suggestion("/h/films", Category::Stale, 7_000_000, Safety::caution("Yours")).item;
+        window.app.state.change_plan(|plan, list| plan.pick(item, None, list));
+        window.rest();
+        assert_eq!(window.chosen(), ["/h/films"]);
+        window.click("All of these");
+        assert!(window.chosen().is_empty());
+        window.click("Take Off the List");
+        assert!(window.app.state.plan.picked.is_empty() && window.find("All of these").is_none());
+    }
+
+    #[test]
+    fn searching_narrows_the_list_and_escape_brings_it_back() {
+        let mut window = Window::new((1080., 760.));
+        window.press(Key::Shortcut('f'));
+        window.press(Key::Character('o'));
+        window.press(Key::Character('l'));
+        window.press(Key::Character('d'));
+        assert_eq!(window.app.state.view.query, "old");
+        assert!(window.find("old, Check first").is_some() && window.find("All Node modules").is_none());
+        window.press(Key::Escape);
+        assert!(window.app.state.view.query.is_empty() && window.find("All Node modules").is_some());
+        window.click("Ready 3");
+        assert!(window.find("old, Check first").is_none());
+    }
+
+    #[test]
+    fn a_report_shows_until_it_is_closed() {
+        let mut state = State::empty(Waker::new(|| {}));
+        state.take(loaded());
+        let outcomes = state
+            .list()
+            .iter()
+            .map(|s| Outcome {
+                item: s.item.clone(),
+                error: s.item.path.ends_with("old").then(|| "It's in use".into()),
+                note: Some("One file stayed".into()),
+                moves: Vec::new(),
+            })
+            .collect();
+        state.report = Some(CleanReport { outcomes, record: None, problem: None, freed: 5_000_000 });
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = Window::with(State::empty(Waker::new(|| {})), size);
+            window.app.state.report = state.report.clone();
+            window.app.state.take(loaded());
+            window.rest();
+            assert!(window.find("Clean…").is_none());
+            // At the end of a page that can be longer than the window.
+            for _ in 0..4 {
+                window.press(Key::PageDown);
+            }
+            window.click("Done");
+            window.rest();
+            assert!(window.app.state.report.is_none() && window.find("Clean…").is_some(), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn before_the_first_scan_it_says_what_it_does() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let window = Window::with(State::empty(Waker::new(|| {})), size);
+            assert!(window.find("Scan This Disk").is_some() && window.find("Scan Again").is_none());
+        }
+    }
+
+    #[test]
+    fn broken_settings_stop_cleaning_and_say_why() {
+        let mut window = Window::new((1080., 760.));
+        window.app.state.settings_error = Some("The settings can't be read".into());
+        window.click("Tick All Safe");
+        window.click("Clean…");
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.find("Dismiss").is_none());
+    }
+
+    #[test]
+    fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
+        let mut window = Window::new((1080., 760.));
+        for page in ['1', '2'] {
+            window.press(Key::Shortcut(page));
+            // The Explorer looks on a thread of its own, and waits no longer.
+            window.app.explorer = explorer::tests::still();
+            window.app.state.explore = None;
+            for _ in 0..60 {
+                window.draw(Input::default());
+            }
+            assert!(!window.ui.needs_redraw() && window.ui.next_wakeup().is_none(), "page {page}");
+        }
+        assert!(matches!(window.action, FrameAction::Wait));
+        window.press(Key::Tab);
+        let key = Some(KeyInput { key: Key::Shortcut('q'), pressed: true, repeat: false, shift: false });
+        window.draw(Input { key, ..Input::default() });
+        assert!(matches!(window.action, FrameAction::Exit));
+    }
+
+    #[test]
+    fn the_sidebar_is_one_stop_with_the_pages_up_and_down() {
+        let mut window = Window::new((1080., 760.));
+        window.app.explorer = explorer::tests::still();
+        window.press(Key::Tab);
+        assert!(window.ui.focused().is_some_and(|id| id >= TABS));
+        // The scan button is drawn first; the pages are the next stop.
+        while window.ui.focused() != Some(TABS) {
+            window.press(Key::Tab);
+        }
+        window.press(Key::Down);
+        assert_eq!((window.app.page, window.ui.focused()), (PageId::Explorer, Some(TABS + 1)));
+        window.press(Key::Up);
+        assert_eq!(window.app.page, PageId::CleanUp);
+    }
+
+    #[test]
+    fn what_needs_an_index_keeps_what_is_loaded() {
+        let mut state = State::empty(Waker::new(|| {}));
+        state.take(loaded());
+        let first = state.loaded.clone().unwrap();
+        state.change_plan(|plan, list| plan.tick_safe(list));
+        state.take(loaded());
+        assert!(!Arc::ptr_eq(&first, state.loaded.as_ref().unwrap()) && state.plan.chosen.len() == 3);
+    }
+}

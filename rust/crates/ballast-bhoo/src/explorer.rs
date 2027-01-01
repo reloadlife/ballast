@@ -5,29 +5,27 @@ use std::path::PathBuf;
 use ballast_app::cleanup;
 use ballast_app::engine::{self, DiskId, Place};
 use ballast_app::explorer::{BigFile, FolderPage, Hit, Showing, Sort, View, band, export_name, front, hidden_crumbs};
-use ballast_app::progress::Progress;
 use ballast_app::text::{self, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
-use ballast_core::sync::CancelFlag;
-use ballast_core::{Result, format, paths, platform, status};
+use ballast_core::{Result, format, paths, platform};
 use bhoo::{
-    Background, Color, FileDialog, FileDialogKind, Frame, Key, PickList, PickListState, PickRow, Rect, TextEditOptions,
-    TextEditor, TextStyle, TreemapTile,
+    Background, Color, FileDialog, FileDialogKind, Frame, Key, PickList, PickListState, PickRow, Rect, TextEditor,
+    TextStyle, TreemapTile,
 };
 
 use crate::files;
+use crate::state::State;
 use crate::ui::{self, BOLD, Button, CONTROL, GAP, LINE, Look, MEDIUM, Space, TEXT};
 
-const SEARCH: u64 = 1;
+pub const SEARCH: u64 = 1;
 const MAP: u64 = 2;
 const LIST: u64 = 3;
 const FOLDERS: u64 = 10;
 const LARGE: u64 = 11;
 const HOTSPOTS: u64 = 12;
 const EXPORT: u64 = 13;
-const SCAN: u64 = 14;
-const STOP: u64 = 15;
+const ADD: u64 = 14;
 const UP: u64 = 16;
 const OPEN: u64 = 17;
 const REVEAL: u64 = 18;
@@ -60,23 +58,6 @@ enum After {
     Scanning { showing: Showing },
 }
 
-enum ScanNews {
-    Progress(Progress),
-    Done(Result<()>),
-}
-
-struct Scan {
-    work: Background<ScanNews>,
-    cancel: CancelFlag,
-    progress: Progress,
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.cancel.set();
-    }
-}
-
 /// What was clicked. Done after everything is drawn, for the next frame.
 enum Action {
     Open(Place),
@@ -88,8 +69,7 @@ enum Action {
     Sort(Sort),
     Select(usize),
     Export,
-    Scan,
-    Stop,
+    Add,
     Reveal(String),
     Copy(String),
 }
@@ -109,43 +89,61 @@ pub struct Explorer {
     judging: Option<Background<Option<PlanItem>>>,
     /// The read that's going on; a newer one replaces it.
     reading: Option<Background<Result<News>>>,
-    scanning: Option<Scan>,
     /// Where to save, and what: a folder, or the hotspots.
     asking: Option<(Background<Vec<PathBuf>>, Option<String>)>,
     saving: Option<Background<std::result::Result<String, String>>>,
     error: Option<String>,
     notice: Option<String>,
-    /// None until the first frame has looked.
-    has_index: Option<bool>,
+    /// Which index this was read from. None until the first frame has looked.
+    index: Option<u64>,
     disk_name: String,
 }
 
 impl Explorer {
-    pub fn show(&mut self, frame: &mut Frame<'_>, look: &Look, window: Rect) {
-        if self.has_index.is_none() {
-            self.disk_name = platform::volume_name();
-            self.look_for_index(frame, After::Going { from: None });
-        }
+    pub fn show(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect, state: &mut State) {
+        self.follow(frame, state);
         self.listen(frame);
-        self.hand_over_arrows(frame);
+        self.hand_over_arrows(frame, state);
         let mut actions = Vec::new();
-        frame.within(window, |frame| {
-            let space = Space(window).inset(24., 16.);
-            if self.has_index == Some(true) {
-                self.page(frame, look, window, space, &mut actions);
-            } else {
-                self.welcome(frame, look, space.0, &mut actions);
-            }
-        });
+        frame.within(area, |frame| self.page(frame, look, area, Space(area).inset(24., 16.), state, &mut actions));
         self.keys(frame, &mut actions);
         if !actions.is_empty() {
             frame.request_animation();
         }
         for action in actions {
-            self.act(frame, action);
+            self.act(frame, action, state);
         }
         for at in [self.search_at, self.judge_at].into_iter().flatten() {
             frame.wake_at(at);
+        }
+    }
+
+    /// Goes where another page asked for, and reads a new index again.
+    fn follow(&mut self, frame: &mut Frame<'_>, state: &mut State) {
+        let is_new = self.index != Some(state.index);
+        if self.index.is_none() {
+            self.disk_name = platform::volume_name();
+        } else if is_new {
+            (self.view.files, self.view.hotspots) = (None, None);
+        }
+        let is_first = self.index.replace(state.index).is_none();
+        if let Some(place) = state.explore.take() {
+            self.search.set_text("");
+            self.search_at = None;
+            self.view.showing = Showing::Folder;
+            self.go(frame, place, After::Going { from: None });
+            frame.request_focus(LIST);
+        } else if is_first {
+            self.go(frame, Place::Top, After::Going { from: None });
+        } else if is_new {
+            // A full scan numbers folders anew, so the path is what stays.
+            let place = self.view.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
+            let after = After::Scanning { showing: self.view.showing };
+            self.read(frame, move || {
+                let page = engine::open_folder(&DiskId::Startup, &place)
+                    .or_else(|_| engine::open_folder(&DiskId::Startup, &Place::Top))?;
+                Ok(News::Folder(Box::new(page), after))
+            });
         }
     }
 
@@ -155,22 +153,11 @@ impl Explorer {
         self.reading = Some(frame.background(move |report| report.send(work())));
     }
 
-    fn look_for_index(&mut self, frame: &Frame<'_>, after: After) {
-        let has_index = engine::has_index();
-        self.has_index = Some(has_index);
-        if has_index {
-            // A full scan numbers folders anew, so the path is what stays.
-            let place = self.view.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
-            self.read(frame, move || {
-                let page = engine::open_folder(&DiskId::Startup, &place)
-                    .or_else(|_| engine::open_folder(&DiskId::Startup, &Place::Top))?;
-                Ok(News::Folder(Box::new(page), after))
-            });
-        }
+    fn open(&mut self, frame: &Frame<'_>, place: Place) {
+        self.go(frame, place, After::Going { from: self.view.page.as_ref().map(|p| p.id) });
     }
 
-    fn open(&mut self, frame: &Frame<'_>, place: Place) {
-        let after = After::Going { from: self.view.page.as_ref().map(|p| p.id) };
+    fn go(&mut self, frame: &Frame<'_>, place: Place, after: After) {
         self.read(frame, move || {
             let page = engine::open_folder(&DiskId::Startup, &place)?;
             Ok(News::Folder(Box::new(page), after))
@@ -249,7 +236,6 @@ impl Explorer {
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
-        self.listen_to_scan(frame);
         if let Some((asking, folder)) = &self.asking {
             let file = asking.take().and_then(|files| files.into_iter().next());
             if let Some(file) = file {
@@ -299,70 +285,19 @@ impl Explorer {
         }
     }
 
-    // MARK: Scanning
-
-    fn scan(&mut self, frame: &Frame<'_>) {
-        if self.scanning.is_some() {
-            return;
-        }
-        let cancel = CancelFlag::new();
-        let flag = cancel.clone();
-        let used = status::capacity().map(|c| c.total - c.free);
-        let work = frame.background(move |report| {
-            let tell = |status| report.update(ScanNews::Progress(Progress::of(status, used)));
-            let result = engine::scan(&DiskId::Startup, &tell, flag);
-            report.send(ScanNews::Done(result.map(|_| ())));
-        });
-        let progress = Progress { title: "Scanning".into(), ..Progress::default() };
-        (self.error, self.notice) = (None, None);
-        self.scanning = Some(Scan { work, cancel, progress });
-    }
-
-    fn listen_to_scan(&mut self, frame: &Frame<'_>) {
-        while let Some(scan) = &mut self.scanning {
-            match scan.work.take() {
-                Some(ScanNews::Progress(progress)) => scan.progress = progress,
-                Some(ScanNews::Done(result)) => {
-                    let was_stopped = scan.cancel.is_set();
-                    self.scanning = None;
-                    match result {
-                        Ok(()) => {
-                            (self.view.files, self.view.hotspots) = (None, None);
-                            self.look_for_index(frame, After::Scanning { showing: self.view.showing });
-                        }
-                        Err(_) if was_stopped => {}
-                        Err(error) => self.error = Some(error.to_string()),
-                    }
-                }
-                None if scan.work.is_done() => {
-                    self.scanning = None;
-                    self.error = Some("The scan stopped unexpectedly.".into());
-                }
-                None => return,
-            }
-        }
-    }
-
     // MARK: Actions
 
     /// Up and Down go to the list before anything has the keyboard, and after
     /// a click in the map. Who walks over the map with the keys stays there.
-    fn hand_over_arrows(&self, frame: &mut Frame<'_>) {
-        let is_free = match frame.focused_id() {
-            None => true,
-            Some(MAP) => !self.is_map_walked,
-            _ => false,
-        };
+    fn hand_over_arrows(&self, frame: &mut Frame<'_>, state: &State) {
+        let is_free = state.are_arrows_free || frame.focused_id() == Some(MAP) && !self.is_map_walked;
         let is_arrow = frame.pressed_key(Key::Down) || frame.pressed_key(Key::Up);
-        if is_free && is_arrow && self.has_index == Some(true) && self.view.count() > 0 {
+        if is_free && is_arrow && self.view.count() > 0 {
             frame.request_focus(LIST);
         }
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>, actions: &mut Vec<Action>) {
-        if self.has_index != Some(true) {
-            return;
-        }
         match frame.focused_id() {
             Some(SEARCH) => {
                 if frame.pressed_key(Key::Escape) && !self.search.is_empty() {
@@ -374,7 +309,7 @@ impl Explorer {
         }
     }
 
-    fn act(&mut self, frame: &mut Frame<'_>, action: Action) {
+    fn act(&mut self, frame: &mut Frame<'_>, action: Action, state: &mut State) {
         match action {
             Action::Open(place) => self.open(frame, place),
             Action::OpenSelected => {
@@ -422,10 +357,9 @@ impl Explorer {
                 };
                 self.asking = Some((frame.file_dialog(dialog), folder));
             }
-            Action::Scan => self.scan(frame),
-            Action::Stop => {
-                if let Some(scan) = &self.scanning {
-                    scan.cancel.set();
+            Action::Add => {
+                if let Some(item) = self.judged.clone() {
+                    state.change_plan(|plan, list| plan.pick(item, None, list));
                 }
             }
             Action::Reveal(path) => {
@@ -442,50 +376,20 @@ impl Explorer {
 
     // MARK: Drawing
 
-    /// Before the first scan there's nothing to show.
-    fn welcome(&self, frame: &mut Frame<'_>, look: &Look, place: Rect, actions: &mut Vec<Action>) {
-        let title = "See what fills this disk";
-        let note = "Ballast measures every folder once, and then shows them as a map and as a list. \
-                    It only looks: nothing is changed.";
-        let room = Rect { height: (place.height - 90.).max(0.), ..place };
-        let mut under = Space(ui::empty(frame, look, room, "folder-tree", title, note));
-        under.0.height += 90.;
-        let centered = |space: Rect, width: f32| Rect { x: space.x + (space.width - width) / 2., width, ..space };
-        if let Some(scan) = &self.scanning {
-            let is_stopping = scan.cancel.is_set();
-            let bar = under.top(4., GAP);
-            ui::progress(frame, look, centered(bar, bar.width.min(360.)), scan.progress.fraction);
-            let line = under.top(LINE, GAP);
-            let text = match &scan.progress {
-                _ if is_stopping => "Stopping…",
-                Progress { title, detail, .. } if detail.is_empty() => title,
-                progress => &progress.detail,
-            };
-            ui::text(frame, line, text, TextStyle { align: 1, ..TEXT }, look.palette.quiet);
-            let stop = Button { label: "Stop", is_disabled: is_stopping, ..Button::default() };
-            let (line, width) = (under.top(CONTROL, GAP), stop.width(frame));
-            if stop.show(frame, look, STOP, centered(line, width)) {
-                actions.push(Action::Stop);
-            }
-            return;
-        }
-        let start = Button { label: "Scan This Disk", is_primary: true, ..Button::default() };
-        let (line, width) = (under.top(CONTROL, GAP), start.width(frame));
-        if start.show(frame, look, SCAN, centered(line, width)) {
-            actions.push(Action::Scan);
-        }
-        if let Some(error) = &self.error {
-            let lines = under.0;
-            frame.paragraph(lines, error, look.palette.hazard, TextStyle { align: 1, ..TEXT }, LINE);
-        }
-    }
-
-    fn page(&mut self, frame: &mut Frame<'_>, look: &Look, window: Rect, mut space: Space, actions: &mut Vec<Action>) {
+    fn page(
+        &mut self,
+        frame: &mut Frame<'_>,
+        look: &Look,
+        window: Rect,
+        mut space: Space,
+        state: &State,
+        actions: &mut Vec<Action>,
+    ) {
         self.header(frame, look, &mut space, actions);
         let line = space.top(CONTROL, GAP);
         self.crumbs(frame, look, line, actions);
-        self.messages(frame, look, &mut space, actions);
-        self.details(frame, look, &mut space, actions);
+        self.messages(frame, look, &mut space);
+        self.details(frame, look, &mut space, state, actions);
         // A short window has room for the list only.
         if self.view.showing == Showing::Folder && window.height > 560. && !self.view.tiles.is_empty() {
             let place = space.top((window.height * 0.34).min(340.), GAP);
@@ -517,7 +421,6 @@ impl Explorer {
             (LARGE, tab("Large Files", "file", is_files), Action::Show(Showing::LargeFiles)),
             (HOTSPOTS, Button { hint, ..tab("Hotspots", "flame", is_hotspots) }, Action::Show(Showing::Hotspots)),
             (EXPORT, only("Export This List…", "download", !can_export || self.asking.is_some()), Action::Export),
-            (SCAN, only("Scan Again", "refresh-cw", self.scanning.is_some()), Action::Scan),
         ] {
             let width = button.width(frame);
             let place = Rect { height: CONTROL, ..line.left(width, 4.) };
@@ -529,28 +432,15 @@ impl Explorer {
     }
 
     fn search_field(&mut self, frame: &mut Frame<'_>, look: &Look, place: Rect, actions: &mut Vec<Action>) {
-        let p = &look.palette;
-        frame.paint_rect(place, 6., p.shoal);
-        let is_focused = frame.focused_id() == Some(SEARCH);
-        frame.paint_outline(place, 6., 1., if is_focused { p.depth[3] } else { p.contour });
-        let mut space = Space(place).inset(8., 6.);
-        let left = space.left(15., 8.);
-        ui::icon(frame, "search", left, 15., p.quiet);
-        if !self.search.is_empty() {
-            let clear = Button { label: "Clear", icon: Some("x"), is_icon_only: true, ..Button::default() };
-            let side = space.right(20., 4.);
-            if clear.show(frame, look, CLEAR, side) {
-                actions.push(Action::Clear);
-            }
+        let answer = ui::search_field(frame, look, (SEARCH, CLEAR), place, "Search folders", &mut self.search);
+        if answer.is_cleared {
+            actions.push(Action::Clear);
         }
-        let options =
-            TextEditOptions { placeholder: "Search folders", style: TEXT, line_height: LINE, ..Default::default() };
-        let answer = frame.text_edit_at(SEARCH, space.0, "Search folders", &mut self.search, &options);
-        if answer.response.changed {
+        if answer.is_changed {
             self.search_at = Some(frame.time() + TYPING);
         }
         // On to what was found.
-        if answer.submitted && self.view.count() > 0 {
+        if answer.is_submitted && self.view.count() > 0 {
             actions.push(Action::Select(0));
         }
     }
@@ -610,30 +500,9 @@ impl Explorer {
         }
     }
 
-    /// A scan that's going on, and what went wrong or was done.
-    fn messages(&self, frame: &mut Frame<'_>, look: &Look, space: &mut Space, actions: &mut Vec<Action>) {
+    /// What went wrong, or was done.
+    fn messages(&self, frame: &mut Frame<'_>, look: &Look, space: &mut Space) {
         let p = &look.palette;
-        if let Some(scan) = &self.scanning {
-            let is_stopping = scan.cancel.is_set();
-            let place = space.top(54., GAP);
-            frame.paint_rect(place, 8., p.shoal);
-            let mut line = Space(place).inset(GAP, GAP);
-            let stop = Button {
-                label: if is_stopping { "Stopping…" } else { "Stop" },
-                is_disabled: is_stopping,
-                ..Button::default()
-            };
-            let width = stop.width(frame);
-            if stop.show(frame, look, STOP, line.right(width, GAP)) {
-                actions.push(Action::Stop);
-            }
-            let words = Rect { height: LINE, ..line.0 };
-            let Progress { title, detail, fraction } = &scan.progress;
-            let text = if detail.is_empty() { title.clone() } else { format!("{title} · {detail}") };
-            ui::text(frame, words, &text, TEXT, p.text);
-            let bar = Rect { y: line.0.y + 24., height: 4., ..line.0 };
-            ui::progress(frame, look, bar, *fraction);
-        }
         let error = self.error.as_ref().map(|text| ("circle-alert", p.hazard, text));
         let notice = self.notice.as_ref().map(|text| ("circle-check", p.safe, text));
         for (name, color, text) in [error, notice].into_iter().flatten() {
@@ -727,7 +596,13 @@ impl Explorer {
             return;
         }
         let largest = self.view.largest();
-        let list = PickList { label: "Folders and files", height: space.0.height, row_height: ROW, count };
+        let list = PickList {
+            label: "Folders and files",
+            height: space.0.height,
+            row_height: ROW,
+            count,
+            ..PickList::default()
+        };
         let (view, state) = (&self.view, &mut self.list);
         let mut answer = None;
         frame.within(space.0, |frame| {
@@ -747,7 +622,7 @@ impl Explorer {
     }
 
     /// What's selected: its verdict, and what can be done with it.
-    fn details(&self, frame: &mut Frame<'_>, look: &Look, space: &mut Space, actions: &mut Vec<Action>) {
+    fn details(&self, frame: &mut Frame<'_>, look: &Look, space: &mut Space, state: &State, actions: &mut Vec<Action>) {
         let p = &look.palette;
         let Some(row) = self.list.selected().and_then(|i| self.view.row(i)) else { return };
         let verdict = self.judged.as_ref();
@@ -758,7 +633,15 @@ impl Explorer {
         let only = |label, icon| Button { label, icon: Some(icon), is_icon_only: true, ..Button::default() };
         let (reveal, copy) = (only("Show in File Manager", "external-link"), only("Copy Path", "copy"));
         let open_width = if row.folder.is_some() { open.width(frame) + 8. } else { 0. };
-        let buttons = open_width + CONTROL * 2. + 8.;
+        let is_added = verdict.is_some_and(|item| state.plan.ticks.has(item));
+        let add = Button {
+            label: if is_added { "Added to Clean Up" } else { "Add to Clean Up" },
+            icon: Some(if is_added { "check" } else { "plus" }),
+            is_disabled: is_added || !verdict.is_some_and(cleanup::can_tick),
+            ..Button::default()
+        };
+        let add_width = add.width(frame);
+        let buttons = open_width + CONTROL * 2. + 8. * 2. + add_width;
         let is_wide = space.0.width > 720.;
         let words = space.0.width - GAP * 2. - 18. - GAP - if is_wide { buttons + GAP } else { 0. };
         // As many lines as it takes, and never more for one that isn't known.
@@ -793,6 +676,9 @@ impl Explorer {
         }
         if copy.show(frame, look, COPY, line.left(CONTROL, 8.)) {
             actions.push(Action::Copy(path));
+        }
+        if add.show(frame, look, ADD, line.left(add_width, 8.)) {
+            actions.push(Action::Add);
         }
     }
 }
@@ -852,16 +738,22 @@ fn row(frame: &mut Frame<'_>, look: &Look, view: &View, part: PickRow, largest: 
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use ballast_app::explorer::{Crumb, Entry};
     use ballast_app::palette::Palette;
-    use bhoo::{DrawCommand, Input, KeyInput, Ui};
+    use bhoo::{DrawCommand, Input, KeyInput, Ui, Waker};
+
+    /// Without the disk's index being read.
+    pub fn still() -> Explorer {
+        Explorer { index: Some(0), ..Explorer::default() }
+    }
 
     /// The page in a window that isn't there.
     struct Window {
         ui: Ui,
         page: Explorer,
+        state: State,
         size: (f32, f32),
         time: f64,
     }
@@ -880,7 +772,7 @@ mod tests {
             let crumb = |id, name: &str| Crumb { id, name: name.into() };
             let mut entries = vec![entry(3, "books", 500), entry(4, "apples", 300)];
             entries.extend((5..60).map(|id| entry(id, &format!("folder {id}"), 1)));
-            let mut page = Explorer { has_index: Some(true), disk_name: "Disk".into(), ..Explorer::default() };
+            let mut page = Explorer { index: Some(0), disk_name: "Disk".into(), ..Explorer::default() };
             page.view.open(FolderPage {
                 id: 2,
                 path: "/somewhere".into(),
@@ -892,7 +784,7 @@ mod tests {
                 small_files: 0,
                 small_bytes: 0,
             });
-            let mut window = Self { ui: Ui::default(), page, size, time: 1. };
+            let mut window = Self { ui: Ui::default(), page, state: State::empty(Waker::new(|| {})), size, time: 1. };
             window.draw(Input::default());
             window
         }
@@ -901,9 +793,10 @@ mod tests {
             self.time += 0.05;
             let window = Rect { x: 0., y: 0., width: self.size.0, height: self.size.1 };
             let look = Look { palette: Palette::new(false, ui::color) };
-            let page = &mut self.page;
+            let (page, state) = (&mut self.page, &mut self.state);
+            state.are_arrows_free = self.ui.focused().is_none();
             let input = Input { time: self.time, ..input };
-            self.ui.frame(input, window, 0., |frame| page.show(frame, &look, window)).to_vec()
+            self.ui.frame(input, window, 0., |frame| page.show(frame, &look, window, state)).to_vec()
         }
 
         fn click(&mut self, x: f32, y: f32) {

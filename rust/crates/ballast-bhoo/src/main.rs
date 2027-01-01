@@ -5,9 +5,12 @@
 // No console window behind the app.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod app;
 mod assets;
+mod cleanup;
 mod explorer;
 mod files;
+mod state;
 mod ui;
 
 use std::cell::Cell;
@@ -18,7 +21,7 @@ use ballast_app::saved::{Appearance, Saved};
 use bhoo::window::{self, FrameAction, WindowOptions};
 use bhoo::{ColorScheme, Rect};
 
-use explorer::Explorer;
+use app::App;
 use ui::{Look, color, theme};
 
 const ID: &str = "dev.mamad.ballast";
@@ -35,6 +38,7 @@ fn main() -> std::process::ExitCode {
         min_size: Some([480, 420]),
         close_on_escape: false,
         app_fonts: assets::fonts(),
+        display_font: Some(assets::DISPLAY),
         ..WindowOptions::default()
     };
     let choice = match saved.appearance {
@@ -44,7 +48,7 @@ fn main() -> std::process::ExitCode {
     };
     let (light, dark) = (Palette::new(false, color), Palette::new(true, color));
     let size = Rc::new(Cell::new((width, height)));
-    let (drawn, mut page) = (size.clone(), Explorer::default());
+    let (drawn, mut app) = (size.clone(), None);
     let result = window::run(options, move |frame| {
         let scheme = frame.use_color_scheme(choice, theme(&light), theme(&dark));
         let look = Look { palette: if scheme == ColorScheme::Dark { dark } else { light } };
@@ -52,8 +56,9 @@ fn main() -> std::process::ExitCode {
         let inner = frame.available();
         let window = Rect { x: 0., y: 0., width: inner.width + inner.x * 2., height: inner.height + inner.y * 2. };
         drawn.set((window.width, window.height));
-        page.show(frame, &look, window);
-        if is_check { FrameAction::Exit } else { FrameAction::Wait }
+        let app = app.get_or_insert_with(|| App::new(frame.waker()));
+        let action = app.show(frame, &look, window);
+        if is_check { FrameAction::Exit } else { action }
     });
     if let Err(error) = result {
         eprintln!("ballast: the window couldn't be opened: {error}");

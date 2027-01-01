@@ -15,8 +15,9 @@ use super::{Page, history};
 use crate::logic::cleanup::{self, Filter, Line, Tick};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{CleanReport, DiskId, Loaded, Place};
+use crate::logic::report::{restored, told};
 use crate::logic::text::{self, TRASH, plural};
-use crate::state::{Ballast, Event, Work, restored};
+use crate::state::{Ballast, Event, Work};
 use crate::ui::input::{Field, FieldEvent};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::{self, Button, COLUMN, HERO, hairline, icon, quiet, surface, tabular, theme, tick_box, verdict_icon};
@@ -27,7 +28,7 @@ pub const PAGE: Page = Page {
     icon: "sparkles",
     group: "Storage",
     needs_index: true,
-    badge: |model| model.chosen.len(),
+    badge: |model| model.plan.chosen.len(),
     open: |model, window, cx| AnyView::from(cx.new(|cx| CleanUp::new(model, window, cx))),
 };
 
@@ -80,7 +81,7 @@ impl CleanUp {
         let model = self.model.read(cx);
         let query = model.view.query.clone();
         if let Some(loaded) = model.loaded.clone() {
-            let (view, picked) = (model.view.clone(), model.picked.len());
+            let (view, picked) = (model.view.clone(), model.plan.picked.len());
             let is_same =
                 self.shown.as_ref().is_some_and(|(l, v, p)| Arc::ptr_eq(l, &loaded) && *v == view && *p == picked);
             if !is_same {
@@ -110,7 +111,7 @@ impl CleanUp {
 
     fn choosing(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let has_rows = !self.lines.is_empty() || !model.picked.is_empty();
+        let has_rows = !self.lines.is_empty() || !model.plan.picked.is_empty();
         let body: AnyElement = if has_rows {
             let entity = cx.entity();
             div()
@@ -124,32 +125,10 @@ impl CleanUp {
                 .child(scrollbar(self.rows.clone()))
                 .into_any_element()
         } else {
-            let (title, message, action) = match (&model.loaded, model.view.query.trim()) {
-                (None, _) if model.is_loading => ("Looking for what can go".to_owned(), "One moment.".to_owned(), None),
-                (None, _) if model.settings_error.is_some() => (
-                    "Nothing can be listed".into(),
-                    "The settings have to be readable first. Then check again.".into(),
-                    None,
-                ),
-                (None, _) => ("The last scan couldn't be read".into(), "Scan again to list what can go.".into(), None),
-                (Some(_), "") if model.view.filter == Filter::All => (
-                    "Nothing to clean".into(),
-                    "Caches and build files show up here as apps and tools make them.".into(),
-                    None,
-                ),
-                (Some(_), "") => (
-                    format!("Nothing under “{}”", model.view.filter.title()),
-                    "Ballast looks again after every scan.".into(),
-                    Some("Show Everything"),
-                ),
-                (Some(_), query) => (
-                    format!("Nothing matches “{query}”"),
-                    "Try part of an app's name, a folder's name or its path.".into(),
-                    Some("Show Everything"),
-                ),
-            };
-            let action = action.map(|label| {
-                Button::new("show-everything", label)
+            let (title, message, is_narrowed) =
+                cleanup::nothing(&model.view, model.loaded.is_some(), model.is_loading, model.settings_error.is_some());
+            let action = is_narrowed.then(|| {
+                Button::new("show-everything", "Show Everything")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.model.update(cx, |model, cx| {
                             model.view = cleanup::View::default();
@@ -266,7 +245,7 @@ impl CleanUp {
         let added = self.shown.as_ref().map_or(0, |(_, _, picked)| *picked);
         let head = if added > 0 { added + 1 } else { 0 };
         let inner = if index < head {
-            match index.checked_sub(1).map(|i| (i, self.model.read(cx).picked.get(i).cloned())) {
+            match index.checked_sub(1).map(|i| (i, self.model.read(cx).plan.picked.get(i).cloned())) {
                 None => self.picked(cx),
                 Some((i, Some(item))) => {
                     let row = self.item(&item, false, true, cx);
@@ -337,7 +316,7 @@ impl CleanUp {
     ) -> AnyElement {
         let t = theme(cx);
         let model = self.model.read(cx);
-        let state = model.ticks.state(items.iter().map(|i| &loaded.list[*i].item));
+        let state = model.plan.ticks.state(items.iter().map(|i| &loaded.list[*i].item));
         let reclaim = cleanup::total(&loaded.list, items);
         let all: Vec<PlanItem> = items.iter().map(|i| loaded.list[*i].item.clone()).collect();
         let entity = self.model.clone();
@@ -388,7 +367,7 @@ impl CleanUp {
     fn item(&self, item: &PlanItem, is_inside: bool, is_picked: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx);
         let can_tick = cleanup::can_tick(item);
-        let is_on = self.model.read(cx).ticks.has(item);
+        let is_on = self.model.read(cx).plan.ticks.has(item);
         let level = cleanup::shown_level(item);
         let entity = self.model.clone();
         let ticked = item.clone();
@@ -462,8 +441,8 @@ impl CleanUp {
     /// The heading over what was added by hand, and one box for all of it.
     fn picked(&self, cx: &mut Context<Self>) -> AnyElement {
         let model = self.model.read(cx);
-        let items = model.picked.clone();
-        let (state, count) = (model.ticks.state(items.iter().filter(|i| cleanup::can_tick(i))), items.len());
+        let items = model.plan.picked.clone();
+        let (state, count) = (model.plan.ticks.state(items.iter().filter(|i| cleanup::can_tick(i))), items.len());
         let entity = self.model.clone();
         div()
             .flex()
@@ -494,20 +473,15 @@ impl CleanUp {
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let model = self.model.read(cx);
-        let chosen = model.chosen.clone();
-        let (permanently, is_busy) = (model.permanently, model.job.is_some() || model.settings_error.is_some());
+        let chosen = model.plan.chosen.clone();
+        let (permanently, is_busy) = (model.plan.permanently, model.job.is_some() || model.settings_error.is_some());
         let consequences = Consequences::of(&chosen, permanently);
         let figure = if chosen.is_empty() {
             div()
                 .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Nothing ticked"))
                 .child(quiet("Tick what can go. You confirm before anything happens.", cx))
         } else {
-            let prefix = match consequences.reclaim {
-                r if r.is_exact() => "",
-                r if r.up_to.is_none() => "size not known",
-                _ => "up to",
-            };
-            let known = consequences.reclaim.up_to.map(format::bytes);
+            let (prefix, known) = consequences.figure();
             div()
                 .child(
                     div()
@@ -529,7 +503,7 @@ impl CleanUp {
         let choose = |permanently: bool| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.model.update(cx, |model, cx| {
-                    model.permanently = permanently;
+                    model.plan.permanently = permanently;
                     cx.notify();
                 })
             })
@@ -631,44 +605,9 @@ impl CleanUp {
         let t = theme(cx);
         let model = self.model.read(cx);
         let put_back = model.put_back.clone();
-        let done: Vec<&Outcome> = report.outcomes.iter().filter(|o| o.succeeded()).collect();
+        let told = told(report, put_back.as_ref());
         let failed: Vec<&Outcome> = report.outcomes.iter().filter(|o| !o.succeeded()).collect();
-        let trashed: i64 = done.iter().filter(|o| !o.moves.is_empty()).map(|o| o.item.bytes).sum();
-        let can_put_back =
-            put_back.is_none() && report.record.is_some() && report.outcomes.iter().any(|o| !o.moves.is_empty());
-        let is_back = put_back.is_some();
-        let has_problem = !failed.is_empty() || report.problem.is_some();
-        let (mark, color) = if has_problem { ("triangle-alert", t.caution) } else { ("circle-check", t.safe) };
-        let title = match (has_problem, done.is_empty()) {
-            _ if put_back.is_some() => "Put back",
-            (true, true) => "Nothing was cleaned",
-            (true, false) => "Cleaned, with problems",
-            _ if trashed > 0 => "Moved",
-            _ => "Done",
-        };
-        // Tools and permanent deletes give their space back at once.
-        let at_once = Some(report.freed).filter(|b| *b >= 1_000_000).map(format::bytes);
-        let (figure, meaning) = match at_once {
-            _ if put_back.is_some() => (None, String::new()),
-            Some(freed) if trashed > 0 => (
-                Some(trashed),
-                format!(
-                    "moved to the {TRASH}, which gives the space back when it's emptied. {freed} came back at once."
-                ),
-            ),
-            _ if trashed > 0 => {
-                (Some(trashed), format!("moved to the {TRASH}. The space comes back when it's emptied."))
-            }
-            Some(_) => (Some(report.freed), "of space came back".into()),
-            _ if done.is_empty() => (None, "Everything is still where it was.".into()),
-            _ => (None, "The disk has as much room as before.".into()),
-        };
-        let mut notes: Vec<String> = report.problem.iter().cloned().collect();
-        for note in report.outcomes.iter().filter_map(|o| o.note.clone()) {
-            if !notes.contains(&note) {
-                notes.push(note);
-            }
-        }
+        let (mark, color) = if told.has_problem { ("triangle-alert", t.caution) } else { ("circle-check", t.safe) };
         let record = report.record.clone().unwrap_or_default();
         let mut failures = surface(cx).px_4();
         for (i, outcome) in failed.iter().take(100).enumerate() {
@@ -714,26 +653,21 @@ impl CleanUp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color)
                             .child(icon(mark, 19., color))
-                            .child(title),
+                            .child(told.title),
                     )
-                    .children(figure.map(|bytes| {
+                    .children(told.figure.map(|figure| {
                         div()
                             .font_family(HERO)
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(64.))
                             .line_height(px(66.))
-                            .child(format::bytes(bytes))
+                            .child(figure)
                     }))
-                    .child(div().text_color(t.quiet).child(meaning))
-                    .when(!is_back, |this| {
-                        this.child(quiet(
-                            format!("{} of {} cleaned", done.len(), plural(report.outcomes.len(), "item")),
-                            cx,
-                        ))
-                    }),
+                    .child(div().text_color(t.quiet).child(told.meaning))
+                    .children(told.count.map(|count| quiet(count, cx))),
             )
             .children(put_back_note)
-            .children(notes.into_iter().map(|note| {
+            .children(told.notes.into_iter().map(|note| {
                 div().flex().gap_2().child(icon("info", 16., t.quiet)).child(quiet(note, cx).flex_1().min_w_0())
             }))
             .when(!failed.is_empty(), |this| this.child(ui::heading("Not cleaned")).child(failures))
@@ -747,7 +681,7 @@ impl CleanUp {
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.model.update(cx, Ballast::close_report))),
                     )
-                    .when(can_put_back, |this| {
+                    .when(told.can_put_back, |this| {
                         this.child(Button::new("put-back", "Put Back").icon("undo-2").on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.model.update(cx, |model, cx| model.put_back(record.clone(), cx));
