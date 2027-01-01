@@ -9,8 +9,6 @@ mod app;
 #[cfg(not(target_os = "macos"))]
 mod background;
 #[cfg(not(target_os = "macos"))]
-mod logic;
-#[cfg(not(target_os = "macos"))]
 mod pages;
 #[cfg(not(target_os = "macos"))]
 mod start;
@@ -18,6 +16,9 @@ mod start;
 mod state;
 #[cfg(not(target_os = "macos"))]
 mod ui;
+
+#[cfg(not(target_os = "macos"))]
+use ballast_app as logic;
 
 #[cfg(not(target_os = "macos"))]
 fn main() -> std::process::ExitCode {

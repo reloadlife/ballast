@@ -1,0 +1,30 @@
+[package]
+name = "ballast-bhoo"
+description = "Ballast's next app for Linux and Windows, drawn with Libbhoo"
+version = "0.21.0"
+edition = "2024"
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+repository = "https://github.com/reloadlife/ballast"
+publish = false
+
+# Apart from the workspace, so that nothing else needs Libbhoo.
+[workspace]
+exclude = ["libbhoo"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[dependencies]
+ballast-app = { path = "../ballast-app" }
+ballast-core = { path = "../ballast-core" }
+# From `./fetch-libbhoo.sh`.
+libbhoo = { path = "libbhoo/codes/libs/libbhoo", features = ["desktop"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

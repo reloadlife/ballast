@@ -1,5 +1,8 @@
-//! What the app decides and says, without GPUI, so it can be tested. The
-//! views only draw what these return.
+//! What the app for Linux and Windows decides and says, without a window or a
+//! toolkit, so it can be tested. The views only draw what these return.
+//!
+//! The Mac has the SwiftUI app: there this is empty.
+#![cfg(not(target_os = "macos"))]
 
 pub mod apps;
 pub mod block;
@@ -11,8 +14,10 @@ pub mod editing;
 pub mod engine;
 pub mod explorer;
 pub mod findings;
+pub mod palette;
 pub mod performance;
 pub mod phone;
+pub mod progress;
 pub mod saved;
 pub mod snapshots;
 pub mod text;

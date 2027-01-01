@@ -22,7 +22,7 @@ open Ballast.app
 
 ## Releasing
 
-Push a tag like `v0.2.0` and the [release workflow](.github/workflows/release.yml) tests, builds and publishes `Ballast.zip`, with the packages for Linux and Windows beside it. Theirs carry the version in `rust/Cargo.toml`, so change that first: a tag that doesn't match it isn't published. Notes come from `docs/releases/<version>.md`. Running the workflow by hand does everything but publish. It signs with a Developer ID and notarizes automatically when these repository secrets are set: `MACOS_CERTIFICATE_P12` (base64 `.p12`), `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8` (base64 App Store Connect API key), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. Without them, releases are signed ad-hoc.
+Push a tag like `v0.2.0` and the [release workflow](.github/workflows/release.yml) tests, builds and publishes `Ballast.zip`, with the packages for Linux and Windows beside it. Theirs carry the version in `rust/Cargo.toml`, so change that first: a tag that doesn't match it isn't published. Then run `cargo update --workspace` in `rust/crates/ballast-bhoo`, whose lock file names it too. Notes come from `docs/releases/<version>.md`. Running the workflow by hand does everything but publish. It signs with a Developer ID and notarizes automatically when these repository secrets are set: `MACOS_CERTIFICATE_P12` (base64 `.p12`), `MACOS_CERTIFICATE_PASSWORD`, `NOTARY_KEY_P8` (base64 App Store Connect API key), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. Without them, releases are signed ad-hoc.
 
 In-app updates need one more secret, `SPARKLE_ED_PRIVATE_KEY`, and the matching public key in the repository. Set both up once, on your Mac:
 

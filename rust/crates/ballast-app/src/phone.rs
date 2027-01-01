@@ -33,7 +33,7 @@ enum News<P, T> {
 }
 
 impl<D: 'static> Cable<D> {
-    pub fn new() -> Self {
+    pub fn start() -> Self {
         let (tasks, waiting) = channel::<Task<D>>();
         // Without a thread nobody listens, and `ask` says so.
         let _ = std::thread::Builder::new().name("ballast-phone".into()).spawn(move || {
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn one_thread_holds_a_phone_until_the_page_is_left() {
         let (sender, dropped) = channel();
-        let cable = Cable::<Held>::new();
+        let cable = Cable::<Held>::start();
         let plug = move |phones: &mut Vec<Held>, report: &dyn Fn(usize)| {
             phones.push(Held(Rc::default(), sender));
             report(1);
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_thread_that_fell_over_is_an_error_and_not_a_wait() {
-        let cable = Cable::<()>::new();
+        let cable = Cable::<()>::start();
         let fall = |_: &mut Vec<()>, _: &dyn Fn(())| -> Result<()> { std::panic::resume_unwind(Box::new(())) };
         assert!(cable.ask(fall, |()| {}).is_err());
         assert!(cable.ask(|_, _: &dyn Fn(())| Ok(()), |()| {}).is_err());
