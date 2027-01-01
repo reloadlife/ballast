@@ -31,7 +31,7 @@ pub struct Options {
     #[arg(long, conflicts_with_all = ["safe", "yes"])]
     review: bool,
     /// Delete instead of moving to the Trash, which can't be undone
-    #[arg(long, requires = "review")]
+    #[arg(long, requires = "review", conflicts_with_all = ["safe", "yes"])]
     permanently: bool,
 }
 
@@ -274,6 +274,21 @@ mod tests {
             included: false,
         };
         Suggestion { found: Found::new(target, 1000), item }
+    }
+
+    #[test]
+    fn deleting_for_good_needs_a_person_and_is_never_dropped_silently() {
+        #[derive(clap::Parser)]
+        struct Typed {
+            #[command(flatten)]
+            _options: Options,
+        }
+        let is_taken = |line: &str| <Typed as clap::Parser>::try_parse_from(line.split(' ')).is_ok();
+        assert!(is_taken("clean /a --review --permanently") && is_taken("clean /a --yes"));
+        for line in ["/a --yes --permanently", "--safe --permanently", "--safe --yes --permanently", "/a --permanently"]
+        {
+            assert!(!is_taken(&format!("clean {line}")), "{line}");
+        }
     }
 
     #[test]
