@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
+use ballast_app::apps as app_words;
 use ballast_app::block::Part;
-use ballast_app::cleanup::View;
+use ballast_app::cleanup::{self, View};
 use ballast_app::consequences::Consequences;
 use ballast_app::drives;
 use ballast_app::duplicates::{self as copies, Planned};
@@ -16,7 +17,7 @@ use ballast_app::home::{self, Leads};
 use ballast_app::performance;
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
-use ballast_app::text::{TRASH, plural};
+use ballast_app::text::{TRASH, is_typed, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
 use ballast_core::duplicates::Report as Found;
@@ -25,13 +26,15 @@ use ballast_core::health;
 use ballast_core::monitor::groups::Group;
 use ballast_core::monitor::stop;
 use ballast_core::preferences::Preferences;
+use ballast_core::programs::{Listing, Preview, Removed};
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
+use ballast_core::text::plain;
 use ballast_core::volumes::{Disk, MountedVolume};
 use ballast_core::vulnerabilities::{self, Inventory};
 use ballast_core::{Error, Result, platform};
-use bhoo::{Background, Frame, Reporter, Waker};
+use bhoo::{Background, Frame, Reporter, TextEditor, Waker};
 
 use crate::duplicates::Copies;
 
@@ -46,6 +49,7 @@ pub enum PageId {
     Explorer,
     Growth,
     Duplicates,
+    Apps,
     Drives,
     History,
     Performance,
@@ -58,6 +62,8 @@ pub enum Work {
     Scan,
     Clean,
     PutBack,
+    /// Something else that changes the computer.
+    Change,
     /// Something long that only reads.
     Read,
 }
@@ -74,6 +80,10 @@ enum News {
     Compared(Result<Found>),
     /// The copies that were picked, and what's known about each now.
     Judged(Vec<Planned>, Result<Vec<Vec<PlanItem>>>),
+    /// What uninstalling an app does, as what installed it says.
+    Previewed(Box<Result<Preview>>, Arc<Listing>),
+    /// It's gone, and what it left behind. None when no password was given.
+    Uninstalled(Result<Option<(Removed, Option<PlanItem>)>>),
     /// A drive's index is gone.
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
@@ -112,7 +122,17 @@ pub struct Question {
     pub is_irreversible: bool,
     /// The box that has to be ticked when something can't be undone.
     pub is_understood: bool,
+    /// In place of the box, for what goes for good and isn't in History.
+    pub typed: Option<Typed>,
     yes: Yes,
+}
+
+/// Everything that goes is listed, and a yes is typed out.
+pub struct Typed {
+    pub word: String,
+    /// A name, and what's known about it.
+    pub items: Vec<[String; 2]>,
+    pub editor: TextEditor,
 }
 
 /// What a yes does.
@@ -121,6 +141,8 @@ enum Yes {
     Clean { items: Vec<PlanItem>, permanently: bool },
     /// Copies of these files, each while the one that's kept is there.
     Remove { found: Arc<Found>, planned: Vec<(Planned, Vec<PlanItem>)> },
+    /// Exactly what was shown, out of these apps.
+    Uninstall(Box<Preview>, Arc<Listing>),
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
@@ -130,9 +152,17 @@ enum Yes {
 }
 
 impl Question {
+    /// A title, what it means, and what the button that says yes is called.
+    fn new((title, texts, confirm): (String, Vec<String>, String), is_irreversible: bool, yes: Yes) -> Self {
+        Self { title, texts, confirm, is_irreversible, is_understood: false, typed: None, yes }
+    }
+
     /// Whether a yes counts yet.
     pub fn is_ready(&self) -> bool {
-        !self.is_irreversible || self.is_understood
+        match &self.typed {
+            Some(typed) => is_typed(&typed.word, typed.editor.text()),
+            None => !self.is_irreversible || self.is_understood,
+        }
     }
 }
 
@@ -157,6 +187,8 @@ pub struct State {
     /// How much work has ended, one way or another.
     pub ended: u64,
     pub error: Option<String>,
+    /// Something worth saying that isn't wrong.
+    pub notice: Option<String>,
 
     pub view: View,
     pub plan: Plan,
@@ -166,6 +198,12 @@ pub struct State {
     pub question: Option<Question>,
     /// Files that are there twice, once they were compared.
     pub copies: Option<Copies>,
+    /// What's installed, once Unused Apps was opened.
+    pub apps: Option<Arc<Listing>>,
+    listing: Option<Background<Listing>>,
+    /// What to know about an app only a terminal can uninstall, and the
+    /// command.
+    pub by_hand: Option<(String, String)>,
     /// An app that's being asked to go.
     ending: Option<Background<Result<()>>>,
 
@@ -211,12 +249,16 @@ impl State {
             job: None,
             ended: 0,
             error: None,
+            notice: None,
             view: View::default(),
             plan: Plan::default(),
             report: None,
             returned: Returned::default(),
             question: None,
             copies: None,
+            apps: None,
+            listing: None,
+            by_hand: None,
             ending: None,
             findings: Vec::new(),
             put_off: 0,
@@ -262,7 +304,7 @@ impl State {
         if self.job.is_some() {
             return;
         }
-        self.error = None;
+        (self.error, self.notice) = (None, None);
         let news = Background::start(self.waker.clone(), move |report| report.send(task(report)));
         let progress = Progress { title: title.into(), ..Progress::default() };
         self.job = Some(Job { work, disk: None, progress, items: Arc::default(), done: 0, cancel, news, look_at: 0. });
@@ -299,6 +341,13 @@ impl State {
                 Some(Ok(drives)) => self.drives = Some(drives),
                 Some(Err(error)) => self.fail(Some(error)),
                 None => {}
+            }
+        }
+        if let Some(listing) = &self.listing {
+            let (apps, is_done) = (listing.take(), listing.is_done());
+            if apps.is_some() || is_done {
+                self.listing = None;
+                self.apps = Some(Arc::new(apps.unwrap_or_default()));
             }
         }
         if let Some(checking) = &self.checking {
@@ -389,6 +438,25 @@ impl State {
             News::Compared(Ok(found)) => self.copies = Some(Copies::new(found)),
             News::Judged(planned, Ok(items)) => self.ask_to_remove(planned, items),
             News::Compared(Err(error)) | News::Judged(_, Err(error)) => self.fail(Some(error)),
+            News::Previewed(preview, listing) => match *preview {
+                Ok(preview) => self.ask_to_uninstall(preview, listing),
+                Err(error) => self.fail(Some(error)),
+            },
+            News::Uninstalled(result) => {
+                self.look_for_apps();
+                match result {
+                    Ok(None) => self.notice = Some(app_words::NOT_GIVEN.into()),
+                    Ok(Some((removed, left))) => {
+                        let told = if removed.is_gone { &mut self.notice } else { &mut self.error };
+                        *told = Some(plain(&removed.message));
+                        // Its data is a question of its own, and goes to the Trash.
+                        if let Some(item) = left.filter(cleanup::can_tick) {
+                            self.ask(vec![PlanItem { included: true, ..item }], false);
+                        }
+                    }
+                    Err(error) => self.fail(Some(error)),
+                }
+            }
             News::Forgot(id, result) => {
                 if let Err(error) = result {
                     self.fail(Some(error));
@@ -427,6 +495,11 @@ impl State {
 
     /// Closing the window waits for these.
     pub fn is_changing_files(&self) -> bool {
+        self.is_cleaning() || self.job.as_ref().is_some_and(|job| job.work == Work::Change)
+    }
+
+    /// What Clean Up shows in place of its list.
+    pub fn is_cleaning(&self) -> bool {
         self.job.as_ref().is_some_and(|job| matches!(job.work, Work::Clean | Work::PutBack))
     }
 
@@ -630,8 +703,7 @@ impl State {
     pub fn ask_to_send(&mut self, packages: Arc<Inventory>) {
         if self.job.is_none() && !packages.packages.is_empty() {
             let (title, texts, confirm) = health_words::question(&packages);
-            let yes = Yes::Send(packages);
-            self.question = Some(Question { title, texts, confirm, is_irreversible: false, is_understood: false, yes });
+            self.question = Some(Question::new((title, texts, confirm), false, Yes::Send(packages)));
         }
     }
 
@@ -649,7 +721,7 @@ impl State {
         // What isn't saved is lost for good.
         let is_irreversible = action == stop::Action::Force;
         let yes = Yes::End(Box::new(group), action);
-        self.question = Some(Question { title, texts, confirm, is_irreversible, is_understood: false, yes });
+        self.question = Some(Question::new((title, texts, confirm), is_irreversible, yes));
     }
 
     // MARK: Other drives
@@ -682,14 +754,8 @@ impl State {
     pub fn ask_to_forget(&mut self, disk: &Disk) {
         if self.job.is_none() {
             let (title, text) = drives::forget(&disk.name);
-            self.question = Some(Question {
-                title,
-                texts: vec![text.into()],
-                confirm: "Forget".into(),
-                is_irreversible: false,
-                is_understood: false,
-                yes: Yes::Forget { id: disk.id.clone(), name: disk.name.clone() },
-            });
+            let yes = Yes::Forget { id: disk.id.clone(), name: disk.name.clone() };
+            self.question = Some(Question::new((title, vec![text.into()], "Forget".into()), false, yes));
         }
     }
 
@@ -723,7 +789,47 @@ impl State {
         let Some(copies) = self.copies.as_ref().filter(|copies| copies.plan() == planned) else { return };
         let (title, texts, confirm) = copies::question(copies::total(&planned));
         let yes = Yes::Remove { found: copies.report.clone(), planned: planned.into_iter().zip(items).collect() };
-        self.question = Some(Question { title, texts, confirm, is_irreversible: false, is_understood: false, yes });
+        self.question = Some(Question::new((title, texts, confirm), false, yes));
+    }
+
+    // MARK: Installed apps
+
+    /// Asks what installs apps here which there are. That only reads.
+    pub fn look_for_apps(&mut self) {
+        if self.listing.is_none() {
+            self.listing = Some(self.read(app_words::list));
+        }
+    }
+
+    pub fn is_looking_for_apps(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    /// What installed the app with this number says what goes. The question
+    /// comes after that.
+    pub fn look_up_app(&mut self, at: usize) {
+        let Some((listing, program)) = self.apps.clone().and_then(|l| Some((l.clone(), l.programs.get(at)?.clone())))
+        else {
+            return;
+        };
+        if self.job.is_none() {
+            self.by_hand = None;
+            self.begin(Work::Read, &app_words::asking(&program), None, move |_| {
+                News::Previewed(Box::new(app_words::preview(&program, &listing)), listing)
+            });
+        }
+    }
+
+    pub fn ask_to_uninstall(&mut self, preview: Preview, listing: Arc<Listing>) {
+        if preview.command.is_none() {
+            self.by_hand = Some((app_words::by_hand(&preview), plain(&preview.by_hand)));
+            return;
+        }
+        let words = (app_words::title(&preview), app_words::text(&preview), "Uninstall".into());
+        let (word, items) = (preview.confirmation.clone(), app_words::goes(&preview));
+        let typed = Typed { word, items, editor: TextEditor::new("") };
+        let yes = Yes::Uninstall(Box::new(preview), listing);
+        self.question = Some(Question { typed: Some(typed), ..Question::new(words, true, yes) });
     }
 
     // MARK: Cleaning
@@ -744,14 +850,10 @@ impl State {
     fn ask(&mut self, items: Vec<PlanItem>, permanently: bool) {
         if !items.is_empty() && self.job.is_none() && self.settings_error.is_none() {
             let consequences = Consequences::of(&items, permanently);
-            self.question = Some(Question {
-                title: consequences.question(),
-                texts: consequences.details().into_iter().chain([consequences.undo()]).collect(),
-                confirm: consequences.confirm(),
-                is_irreversible: consequences.is_irreversible(),
-                is_understood: false,
-                yes: Yes::Clean { items, permanently },
-            });
+            let texts = consequences.details().into_iter().chain([consequences.undo()]).collect();
+            let words = (consequences.question(), texts, consequences.confirm());
+            let yes = Yes::Clean { items, permanently };
+            self.question = Some(Question::new(words, consequences.is_irreversible(), yes));
         }
     }
 
@@ -772,6 +874,12 @@ impl State {
             Yes::Remove { found, planned } => {
                 let items = planned.iter().flat_map(|(_, items)| items.clone()).collect();
                 self.remove(items, move |cancel, done| tools::remove_duplicates(&found, &planned, cancel, done));
+            }
+            // No Stop: a package manager that's cut off leaves the system broken.
+            Yes::Uninstall(preview, listing) => {
+                self.begin(Work::Change, &app_words::uninstalling(&preview.program), None, move |_| {
+                    News::Uninstalled(app_words::uninstall(&preview, &listing))
+                });
             }
             Yes::Send(packages) => {
                 let cancel = CancelFlag::new();
@@ -845,6 +953,17 @@ impl Job {
 
 #[cfg(test)]
 impl State {
+    /// As if an app's uninstalling had ended like this.
+    pub fn uninstalled(&mut self, result: Result<Option<(Removed, Option<PlanItem>)>>) {
+        // Nothing asks the system in a test.
+        self.listing = Some(self.read(|| {
+            loop {
+                std::thread::park();
+            }
+        }));
+        self.finish(News::Uninstalled(result));
+    }
+
     /// Something that says it's a scan, and never ends.
     pub fn scan_nothing(&mut self) {
         self.begin(Work::Scan, "Scanning", Some(CancelFlag::new()), |_| {

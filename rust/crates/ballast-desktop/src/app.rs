@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::logic::cleanup::Tick;
 use crate::logic::engine::DiskId;
-use crate::logic::text::is_typed;
+use crate::logic::text::{TO_TYPE, is_typed};
 use crate::pages::{Page, PageId, cleanup, explorer, page, pages, settings};
 use crate::state::{Ballast, Event, Question, Work};
 use crate::ui::input::{Field, FieldEvent};
@@ -62,9 +62,8 @@ struct Asked {
 
 /// The word stands out, and wraps with the rest: it can name many packages.
 fn to_type(word: &str) -> StyledText {
-    const TEXT: &str = "This can't be undone. To do it, type ";
-    let bold = (TEXT.len()..TEXT.len() + word.len(), FontWeight::BOLD.into());
-    StyledText::new(format!("{TEXT}{word}")).with_highlights([bold])
+    let bold = (TO_TYPE.len()..TO_TYPE.len() + word.len(), FontWeight::BOLD.into());
+    StyledText::new(format!("{TO_TYPE}{word}")).with_highlights([bold])
 }
 
 impl Asked {

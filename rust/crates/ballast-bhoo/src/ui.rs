@@ -298,15 +298,17 @@ pub fn empty(frame: &mut Frame<'_>, look: &Look, place: Rect, name: &str, title:
     let p = &look.palette;
     let centered = TextStyle { align: 1, ..TEXT };
     let width = place.width.min(420.);
+    let big = TextStyle { align: 1, ..HEADING };
     let note_height = frame.paragraph_lines(note, width, centered) as f32 * LINE;
-    let height = 34. + 16. + 24. + 8. + note_height;
+    let title_height = frame.paragraph_lines(title, width, big).max(1) as f32 * 24.;
+    let height = 34. + 16. + title_height + 8. + note_height;
     let y = place.y + ((place.height - height) / 2.).max(0.);
     let mut space =
         Space(Rect { x: place.x + (place.width - width) / 2., y, width, height: place.y + place.height - y });
     let top = space.top(34., 16.);
     icon(frame, name, top, 34., p.depth[3]);
-    let line = space.top(24., 8.);
-    text(frame, line, title, TextStyle { size: 18., align: 1, ..BOLD }, p.text);
+    let lines = space.top(title_height, 8.);
+    frame.paragraph(lines, title, p.text, big, 24.);
     let lines = space.top(note_height, 16.);
     frame.paragraph(lines, note, p.quiet, centered, LINE);
     space.0
@@ -402,6 +404,28 @@ pub struct Searched {
     pub is_cleared: bool,
 }
 
+/// The box around a field, and what's typed in it.
+pub fn text_field(
+    frame: &mut Frame<'_>,
+    look: &Look,
+    id: u64,
+    place: Rect,
+    (label, placeholder): (&str, &str),
+    editor: &mut TextEditor,
+) -> bool {
+    field_box(frame, look, id, place);
+    let options = TextEditOptions { placeholder, style: TEXT, line_height: LINE, ..Default::default() };
+    let inside = Space(place).inset(8., (place.height - LINE) / 2.).0;
+    frame.text_edit_at(id, inside, label, editor, &options).response.changed
+}
+
+fn field_box(frame: &mut Frame<'_>, look: &Look, id: u64, place: Rect) {
+    let p = &look.palette;
+    frame.paint_rect(place, 6., p.shoal);
+    let is_focused = frame.focused_id() == Some(id);
+    frame.paint_outline(place, 6., 1., if is_focused { p.depth[3] } else { p.contour });
+}
+
 pub fn search_field(
     frame: &mut Frame<'_>,
     look: &Look,
@@ -410,13 +434,10 @@ pub fn search_field(
     label: &str,
     editor: &mut TextEditor,
 ) -> Searched {
-    let p = &look.palette;
-    frame.paint_rect(place, 6., p.shoal);
-    let is_focused = frame.focused_id() == Some(id);
-    frame.paint_outline(place, 6., 1., if is_focused { p.depth[3] } else { p.contour });
+    field_box(frame, look, id, place);
     let mut space = Space(place).inset(8., 6.);
     let left = space.left(15., 8.);
-    icon(frame, "search", left, 15., p.quiet);
+    icon(frame, "search", left, 15., look.palette.quiet);
     let mut is_cleared = false;
     if !editor.is_empty() {
         let clear = Button { label: "Clear", icon: Some("x"), is_icon_only: true, ..Button::default() };
@@ -456,6 +477,19 @@ impl Scroller {
         are_arrows_free: bool,
         build: impl FnOnce(&mut Frame<'_>, Space) -> Space,
     ) {
+        self.roll(frame, id, area, (MARGIN, are_arrows_free), |frame, space| build(frame, space.column()));
+    }
+
+    /// The same for a part of something, with no room around it but `margin`
+    /// over and under what's in it.
+    pub fn roll(
+        &mut self,
+        frame: &mut Frame<'_>,
+        id: u64,
+        area: Rect,
+        (margin, are_arrows_free): (f32, bool),
+        build: impl FnOnce(&mut Frame<'_>, Space) -> Space,
+    ) {
         let most = (self.height - area.height).max(0.);
         let by = match () {
             _ if frame.pressed_key(Key::PageDown) => area.height * 0.9,
@@ -469,9 +503,9 @@ impl Scroller {
         // More room than any page needs, to see how much it takes.
         const ROOM: f32 = 1e6;
         let top = area.y - self.offset;
-        let column = Space(Rect { y: top + MARGIN, height: ROOM, ..area }).column();
+        let inside = Space(Rect { y: top + margin, height: ROOM, ..area });
         let mut height = self.height;
-        frame.within(area, |frame| height = build(frame, column).0.y - top + MARGIN);
+        frame.within(area, |frame| height = build(frame, inside).0.y - top + margin);
         if (height - self.height).abs() > 0.5 {
             self.height = height;
             frame.request_animation();

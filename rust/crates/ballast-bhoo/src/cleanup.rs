@@ -112,7 +112,7 @@ pub struct CleanUp {
 
 impl CleanUp {
     pub fn show(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect, state: &mut State) {
-        let mode = match (state.is_changing_files(), &state.report) {
+        let mode = match (state.is_cleaning(), &state.report) {
             (true, _) => Mode::Working,
             (false, Some(_)) => Mode::Result,
             (false, None) => Mode::Choosing,
@@ -139,7 +139,7 @@ impl CleanUp {
 
     /// Ctrl+F.
     pub fn find(&self, frame: &mut Frame<'_>, state: &State) {
-        if !state.is_changing_files() && state.report.is_none() {
+        if !state.is_cleaning() && state.report.is_none() {
             frame.request_focus(SEARCH);
         }
     }
