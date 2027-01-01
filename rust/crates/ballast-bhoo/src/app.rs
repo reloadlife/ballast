@@ -22,6 +22,7 @@ use crate::home::Home;
 use crate::media::Media;
 use crate::performance::Performance;
 use crate::state::{PageId, Question, State, Work};
+use crate::system_data::SystemData;
 use crate::ui::{
     self, BOLD, Button, CONTROL, GAP, HEADING, HERO, LINE, Look, MARGIN, MEDIUM, SMALL, Scroller, Space, TALL, TEXT,
     TICK,
@@ -49,7 +50,7 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 11] = [
+const PAGES: [Entry; 12] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
@@ -57,6 +58,7 @@ const PAGES: [Entry; 11] = [
     Entry { id: PageId::Duplicates, title: "Duplicates", icon: "copy-check", group: "Storage" },
     Entry { id: PageId::Apps, title: "Unused Apps", icon: "app-window", group: "Storage" },
     Entry { id: PageId::Media, title: "Media", icon: "music", group: "Storage" },
+    Entry { id: PageId::SystemData, title: "System Data", icon: "layers", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
@@ -82,6 +84,7 @@ pub struct App {
     growth: Growth,
     duplicates: Duplicates,
     apps: Apps,
+    system_data: SystemData,
     media: Media,
     drives: Drives,
     history: History,
@@ -118,6 +121,7 @@ impl App {
             growth: Growth::default(),
             duplicates: Duplicates::default(),
             apps: Apps::default(),
+            system_data: SystemData::default(),
             media: Media::default(),
             drives: Drives::default(),
             history: History::default(),
@@ -229,7 +233,12 @@ impl App {
             PageId::Media => self.media.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::Health => self.state.keep_health_fresh(),
-            PageId::CleanUp | PageId::Explorer | PageId::Duplicates | PageId::Apps | PageId::Performance => {}
+            PageId::CleanUp
+            | PageId::Explorer
+            | PageId::Duplicates
+            | PageId::Apps
+            | PageId::SystemData
+            | PageId::Performance => {}
         }
     }
 
@@ -237,7 +246,12 @@ impl App {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_cleaning() || self.state.report.is_some(),
-            PageId::Home | PageId::Explorer | PageId::Growth | PageId::Duplicates | PageId::Media => false,
+            PageId::Home
+            | PageId::Explorer
+            | PageId::Growth
+            | PageId::Duplicates
+            | PageId::Media
+            | PageId::SystemData => false,
             PageId::Apps | PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
@@ -251,6 +265,7 @@ impl App {
             PageId::Duplicates => self.duplicates.show(frame, look, area, &mut self.state),
             PageId::Apps => self.apps.show(frame, look, area, &mut self.state),
             PageId::Media => self.media.show(frame, look, area, &mut self.state),
+            PageId::SystemData => self.system_data.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
@@ -735,7 +750,7 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{apps, duplicates, explorer, growth, health, media, performance};
+    use crate::{apps, duplicates, explorer, growth, health, media, performance, system_data};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -884,6 +899,7 @@ mod tests {
                 match entry.id {
                     PageId::Growth => window.app.growth = growth::tests::still(),
                     PageId::Media => window.app.media = media::tests::still(),
+                    PageId::SystemData => window.app.system_data = system_data::tests::still(),
                     PageId::Duplicates => window.app.state.copies = Some(Copies::new(duplicates::tests::found(40))),
                     PageId::Drives => window.app.state.drives = Some(other_drives()),
                     PageId::History => {
@@ -1289,6 +1305,50 @@ mod tests {
         }
     }
 
+    fn on_system_data(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.system_data = system_data::tests::still();
+        window.app.go_to(PageId::SystemData);
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn system_data_says_what_it_is_made_of() {
+        for size in [(1080., 760.), (700., 760.), (480., 760.)] {
+            let mut window = on_system_data(size);
+            assert!(says(&mut window, "System Data, 60 GB") && says(&mut window, "15 GB"));
+            assert!(says(&mut window, "sudo journalctl") && says(&mut window, "Not measured"));
+            // Only what is a folder can be looked into.
+            let count = window.ui.semantics().iter().filter(|n| n.label.as_ref() == "Show in Explorer").count();
+            assert_eq!(count, 2, "{size:?}");
+            if size.0 > 1000. && !cfg!(windows) {
+                assert!(says(&mut window, "2 files, process 7"));
+            }
+            window.app.explorer = explorer::tests::still();
+            window.click("Show in Explorer");
+            assert_eq!(window.app.page, PageId::Explorer);
+        }
+    }
+
+    #[test]
+    fn system_data_is_added_up_only_when_asked() {
+        let mut window = on_system_data((1080., 760.));
+        window.app.go_to(PageId::Health);
+        window.rest();
+        window.app.go_to(PageId::SystemData);
+        window.rest();
+        assert!(!system_data::tests::is_reading(&window.app.system_data), "opening it again isn't asking");
+        // There's nothing an administrator could add, or there is.
+        const MEASURE: &str = "Measure Locked Folders…";
+        for (size, locked) in [((1080., 760.), 0), ((1080., 760.), 3), ((480., 760.), 3)] {
+            let mut window = on_system_data(size);
+            window.app.state.take(Loaded { locked, ..loaded() });
+            window.rest();
+            assert_eq!(window.find(MEASURE).is_some(), locked > 0 && !cfg!(windows), "{size:?} {locked}");
+        }
+    }
+
     #[test]
     fn pointing_at_the_chart_says_what_was_free() {
         let mut window = on_growth((1080., 1000.));
@@ -1348,7 +1408,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('9'));
+        window.app.go_to(PageId::History);
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
