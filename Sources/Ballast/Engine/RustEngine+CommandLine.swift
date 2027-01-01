@@ -31,8 +31,10 @@ extension RustEngine {
             let before = lastPublished()
             let code = ballast_command_line { path, isDirectory, mindsProtection, action, verdict in
                 guard let path else { return }
-                let safety = judge(String(cString: path), isDirectory: isDirectory, mindsProtection: mindsProtection,
-                                   action: action.map { String(cString: $0) })
+                // Named in full: a C function pointer can't capture `self`.
+                let safety = RustEngine.CommandLine.judge(
+                    String(cString: path), isDirectory: isDirectory, mindsProtection: mindsProtection,
+                    action: action.map { String(cString: $0) })
                 ballast_verdict_set(verdict, Int32(safety.level.rawValue), safety.reason)
             }
             // The library can't reach WidgetKit.
