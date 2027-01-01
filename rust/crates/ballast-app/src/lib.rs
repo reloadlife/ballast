@@ -17,6 +17,7 @@ pub mod explorer;
 pub mod findings;
 pub mod free_space;
 pub mod growth;
+pub mod health;
 pub mod history;
 pub mod home;
 pub mod palette;
