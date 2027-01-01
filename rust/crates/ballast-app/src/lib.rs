@@ -31,6 +31,7 @@ pub mod report;
 pub mod saved;
 pub mod scale;
 pub mod snapshots;
+pub mod system_data;
 pub mod text;
 pub mod tools;
 pub mod treemap;
