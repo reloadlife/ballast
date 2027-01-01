@@ -116,7 +116,7 @@ impl History {
                             ui::hairline(frame, look, place);
                         }
                         // Far more can be open than fits in the window.
-                        if is_seen(place, area) {
+                        if ui::is_seen(place, area) {
                             let is_busy = state.job.is_some();
                             action = show_row(frame, look, (place, area), past, row, shape, is_busy).or(action.take());
                         }
@@ -137,11 +137,6 @@ impl History {
         }
         frame.request_animation();
     }
-}
-
-/// Whether any of it is in the window, or close enough for Tab to get there.
-fn is_seen(place: Rect, area: Rect) -> bool {
-    place.y + place.height > area.y - area.height && place.y < area.y + area.height * 2.
 }
 
 fn put_back_button(past: &Past) -> Button<'static> {

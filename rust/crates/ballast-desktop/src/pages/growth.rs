@@ -1,7 +1,7 @@
 //! Which folders grew, from the sizes each scan wrote down.
 
-use ballast_core::growth::{Period, Row, Summary, name};
-use ballast_core::{dates, format};
+use ballast_core::format;
+use ballast_core::growth::{Period, Summary, name};
 use gpui::{
     AnyView, App, Context, CursorStyle, Entity, FontWeight, IntoElement, ListAlignment, ListState, ParentElement,
     Render, Role, Styled, Task, Window, div, list, prelude::*, px,
@@ -9,8 +9,7 @@ use gpui::{
 
 use super::Page;
 use crate::logic::engine::{DiskId, Place};
-use crate::logic::text::{self, plural};
-use crate::logic::tools;
+use crate::logic::{growth as words, text, tools};
 use crate::state::{Ballast, Event, read};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::{self, Button, icon, quiet, surface, tabular, theme};
@@ -101,16 +100,14 @@ impl Growth {
                     .min_w_0()
                     .child(div().font_weight(FontWeight::MEDIUM).truncate().child(name(&row.path)))
                     .child(quiet(text::path(&row.path), cx).truncate())
-                    .children(inside(row).map(|note| quiet(note, cx))),
+                    .children(words::besides(row).map(|note| quiet(note, cx))),
             )
             .child(
                 div()
                     .flex_none()
                     .text_right()
-                    .child(tabular(
-                        div().font_weight(FontWeight::MEDIUM).child(format!("+{}", format::bytes(row.bytes))),
-                    ))
-                    .children(row.size.map(|size| tabular(quiet(format!("now {}", format::bytes(size)), cx)))),
+                    .child(tabular(div().font_weight(FontWeight::MEDIUM).child(words::figure(row))))
+                    .children(words::now(row).map(|now| tabular(quiet(now, cx)))),
             );
         ui::in_column(
             div()
@@ -136,51 +133,25 @@ impl Growth {
             ))
         });
         let periods: Vec<Button> = periods.collect();
-        let note = match (&summary.report, summary.today) {
-            (Some(report), _) => {
-                let freed = if report.freed > 0 {
-                    format!(" Other folders shrank by {}.", format::bytes(report.freed))
-                } else {
-                    String::new()
-                };
-                format!("Compared with {}.{freed}", dates::ago(report.since as i64))
-            }
-            _ => "Each scan writes down how big your folders are, once a day.".into(),
-        };
         div()
             .flex()
             .flex_wrap()
             .items_end()
             .gap_3()
-            .child(div().flex_1().min_w(px(220.)).child(ui::heading("What grew")).child(quiet(note, cx)))
+            .child(
+                div().flex_1().min_w(px(220.)).child(ui::heading(words::TITLE)).child(quiet(words::note(&summary), cx)),
+            )
             .child(div().flex().flex_wrap().gap_1().children(periods))
     }
 
     fn nothing(&self, cx: &App) -> impl IntoElement + use<> {
         let Some(summary) = &self.summary else {
-            let text = self.error.clone().unwrap_or_else(|| "Reading the history…".into());
+            let text = self.error.clone().unwrap_or_else(|| words::READING.into());
             return surface(cx).p_4().child(quiet(text, cx));
         };
-        surface(cx).child(match &summary.report {
-            Some(_) => ui::empty("circle-check", "Nothing grew much", "No folder grew by enough to list.", None, cx),
-            None => {
-                let days = plural(summary.days.max(1), "day");
-                let text = format!(
-                    "There's {days} of history so far. Scan again tomorrow, and the folders that grew are listed here."
-                );
-                ui::empty("trending-up", "Nothing to compare with yet", &text, None, cx)
-            }
-        })
+        let (icon, title, text) = words::nothing(summary);
+        surface(cx).child(ui::empty(icon, title, &text, None, cx))
     }
-}
-
-/// What the figure leaves out, since it has rows of its own.
-fn inside(row: &Row) -> Option<String> {
-    let first = row.inside.first().map(|p| name(p))?;
-    Some(match row.inside_count {
-        1 => format!("Besides {first}, listed on its own"),
-        n => format!("Besides {first} and {} listed on their own", plural(n - 1, "other folder")),
-    })
 }
 
 impl Render for Growth {

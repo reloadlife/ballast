@@ -31,7 +31,8 @@ const OPEN: u64 = 17;
 const REVEAL: u64 = 18;
 const COPY: u64 = 19;
 const CLEAR: u64 = 20;
-const COLUMNS: u64 = 21;
+const LEAVE: u64 = 21;
+const COLUMNS: u64 = 30;
 const CRUMBS: u64 = 100;
 
 const ROW: f32 = 38.;
@@ -61,6 +62,8 @@ enum After {
 /// What was clicked. Done after everything is drawn, for the next frame.
 enum Action {
     Open(Place),
+    /// From another drive to the disk Ballast runs on.
+    LeaveDrive,
     OpenSelected,
     Back,
     Clear,
@@ -90,12 +93,14 @@ pub struct Explorer {
     /// The read that's going on; a newer one replaces it.
     reading: Option<Background<Result<News>>>,
     /// Where to save, and what: a folder, or the hotspots.
-    asking: Option<(Background<Vec<PathBuf>>, Option<String>)>,
+    asking: Option<(Background<Vec<PathBuf>>, DiskId, Option<String>)>,
     saving: Option<Background<std::result::Result<String, String>>>,
     error: Option<String>,
     notice: Option<String>,
     /// Which index this was read from. None until the first frame has looked.
     index: Option<u64>,
+    /// The disk all of this is from.
+    disk: DiskId,
     disk_name: String,
 }
 
@@ -121,9 +126,18 @@ impl Explorer {
     /// Goes where another page asked for, and reads a new index again.
     fn follow(&mut self, frame: &mut Frame<'_>, state: &mut State) {
         let is_new = self.index != Some(state.index);
-        if self.index.is_none() {
-            self.disk_name = platform::volume_name();
-        } else if is_new {
+        if self.disk != state.disk {
+            // Nothing on show is from this one, not even the folders' numbers.
+            self.disk = state.disk.clone();
+            self.view = View { sort: self.view.sort, ..View::default() };
+            self.select(frame, None);
+            state.explore.get_or_insert(Place::Top);
+        }
+        if is_new || state.explore.is_some() {
+            let drive = state.drives.as_ref().and_then(|drives| drives.name(&self.disk));
+            self.disk_name = drive.map_or_else(platform::volume_name, str::to_owned);
+        }
+        if is_new {
             (self.view.files, self.view.hotspots) = (None, None);
         }
         let is_first = self.index.replace(state.index).is_none();
@@ -132,8 +146,9 @@ impl Explorer {
             self.search_at = None;
             self.view.showing = Showing::Folder;
             if std::mem::take(&mut state.show_large_files) {
+                let disk = self.disk.clone();
                 self.read(frame, move || {
-                    let page = engine::open_folder(&DiskId::Startup, &place)?;
+                    let page = engine::open_folder(&disk, &place)?;
                     Ok(News::Folder(Box::new(page), After::Scanning { showing: Showing::LargeFiles }))
                 });
             } else {
@@ -145,10 +160,9 @@ impl Explorer {
         } else if is_new {
             // A full scan numbers folders anew, so the path is what stays.
             let place = self.view.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
-            let after = After::Scanning { showing: self.view.showing };
+            let (disk, after) = (self.disk.clone(), After::Scanning { showing: self.view.showing });
             self.read(frame, move || {
-                let page = engine::open_folder(&DiskId::Startup, &place)
-                    .or_else(|_| engine::open_folder(&DiskId::Startup, &Place::Top))?;
+                let page = engine::open_folder(&disk, &place).or_else(|_| engine::open_folder(&disk, &Place::Top))?;
                 Ok(News::Folder(Box::new(page), after))
             });
         }
@@ -165,8 +179,9 @@ impl Explorer {
     }
 
     fn go(&mut self, frame: &Frame<'_>, place: Place, after: After) {
+        let disk = self.disk.clone();
         self.read(frame, move || {
-            let page = engine::open_folder(&DiskId::Startup, &place)?;
+            let page = engine::open_folder(&disk, &place)?;
             Ok(News::Folder(Box::new(page), after))
         });
     }
@@ -175,12 +190,13 @@ impl Explorer {
         self.view.showing = showing;
         self.select(frame, None);
         self.list.scroll_to_top();
+        let disk = self.disk.clone();
         match showing {
             Showing::LargeFiles if self.view.files.is_none() => {
-                self.read(frame, || engine::large_files(&DiskId::Startup).map(News::Files));
+                self.read(frame, move || engine::large_files(&disk).map(News::Files));
             }
             Showing::Hotspots if self.view.hotspots.is_none() => {
-                self.read(frame, || tools::hotspots(&DiskId::Startup).map(News::Hotspots));
+                self.read(frame, move || tools::hotspots(&disk).map(News::Hotspots));
             }
             _ => {}
         }
@@ -189,7 +205,8 @@ impl Explorer {
     fn find(&mut self, frame: &Frame<'_>) {
         let query = self.search.text().trim().to_owned();
         if !query.is_empty() {
-            self.read(frame, move || engine::search(&DiskId::Startup, &query).map(News::Found));
+            let disk = self.disk.clone();
+            self.read(frame, move || engine::search(&disk, &query).map(News::Found));
         } else if self.view.showing == Showing::Search {
             // What's still being looked for is no longer wanted.
             self.reading = None;
@@ -243,12 +260,12 @@ impl Explorer {
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
-        if let Some((asking, folder)) = &self.asking {
+        if let Some((asking, disk, folder)) = &self.asking {
             let file = asking.take().and_then(|files| files.into_iter().next());
             if let Some(file) = file {
-                let folder = folder.clone();
+                let (disk, folder) = (disk.clone(), folder.clone());
                 self.asking = None;
-                self.saving = Some(frame.background(move |report| report.send(save(folder.as_deref(), &file))));
+                self.saving = Some(frame.background(move |report| report.send(save(&disk, folder.as_deref(), &file))));
             } else if asking.is_done() {
                 self.asking = None;
             }
@@ -319,6 +336,7 @@ impl Explorer {
     fn act(&mut self, frame: &mut Frame<'_>, action: Action, state: &mut State) {
         match action {
             Action::Open(place) => self.open(frame, place),
+            Action::LeaveDrive => (state.disk, state.explore) = (DiskId::Startup, Some(Place::Top)),
             Action::OpenSelected => {
                 if let Some(id) = self.list.selected().and_then(|i| self.view.row(i)).and_then(|r| r.folder) {
                     self.open(frame, Place::Row(id));
@@ -362,11 +380,12 @@ impl Explorer {
                     file_name: export_name(folder.as_deref()),
                     ..FileDialog::default()
                 };
-                self.asking = Some((frame.file_dialog(dialog), folder));
+                self.asking = Some((frame.file_dialog(dialog), self.disk.clone(), folder));
             }
             Action::Add => {
                 if let Some(item) = self.judged.clone() {
-                    state.change_plan(|plan, list| plan.pick(item, None, list));
+                    let drive = state.volume(&self.disk);
+                    state.change_plan(|plan, list| plan.pick(item, drive, list));
                 }
             }
             Action::Reveal(path) => {
@@ -476,6 +495,18 @@ impl Explorer {
         let width = frame.text_width(&sum, TEXT) + 4.;
         let place = line.right(width, GAP);
         ui::text(frame, place, &sum, TextStyle { align: 2, ..TEXT }, p.quiet);
+        if self.disk != DiskId::Startup {
+            let here = platform::volume_name();
+            let is_tight = line.0.width < 320.;
+            let icon = is_tight.then_some("hard-drive");
+            let leave = Button { label: &here, icon, is_link: !is_tight, is_icon_only: is_tight, ..Button::default() };
+            let width = leave.width(frame);
+            if leave.show(frame, look, LEAVE, line.left(width, 4.)) {
+                actions.push(Action::LeaveDrive);
+            }
+            let place = line.left(13., 4.);
+            ui::icon(frame, "chevron-right", place, 13., p.quiet);
+        }
         let count = page.trail.len();
         let hidden = hidden_crumbs(count);
         for (i, crumb) in page.trail.iter().enumerate() {
@@ -691,9 +722,9 @@ impl Explorer {
 }
 
 /// Writes the folders on show as a table, and says what it did.
-fn save(folder: Option<&str>, file: &std::path::Path) -> std::result::Result<String, String> {
+fn save(disk: &DiskId, folder: Option<&str>, file: &std::path::Path) -> std::result::Result<String, String> {
     let file = paths::from_native(file).ok_or("This file name can't be used.")?;
-    let count = tools::export(&DiskId::Startup, folder, &file).map_err(|e| e.to_string())?;
+    let count = tools::export(disk, folder, &file).map_err(|e| e.to_string())?;
     Ok(format!("{} written to {}.", plural(count, "folder"), text::path(&file)))
 }
 
@@ -754,6 +785,23 @@ pub mod tests {
     /// Without the disk's index being read.
     pub fn still() -> Explorer {
         Explorer { index: Some(0), ..Explorer::default() }
+    }
+
+    /// The top of a drive, without its index being read.
+    pub fn on_drive(id: &str) -> Explorer {
+        let mut page = Explorer { disk: DiskId::Drive(id.into()), disk_name: "Drive".into(), ..still() };
+        page.view.open(FolderPage {
+            id: 1,
+            path: "/m".into(),
+            bytes: 0,
+            files: 0,
+            is_locked: false,
+            trail: vec![Crumb { id: 1, name: String::new() }],
+            entries: Vec::new(),
+            small_files: 0,
+            small_bytes: 0,
+        });
+        page
     }
 
     /// The page in a window that isn't there.

@@ -8,8 +8,10 @@
 mod app;
 mod assets;
 mod cleanup;
+mod drives;
 mod explorer;
 mod files;
+mod growth;
 mod history;
 mod home;
 mod state;

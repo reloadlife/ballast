@@ -18,6 +18,7 @@ use gpui::{Context, EventEmitter, Task};
 
 use crate::logic::cleanup::{View, can_tick};
 use crate::logic::consequences::Consequences;
+use crate::logic::drives;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use crate::logic::findings;
 use crate::logic::history::Returned;
@@ -448,7 +449,8 @@ impl Ballast {
             move |_| find(),
             move |this, found, cx| match found {
                 Ok(found) if found.is_empty() => {
-                    this.error = Some("There's nothing to clean there any more.".into());
+                    let on_this = "There's nothing to clean there any more.";
+                    this.error = Some(if drive.is_some() { drives::NOTHING_TO_CLEAN } else { on_this }.into());
                 }
                 Ok(found) => {
                     this.change_plan(|plan, list| plan.look_through(found, drive, list));
@@ -534,10 +536,7 @@ impl Ballast {
     pub fn scan(&mut self, disk: DiskId, cx: &mut Context<Self>) {
         let used = match &disk {
             DiskId::Startup => ballast_core::status::capacity().map(|c| c.total - c.free),
-            DiskId::Drive(id) => {
-                let drives = self.drives.iter().flat_map(|d| &d.disks);
-                drives.filter(|d| d.id == *id).find_map(|d| Some(d.total - d.free?))
-            }
+            DiskId::Drive(id) => self.drives.as_ref().and_then(|drives| drives.used(id)),
         };
         let (cancel, on_drive) = (CancelFlag::new(), disk != DiskId::Startup);
         self.begin(
@@ -613,7 +612,7 @@ impl Ballast {
 
     fn volume(&self, disk: &DiskId) -> Option<MountedVolume> {
         let DiskId::Drive(id) = disk else { return None };
-        self.drives.as_ref()?.disks.iter().find(|d| d.id == *id)?.mounted.clone()
+        self.drives.as_ref()?.find(id)?.mounted.clone()
     }
 
     pub fn unpick(&mut self, path: &str, cx: &mut Context<Self>) {
