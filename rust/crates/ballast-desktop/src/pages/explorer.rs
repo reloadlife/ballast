@@ -14,8 +14,10 @@ use super::Page;
 use crate::app::{Back, Down, Open, Up};
 use crate::logic::cleanup;
 use crate::logic::engine::{self, DiskId, Place};
-use crate::logic::explorer::{BigFile, FolderPage, Hit, Sort, Tile, band, export_name, step};
-use crate::logic::text::{self, percent, plural};
+use crate::logic::explorer::{
+    FolderPage, Row, Showing, Sort, Tile, View, band, export_name, front, hidden_crumbs, step,
+};
+use crate::logic::text::{self, plural};
 use crate::logic::tools;
 use crate::logic::treemap::{Rect, layout};
 use crate::state::{Ballast, Event};
@@ -35,39 +37,12 @@ pub const PAGE: Page = Page {
 
 const ROW: Pixels = px(38.);
 
-/// What the list shows.
-#[derive(Clone, Copy, PartialEq)]
-enum Showing {
-    Folder,
-    Search,
-    LargeFiles,
-    Hotspots,
-}
-
-/// One row, whatever it came from.
-struct Row {
-    name: String,
-    path: String,
-    bytes: i64,
-    /// Beside the size.
-    note: String,
-    changed: i64,
-    folder: Option<i64>,
-    is_locked: bool,
-}
-
 struct Explorer {
     model: Entity<Ballast>,
     disk: DiskId,
     search: Entity<Field>,
     focus: FocusHandle,
-    showing: Showing,
-    page: Option<FolderPage>,
-    tiles: Vec<Tile>,
-    hits: Vec<Hit>,
-    files: Option<Vec<BigFile>>,
-    hotspots: Option<Vec<Hit>>,
-    sort: Sort,
+    view: View,
     selected: Option<usize>,
     /// The verdict on what's selected, once it's known.
     judged: Option<PlanItem>,
@@ -97,7 +72,7 @@ impl Explorer {
             // On to what was found.
             FieldEvent::Submitted => {
                 window.focus(&this.focus, cx);
-                this.select((this.count() > 0).then_some(0), cx);
+                this.select((this.view.count() > 0).then_some(0), cx);
             }
         })
         .detach();
@@ -106,13 +81,7 @@ impl Explorer {
             disk: DiskId::Startup,
             search,
             focus: cx.focus_handle().tab_stop(true),
-            showing: Showing::Folder,
-            page: None,
-            tiles: Vec::new(),
-            hits: Vec::new(),
-            files: None,
-            hotspots: None,
-            sort: Sort::Size,
+            view: View::default(),
             selected: None,
             judged: None,
             pointed: None,
@@ -187,18 +156,17 @@ impl Explorer {
     }
 
     fn open(&mut self, place: Place, cx: &mut Context<Self>) {
-        let came_from = self.page.as_ref().map(|p| p.id);
+        let came_from = self.view.page.as_ref().map(|p| p.id);
         let disk = self.disk.clone();
         self.read(
             Duration::ZERO,
             cx,
             move || engine::open_folder(&disk, &place),
             move |this, page, cx| {
-                this.showing = Showing::Folder;
+                this.view.showing = Showing::Folder;
                 this.show(page);
                 // Going up leaves the keyboard on the folder it was in.
-                let at =
-                    this.page.as_ref().and_then(|p| p.entries.iter().position(|e| e.id.is_some() && e.id == came_from));
+                let at = this.view.row_of(came_from);
                 this.select(at, cx);
                 if at.is_none() {
                     this.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -207,18 +175,17 @@ impl Explorer {
         );
     }
 
-    fn show(&mut self, mut page: FolderPage) {
-        page.sort(self.sort);
-        self.tiles = page.tiles();
-        (self.page, self.pointed) = (Some(page), None);
+    fn show(&mut self, page: FolderPage) {
+        self.view.open(page);
+        self.pointed = None;
     }
 
     /// The same view of an index that changed.
     fn read_again(&mut self, cx: &mut Context<Self>) {
-        (self.files, self.hotspots) = (None, None);
+        (self.view.files, self.view.hotspots) = (None, None);
         // A full scan numbers folders anew, so the path is what stays.
-        let place = self.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
-        let (disk, showing) = (self.disk.clone(), self.showing);
+        let place = self.view.page.as_ref().map_or(Place::Top, |p| Place::Path(p.path.clone()));
+        let (disk, showing) = (self.disk.clone(), self.view.showing);
         let read = move || engine::open_folder(&disk, &place).or_else(|_| engine::open_folder(&disk, &Place::Top));
         self.read(Duration::ZERO, cx, read, move |this, page, cx| {
             this.show(page);
@@ -235,8 +202,8 @@ impl Explorer {
     fn find(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).text().trim().to_owned();
         if query.is_empty() {
-            if self.showing == Showing::Search {
-                self.showing = Showing::Folder;
+            if self.view.showing == Showing::Search {
+                self.view.showing = Showing::Folder;
                 self.select(None, cx);
             }
             return;
@@ -247,7 +214,7 @@ impl Explorer {
             cx,
             move || engine::search(&disk, &query),
             |this, hits, cx| {
-                (this.hits, this.showing) = (hits, Showing::Search);
+                (this.view.hits, this.view.showing) = (hits, Showing::Search);
                 this.select(None, cx);
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
             },
@@ -255,14 +222,14 @@ impl Explorer {
     }
 
     fn show_files(&mut self, cx: &mut Context<Self>) {
-        self.showing = Showing::LargeFiles;
+        self.view.showing = Showing::LargeFiles;
         self.select(None, cx);
-        if self.files.is_none() {
+        if self.view.files.is_none() {
             let disk = self.disk.clone();
             let read = move || engine::large_files(&disk);
             self.read(Duration::ZERO, cx, read, |this, files, _| {
                 match files {
-                    Some(files) => this.files = Some(files),
+                    Some(files) => this.view.files = Some(files),
                     None => this.error = Some("Big files are listed after the next scan.".into()),
                 }
                 this.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -272,16 +239,16 @@ impl Explorer {
     }
 
     fn show_hotspots(&mut self, cx: &mut Context<Self>) {
-        self.showing = Showing::Hotspots;
+        self.view.showing = Showing::Hotspots;
         self.select(None, cx);
-        if self.hotspots.is_none() {
+        if self.view.hotspots.is_none() {
             let disk = self.disk.clone();
             self.read(
                 Duration::ZERO,
                 cx,
                 move || tools::hotspots(&disk),
                 |this, found, _| {
-                    this.hotspots = Some(found);
+                    this.view.hotspots = Some(found);
                     this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 },
             );
@@ -291,8 +258,8 @@ impl Explorer {
 
     /// Saves the folders on show as a table, where the person says.
     fn export(&mut self, cx: &mut Context<Self>) {
-        let is_folder = self.showing == Showing::Folder;
-        let folder = self.page.as_ref().map(|p| p.path.clone()).filter(|_| is_folder);
+        let is_folder = self.view.showing == Showing::Folder;
+        let folder = self.view.page.as_ref().map(|p| p.path.clone()).filter(|_| is_folder);
         let name = export_name(folder.as_deref());
         let home = paths::native(paths::home());
         let asked = cx.prompt_for_new_path(&home, Some(&name));
@@ -325,64 +292,12 @@ impl Explorer {
 
     // MARK: Rows
 
-    fn count(&self) -> usize {
-        match self.showing {
-            Showing::Folder => self.page.as_ref().map_or(0, |p| p.entries.len()),
-            Showing::Search => self.hits.len(),
-            Showing::LargeFiles => self.files.as_ref().map_or(0, Vec::len),
-            Showing::Hotspots => self.hotspots.as_ref().map_or(0, Vec::len),
-        }
-    }
-
-    fn row(&self, index: usize) -> Option<Row> {
-        let folder = |path: &str| text::path(paths::parent(path).unwrap_or(""));
-        Some(match self.showing {
-            Showing::Folder => {
-                let entry = self.page.as_ref()?.entries.get(index)?;
-                Row {
-                    name: entry.name.clone(),
-                    path: entry.path.clone(),
-                    bytes: entry.bytes,
-                    note: if entry.id.is_some() { format::count(entry.files) } else { String::new() },
-                    changed: entry.changed,
-                    folder: entry.id,
-                    is_locked: entry.is_locked,
-                }
-            }
-            Showing::Search | Showing::Hotspots => {
-                let is_search = self.showing == Showing::Search;
-                let hit = if is_search { self.hits.get(index)? } else { self.hotspots.as_ref()?.get(index)? };
-                Row {
-                    name: hit.name.clone(),
-                    path: hit.path.clone(),
-                    bytes: hit.bytes,
-                    note: folder(&hit.path),
-                    changed: 0,
-                    folder: Some(hit.id),
-                    is_locked: false,
-                }
-            }
-            Showing::LargeFiles => {
-                let file = self.files.as_ref()?.get(index)?;
-                Row {
-                    name: file.name.clone(),
-                    path: file.path.clone(),
-                    bytes: file.bytes,
-                    note: folder(&file.path),
-                    changed: file.changed,
-                    folder: None,
-                    is_locked: false,
-                }
-            }
-        })
-    }
-
     /// The verdict comes a moment later: holding an arrow key down
     /// shouldn't look every folder up.
     fn select(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         (self.selected, self.judged, self.judging) = (index, None, None);
         cx.notify();
-        let Some((index, row)) = index.and_then(|i| Some((i, self.row(i)?))) else { return };
+        let Some((index, row)) = index.and_then(|i| Some((i, self.view.row(i)?))) else { return };
         self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
         // What's on Clean Up's list keeps the way it's cleaned there.
         if let Some(listed) = self.model.read(cx).list().iter().find(|s| s.item.path == row.path) {
@@ -401,25 +316,25 @@ impl Explorer {
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.select(step(self.selected, by, self.count()), cx);
+        self.select(step(self.selected, by, self.view.count()), cx);
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.and_then(|i| self.row(i)).and_then(|r| r.folder) {
+        if let Some(id) = self.selected.and_then(|i| self.view.row(i)).and_then(|r| r.folder) {
             self.open(Place::Row(id), cx);
         }
     }
 
     fn back(&mut self, cx: &mut Context<Self>) {
-        match self.showing {
+        match self.view.showing {
             Showing::Folder => {
-                if let Some(id) = self.page.as_ref().and_then(FolderPage::parent) {
+                if let Some(id) = self.view.page.as_ref().and_then(FolderPage::parent) {
                     self.open(Place::Row(id), cx);
                 }
             }
             Showing::Search => self.search.update(cx, |search, cx| search.set_text("", cx)),
             Showing::LargeFiles | Showing::Hotspots => {
-                self.showing = Showing::Folder;
+                self.view.showing = Showing::Folder;
                 self.select(None, cx);
             }
         }
@@ -435,11 +350,7 @@ impl Explorer {
     }
 
     fn sort_by(&mut self, sort: Sort, cx: &mut Context<Self>) {
-        self.sort = sort;
-        if let Some(page) = &mut self.page {
-            page.sort(sort);
-            self.tiles = page.tiles();
-        }
+        self.view.sort_by(sort);
         self.select(None, cx);
     }
 
@@ -447,14 +358,15 @@ impl Explorer {
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_wide = window.viewport_size().width > px(980.);
-        let (is_files, is_hotspots) = (self.showing == Showing::LargeFiles, self.showing == Showing::Hotspots);
-        let can_export = is_hotspots || self.showing == Showing::Folder && self.page.is_some();
+        let (is_files, is_hotspots) =
+            (self.view.showing == Showing::LargeFiles, self.view.showing == Showing::Hotspots);
+        let can_export = is_hotspots || self.view.showing == Showing::Folder && self.view.page.is_some();
         let tabs = div()
             .flex()
             .gap_1()
             .child(Button::new("folders", "Folders").icon("layout-grid").chosen(!is_files && !is_hotspots).on_click(
                 cx.listener(|this, _, _, cx| {
-                    if matches!(this.showing, Showing::LargeFiles | Showing::Hotspots) {
+                    if matches!(this.view.showing, Showing::LargeFiles | Showing::Hotspots) {
                         this.back(cx);
                     }
                 }),
@@ -490,25 +402,12 @@ impl Explorer {
     fn crumbs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let line = div().flex().items_center().gap_1().h(px(30.));
-        let told = |title: String| line_title(title);
-        match self.showing {
-            Showing::Search => {
-                return line.child(told(format!("Folders matching “{}”", self.search.read(cx).text().trim())));
-            }
-            Showing::LargeFiles => {
-                let sum: i64 = self.files.iter().flatten().map(|f| f.bytes).sum();
-                return line.child(told("The biggest files on this disk".into())).child(quiet(format::bytes(sum), cx));
-            }
-            Showing::Hotspots => {
-                let note = "The space is in these folders themselves, not in one further down.";
-                return line.child(told("Where space concentrates".into())).child(quiet(note, cx).truncate());
-            }
-            Showing::Folder => {}
+        if let Some((title, note)) = self.view.title(self.search.read(cx).text()) {
+            return line.child(line_title(title)).when(!note.is_empty(), |this| this.child(quiet(note, cx).truncate()));
         }
-        let Some(page) = &self.page else { return line };
+        let Some(page) = &self.view.page else { return line };
         let count = page.trail.len();
-        // Deep folders keep their ends; the middle is one step back.
-        let hidden = count.saturating_sub(5);
+        let hidden = hidden_crumbs(count);
         let mut row = line.min_w_0().overflow_hidden();
         for (i, crumb) in page.trail.iter().enumerate() {
             if i > 0 && i <= hidden {
@@ -578,10 +477,10 @@ impl Explorer {
         );
         let mut area = div().id("map").relative().w_full().h_full().child(measure.absolute().size_full());
         let Some((width, height)) = self.map else { return area };
-        let values: Vec<f64> = self.tiles.iter().map(|t| t.bytes as f64).collect();
-        let largest = self.page.as_ref().map_or(1, FolderPage::largest);
+        let values: Vec<f64> = self.view.tiles.iter().map(|t| t.bytes as f64).collect();
+        let largest = self.view.page.as_ref().map_or(1, FolderPage::largest);
         let rects = layout(&values, Rect::new(0., 0., f64::from(width), f64::from(height)));
-        for (index, (tile, rect)) in self.tiles.iter().zip(rects).enumerate() {
+        for (index, (tile, rect)) in self.view.tiles.iter().zip(rects).enumerate() {
             if rect.width >= 2. && rect.height >= 2. {
                 area = area.child(self.tile(index, tile, rect, largest, cx));
             }
@@ -606,8 +505,7 @@ impl Explorer {
             None => (t.land, t.on_depth[0]),
         };
         let (width, height) = (rect.width as f32 - 2., rect.height as f32 - 2.);
-        // Heavier tiles stand taller, so more of their front shows.
-        let front = (3. + 6. * (tile.bytes as f32 / largest.max(1) as f32).min(1.).sqrt()).min(height / 4.);
+        let front = front(tile.bytes, largest).min(height / 4.);
         let is_selected = tile.entry.is_some() && tile.entry == self.selected;
         let is_pointed = self.pointed == Some(index);
         let entry = tile.entry;
@@ -665,18 +563,14 @@ impl Explorer {
 
     /// What the pointer is on, in words, under the map.
     fn map_note(&self, cx: &App) -> impl IntoElement {
-        let whole = self.page.as_ref().map_or(0, |p| p.bytes);
-        let text = match self.pointed.and_then(|i| self.tiles.get(i)) {
-            Some(tile) => format!("{} · {} · {}", tile.name, format::bytes(tile.bytes), percent(tile.bytes, whole)),
-            None => "Click to select, double-click to open".into(),
-        };
+        let text = self.view.about_tile(self.pointed);
         tabular(quiet(text, cx)).truncate().px_1()
     }
 
     fn columns(&self, is_wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_sort = self.showing == Showing::Folder;
+        let can_sort = self.view.showing == Showing::Folder;
         let column = |id: &'static str, title: &'static str, sort: Sort, cx: &mut Context<Self>| {
-            let is_on = can_sort && self.sort == sort;
+            let is_on = can_sort && self.view.sort == sort;
             let label = if is_on { format!("{title} ↓") } else { title.to_owned() };
             Button::new(id, label)
                 .link()
@@ -707,11 +601,7 @@ impl Explorer {
         let t = theme(cx);
         let is_selected = self.selected == Some(index);
         let share = (row.bytes.max(0) as f32 / largest as f32).clamp(0., 1.);
-        let bytes = if row.is_locked { "Locked".to_owned() } else { format::bytes(row.bytes) };
-        let note = match self.showing {
-            Showing::Folder if row.folder.is_some() => plural(row.note.replace(',', "").parse().unwrap_or(0), "file"),
-            _ => row.note,
-        };
+        let (bytes, kind, when) = (row.size(), row.icon(), row.when());
         div()
             .id(("row", index))
             .role(Role::ListItem)
@@ -729,15 +619,7 @@ impl Explorer {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.click(index, event.click_count(), window, cx);
             }))
-            .child(icon(
-                match () {
-                    () if row.is_locked => "lock",
-                    () if row.folder.is_some() => "folder",
-                    () => "file",
-                },
-                16.,
-                t.quiet,
-            ))
+            .child(icon(kind, 16., t.quiet))
             .child(
                 div()
                     .flex_1()
@@ -747,7 +629,7 @@ impl Explorer {
                     .gap_3()
                     .child(div().min_w_0().truncate().child(row.name))
                     .when(is_wide, |this| {
-                        this.child(div().flex_1().min_w_0().text_sm().text_color(t.quiet).truncate().child(note))
+                        this.child(div().flex_1().min_w_0().text_sm().text_color(t.quiet).truncate().child(row.note))
                     }),
             )
             .when(is_wide, |this| {
@@ -761,14 +643,7 @@ impl Explorer {
                         .child(div().h_full().rounded_full().w(relative(share)).bg(t.depth[3])),
                 )
                 .child(tabular(
-                    div()
-                        .w(px(120.))
-                        .flex_none()
-                        .text_right()
-                        .text_sm()
-                        .text_color(t.quiet)
-                        .truncate()
-                        .child(if row.changed == 0 { String::new() } else { text::changed(row.changed) }),
+                    div().w(px(120.)).flex_none().text_right().text_sm().text_color(t.quiet).truncate().child(when),
                 ))
             })
             .child(tabular(div().w(px(84.)).flex_none().text_right().font_weight(FontWeight::MEDIUM).child(bytes)))
@@ -776,42 +651,19 @@ impl Explorer {
     }
 
     fn rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let count = self.count();
+        let count = self.view.count();
         let is_wide = window.viewport_size().width > px(860.);
         if count == 0 {
-            let (title, text): (_, String) = match self.showing {
-                _ if self.is_reading => ("Reading", "One moment.".into()),
-                Showing::Search => ("No folder has that in its name", "Files aren't searched, only folders.".into()),
-                Showing::LargeFiles => ("No big files", "Nothing on this disk is over 50 MB.".into()),
-                Showing::Hotspots => {
-                    ("Spread out", "No single folder holds much by itself: the space is in many small ones.".into())
-                }
-                Showing::Folder => match &self.page {
-                    Some(page) if page.is_locked => (
-                        "This folder can't be read",
-                        "It belongs to the system or another account, so its size isn't known.".into(),
-                    ),
-                    Some(page) if page.small_files > 0 => {
-                        ("No folders in here", format!("Only {}.", plural(page.small_files as usize, "file")))
-                    }
-                    _ => ("Nothing in here", "This folder is empty.".into()),
-                },
-            };
+            let (title, text) = self.view.nothing(self.is_reading);
             let area = div().flex_1().min_h_0().flex().items_center();
             return area.child(ui::empty("folder-open", title, &text, None, cx)).into_any_element();
         }
-        let largest = match self.showing {
-            Showing::Folder => self.page.as_ref().map_or(1, FolderPage::largest),
-            Showing::Search => self.hits.first().map_or(1, |h| h.bytes),
-            Showing::LargeFiles => self.files.iter().flatten().next().map_or(1, |f| f.bytes),
-            Showing::Hotspots => self.hotspots.iter().flatten().next().map_or(1, |h| h.bytes),
-        }
-        .max(1);
+        let largest = self.view.largest();
         let rows = uniform_list(
             "rows",
             count,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                range.filter_map(|i| Some(this.line(i, this.row(i)?, largest, is_wide, cx))).collect::<Vec<_>>()
+                range.filter_map(|i| Some(this.line(i, this.view.row(i)?, largest, is_wide, cx))).collect::<Vec<_>>()
             }),
         );
         div()
@@ -826,7 +678,7 @@ impl Explorer {
     /// What's selected: its verdict, and what can be done with it.
     fn details(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let t = theme(cx);
-        let row = self.selected.and_then(|i| self.row(i))?;
+        let row = self.selected.and_then(|i| self.view.row(i))?;
         let model = self.model.read(cx);
         let verdict = self.judged.as_ref();
         let can_add = verdict.is_some_and(cleanup::can_tick);
@@ -902,7 +754,7 @@ impl Render for Explorer {
         let size = window.viewport_size();
         let is_wide = size.width > px(860.);
         // A short window has room for the list only.
-        let shows_map = self.showing == Showing::Folder && size.height > px(560.) && !self.tiles.is_empty();
+        let shows_map = self.view.showing == Showing::Folder && size.height > px(560.) && !self.view.tiles.is_empty();
         let map_height = (size.height * 0.34).min(px(340.));
         let is_focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
         div()

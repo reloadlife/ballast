@@ -96,7 +96,7 @@ impl PhonePage {
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
-        let cable = self.cable.get_or_insert_with(Cable::new).clone();
+        let cable = self.cable.get_or_insert_with(Cable::start).clone();
         (self.phones, self.photos, self.current) = (None, None, 0);
         self.arrange();
         self.looking = Some(read(

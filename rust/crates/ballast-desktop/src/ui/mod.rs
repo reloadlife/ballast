@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use crate::logic::cleanup::Tick;
+use crate::logic::palette;
 use crate::state::{Ballast, Job};
 pub use theme::{HERO, TEXT, Theme, theme};
 
@@ -57,15 +58,8 @@ pub fn hairline(cx: &App) -> Div {
     div().h(px(1.)).w_full().flex_none().bg(theme(cx).contour)
 }
 
-/// The verdict's shape says it; colour is the second cue, and never red.
 pub fn verdict_icon(level: Level, size: f32, cx: &App) -> Svg {
-    let name = match level {
-        Level::Safe => "circle-check",
-        Level::QuitFirst => "circle-pause",
-        Level::Caution => "triangle-alert",
-        Level::Blocked => "lock",
-    };
-    icon(name, size, theme(cx).level(level))
+    icon(palette::verdict_icon(level), size, theme(cx).level(level))
 }
 
 /// A thin line; unknown progress is an empty one, since nothing here moves

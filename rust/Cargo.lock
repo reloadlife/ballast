@@ -529,6 +529,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ballast-app"
+version = "0.21.0"
+dependencies = [
+ "ballast-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "ballast-cli"
 version = "0.21.0"
 dependencies = [
@@ -570,16 +581,13 @@ dependencies = [
 name = "ballast-desktop"
 version = "0.21.0"
 dependencies = [
+ "ballast-app",
  "ballast-core",
  "embed-resource",
  "futures-channel",
  "gpui",
  "gpui_platform",
  "gpui_platform_windows",
- "serde",
- "serde_json",
- "tempfile",
- "unicode-segmentation",
 ]
 
 [[package]]
