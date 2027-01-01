@@ -415,6 +415,11 @@ pub fn search_field(
     Searched { is_changed: answer.response.changed, is_submitted: answer.submitted, is_cleared }
 }
 
+/// Whether any of it is in the window, or close enough for Tab to get there.
+pub fn is_seen(place: Rect, area: Rect) -> bool {
+    place.y + place.height > area.y - area.height && place.y < area.y + area.height * 2.
+}
+
 /// A page that's taller than the window.
 #[derive(Default)]
 pub struct Scroller {

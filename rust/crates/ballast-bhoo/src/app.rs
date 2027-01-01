@@ -10,6 +10,7 @@ use bhoo::{Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShap
 use crate::cleanup::CleanUp;
 use crate::drives::Drives;
 use crate::explorer::Explorer;
+use crate::growth::Growth;
 use crate::history::History;
 use crate::home::Home;
 use crate::state::{PageId, State, Work};
@@ -37,10 +38,11 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 5] = [
+const PAGES: [Entry; 6] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
+    Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
 ];
@@ -54,6 +56,7 @@ pub struct App {
     home: Home,
     cleanup: CleanUp,
     explorer: Explorer,
+    growth: Growth,
     drives: Drives,
     history: History,
     modal: ModalState,
@@ -76,6 +79,7 @@ impl App {
             home: Home::default(),
             cleanup: CleanUp::default(),
             explorer: Explorer::default(),
+            growth: Growth::default(),
             drives: Drives::default(),
             history: History::default(),
             modal: ModalState::default(),
@@ -136,7 +140,7 @@ impl App {
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>) {
-        for (key, entry) in ['1', '2', '3', '4', '5'].into_iter().zip(&PAGES) {
+        for (key, entry) in ['1', '2', '3', '4', '5', '6'].into_iter().zip(&PAGES) {
             if frame.pressed_key(Key::Shortcut(key)) {
                 self.go(frame, entry.id);
             }
@@ -150,7 +154,7 @@ impl App {
             match self.page {
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
-                PageId::Home | PageId::Drives | PageId::History => {}
+                PageId::Home | PageId::Growth | PageId::Drives | PageId::History => {}
             }
         }
     }
@@ -166,6 +170,7 @@ impl App {
         self.page = page;
         match page {
             PageId::Drives => self.state.look_for_drives(),
+            PageId::Growth => self.growth.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::CleanUp | PageId::Explorer => {}
         }
@@ -175,7 +180,7 @@ impl App {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
-            PageId::Home | PageId::Explorer => false,
+            PageId::Home | PageId::Explorer | PageId::Growth => false,
             PageId::Drives | PageId::History => true,
         };
         if !self.state.has_index && !has_own {
@@ -185,6 +190,7 @@ impl App {
             PageId::Home => self.home.show(frame, look, area, &mut self.state),
             PageId::CleanUp => self.cleanup.show(frame, look, area, &mut self.state),
             PageId::Explorer => self.explorer.show(frame, look, area, &mut self.state),
+            PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
         }
@@ -567,8 +573,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::explorer;
     use crate::history::tests::{past, still};
+    use crate::{explorer, growth};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -703,12 +709,15 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for page in ['1', '2', '3', '4', '5'] {
+            for page in ['1', '2', '3', '4', '5', '6'] {
                 window.press(Key::Shortcut(page));
                 if page == '4' {
-                    window.app.state.drives = Some(other_drives());
+                    window.app.growth = growth::tests::still();
                 }
                 if page == '5' {
+                    window.app.state.drives = Some(other_drives());
+                }
+                if page == '6' {
                     window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
                     window.rest();
                     window.click("Show Items");
@@ -1042,6 +1051,57 @@ mod tests {
         assert_eq!(window.app.state.disk, DiskId::Startup);
     }
 
+    fn on_growth(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.growth = growth::tests::still();
+        window.app.page = PageId::Growth;
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn a_folder_that_grew_can_be_looked_at_and_added() {
+        for size in [(1080., 1000.), (700., 1000.), (480., 1000.)] {
+            let mut window = on_growth(size);
+            // Only what may go, and is still there, can be added.
+            let adds = window.ui.semantics().iter().filter(|node| node.label.as_ref() == "Add to Clean Up").count();
+            assert_eq!(adds, 1, "{size:?}");
+            window.click("Add to Clean Up");
+            assert_eq!(window.chosen(), ["/h/code"]);
+            window.click("Remove from Clean Up");
+            assert!(window.chosen().is_empty() && window.app.state.plan.picked.is_empty());
+
+            window.app.explorer = explorer::tests::still();
+            window.click(&format!("code grew by 4 GB, {}", ballast_app::text::path("/h/code")));
+            assert_eq!(window.app.page, PageId::Explorer);
+        }
+    }
+
+    #[test]
+    fn pointing_at_the_chart_says_what_was_free() {
+        let mut window = on_growth((1080., 1000.));
+        let chart = window.ui.semantics().iter().find(|node| node.label.starts_with("Free space over time:"));
+        let b = chart.map(|node| node.bounds).unwrap();
+        let says = |commands: &[DrawCommand], what: &str| {
+            commands.iter().any(|command| matches!(command, DrawCommand::Text { text, .. } if text.contains(what)))
+        };
+        let pointer = Some([b.x + b.width - 1., b.y + 20.]);
+        window.draw(Input { pointer, ..Input::default() });
+        assert!(says(&window.draw(Input { pointer, ..Input::default() }), "3 GB free · 2 GB freed"));
+        let pointer = Some([b.x + 10., b.y - 30.]);
+        window.draw(Input { pointer, ..Input::default() });
+        assert!(says(&window.draw(Input { pointer, ..Input::default() }), "freed with Ballast"));
+    }
+
+    #[test]
+    fn what_grew_on_home_leads_to_its_page() {
+        let mut window = home((1080., 1000.));
+        window.app.growth = growth::tests::still();
+        window.app.state.act(&Action::Growth);
+        window.rest();
+        assert_eq!(window.app.page, PageId::Growth);
+    }
+
     #[test]
     fn a_report_shows_until_it_is_closed() {
         let mut state = State::empty(Waker::new(|| {}));
@@ -1076,7 +1136,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('5'));
+        window.press(Key::Shortcut('6'));
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
@@ -1149,7 +1209,7 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in ['1', '2', '3', '4', '5'] {
+        for page in ['1', '2', '3', '4', '5', '6'] {
             window.press(Key::Shortcut(page));
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
@@ -1172,6 +1232,7 @@ mod tests {
     fn the_sidebar_is_one_stop_with_the_pages_up_and_down() {
         let mut window = Window::new((1080., 760.));
         window.app.explorer = explorer::tests::still();
+        window.app.growth = growth::tests::still();
         window.app.page = PageId::Home;
         window.press(Key::Tab);
         assert!(window.ui.focused().is_some_and(|id| id >= TABS));
@@ -1179,13 +1240,14 @@ mod tests {
         window.press(Key::Tab);
         assert_eq!(window.ui.focused(), Some(TABS));
         let here = |window: &Window| (window.app.page, window.ui.focused());
-        for (at, page) in [PageId::CleanUp, PageId::Explorer, PageId::Drives, PageId::History].into_iter().enumerate() {
+        let others = [PageId::CleanUp, PageId::Explorer, PageId::Growth, PageId::Drives, PageId::History];
+        for (at, page) in others.into_iter().enumerate() {
             window.press(Key::Down);
             assert_eq!(here(&window), (page, Some(TABS + 1 + at as u64)));
         }
         window.press(Key::Down);
-        assert_eq!(here(&window), (PageId::History, Some(TABS + 4)), "and no further");
-        (0..5).for_each(|_| window.press(Key::Up));
+        assert_eq!(here(&window), (PageId::History, Some(TABS + 5)), "and no further");
+        (0..6).for_each(|_| window.press(Key::Up));
         assert_eq!(here(&window), (PageId::Home, Some(TABS)));
     }
 

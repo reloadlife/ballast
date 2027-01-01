@@ -34,6 +34,7 @@ pub enum PageId {
     Home,
     CleanUp,
     Explorer,
+    Growth,
     Drives,
     History,
 }
@@ -396,7 +397,7 @@ impl State {
         let Some(loaded) = &self.loaded else { return };
         let inputs = findings::inputs(loaded, &self.preferences);
         // The others come with their pages.
-        let can = |action: &Action| !matches!(action, Action::Growth | Action::HealthChecks | Action::Activity);
+        let can = |action: &Action| !matches!(action, Action::HealthChecks | Action::Activity);
         (self.findings, self.put_off) = findings::shown(&inputs, &self.dismissals, unix_now(), can);
     }
 
@@ -433,9 +434,9 @@ impl State {
                 self.begin(Work::Read, "Looking for installers", None, |_| News::Found(engine::installers(), None));
             }
             Action::AdminScan => self.scan_locked(),
+            Action::Growth => self.go = Some(PageId::Growth),
             // Not offered here.
-            Action::Growth
-            | Action::HealthChecks
+            Action::HealthChecks
             | Action::Activity
             | Action::StartApp(_)
             | Action::UnusedApps
