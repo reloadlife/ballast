@@ -2,29 +2,9 @@
 
 use ballast_core::{dates, format, readings};
 
-pub const TITLE: &str = "Free space over time";
+use crate::scale;
 
-const HOUR: i64 = 3_600;
-const DAY: i64 = 86_400;
-/// How far apart times under the chart can be.
-const STEPS: [i64; 16] = [
-    HOUR / 4,
-    HOUR / 2,
-    HOUR,
-    2 * HOUR,
-    3 * HOUR,
-    6 * HOUR,
-    12 * HOUR,
-    DAY,
-    2 * DAY,
-    4 * DAY,
-    7 * DAY,
-    14 * DAY,
-    30 * DAY,
-    60 * DAY,
-    120 * DAY,
-    360 * DAY,
-];
+pub const TITLE: &str = "Free space over time";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
@@ -38,16 +18,10 @@ pub struct Point {
 impl Point {
     pub fn says(&self) -> String {
         let local = self.at + dates::local_offset(self.at);
-        let (day, time, free) = (dates::day(local), clock(local), format::bytes(self.free));
+        let (day, time, free) = (dates::day(local), scale::clock(local), format::bytes(self.free));
         let freed = if self.freed > 0 { format!(" · {} freed", format::bytes(self.freed)) } else { String::new() };
         format!("{day}, {time} · {free} free{freed}")
     }
-}
-
-/// "14:05", from local seconds.
-fn clock(local: i64) -> String {
-    let time = local.rem_euclid(DAY);
-    format!("{:02}:{:02}", time / HOUR, time / 60 % 60)
 }
 
 /// Oldest first, and never fewer than two at different times.
@@ -101,18 +75,12 @@ impl FreeSpace {
     /// The reading closest to a place on the line.
     pub fn nearest(&self, across: f64) -> usize {
         let (first, last) = self.ends();
-        let at = first.at + (across.clamp(0., 1.) * (last.at - first.at) as f64) as i64;
-        let next = self.points.partition_point(|point| point.at < at).min(self.points.len() - 1);
-        if next > 0 && at - self.points[next - 1].at <= (self.points[next].at - at).abs() { next - 1 } else { next }
+        scale::nearest(&self.points, |point| point.at, (first.at, last.at), across)
     }
 
-    /// The sizes to draw a line at: from nothing, in up to four steps of a
-    /// round number, to just over the most there was.
+    /// The sizes to draw a line at.
     pub fn sizes(&self) -> Vec<i64> {
-        let most = self.points.iter().map(|point| point.free).max().unwrap_or(0).max(1);
-        let round = (0..=18).flat_map(|zeros| [1, 2, 5].map(|digit| digit * 10i64.saturating_pow(zeros)));
-        let step = round.into_iter().find(|step| *step > most / 4).unwrap_or(most);
-        (0..=(most - 1) / step + 1).map(|i| i * step).collect()
+        scale::steps(self.points.iter().map(|point| point.free).max().unwrap_or(0))
     }
 
     /// What a line is called.
@@ -120,29 +88,10 @@ impl FreeSpace {
         if size == 0 { "0".into() } else { format::bytes(size) }
     }
 
-    /// The times to name under the line, each with its name: round ones, and
-    /// no more than asked for.
+    /// The times to name under the line.
     pub fn times(&self, most: usize) -> Vec<(i64, String)> {
         let (first, last) = self.ends();
-        let offset = dates::local_offset(first.at);
-        let (start, end) = (first.at + offset, last.at + offset);
-        let fits = |step: &i64| end.div_euclid(*step) - (start - 1).div_euclid(*step) <= most as i64;
-        let longest = STEPS[STEPS.len() - 1];
-        let step = STEPS.into_iter().find(fits).unwrap_or_else(|| {
-            let years = (2..).find(|years| fits(&(years * longest)));
-            years.unwrap_or(1) * longest
-        });
-        let mut times = Vec::new();
-        let mut local = (start - 1).div_euclid(step) * step + step;
-        while local <= end {
-            // Summer time can have begun or ended since the first.
-            let at = local - dates::local_offset(local - offset);
-            if (first.at..=last.at).contains(&at) {
-                times.push((at, if local % DAY == 0 { short_day(local, step) } else { clock(local) }));
-            }
-            local += step;
-        }
-        times
+        scale::times(first.at, last.at, most)
     }
 
     /// Which readings the line has to go through when it's so many dots
@@ -163,19 +112,12 @@ impl FreeSpace {
     }
 }
 
-/// "Dec 31", or "Dec 2026" where the days are far apart.
-fn short_day(local: i64, step: i64) -> String {
-    let day = dates::day(local);
-    let (date, year) = day.split_once(", ").unwrap_or((&day, ""));
-    let month = date.split(' ').next().unwrap_or(date);
-    if step < 120 * DAY { date.to_owned() } else { format!("{month} {year}") }
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
     const GB: i64 = 1_000_000_000;
+    const HOUR: i64 = 3_600;
 
     /// One reading an hour.
     pub fn hourly(free: &[i64]) -> FreeSpace {

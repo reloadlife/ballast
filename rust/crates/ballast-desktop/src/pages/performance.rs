@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use ballast_core::monitor::groups::{Group, Severity};
 use ballast_core::monitor::history::{Event as NotedEvent, History, Range};
-use ballast_core::monitor::snapshot::{Pressure, Snapshot};
-use ballast_core::monitor::stop::{self, Action};
+use ballast_core::monitor::snapshot::Snapshot;
+use ballast_core::monitor::stop::Action;
 use ballast_core::monitor::thermal::Thermals;
-use ballast_core::monitor::{Monitor, missing_sensors, text as words};
+use ballast_core::monitor::{missing_sensors, text as words};
 use ballast_core::sync::unix_now;
 use ballast_core::{dates, format};
 use gpui::{
@@ -19,14 +19,13 @@ use gpui::{
 };
 
 use super::Page;
-use crate::logic::performance::{self, Sort, Trail, busiest, points};
-use crate::logic::text::{self, plural};
+use crate::logic::performance::{self, Figure, Sort, Trail, Watch, busiest, points};
 use crate::state::{Ballast, Question, read};
 use crate::ui::{self, Button, HERO, hairline, icon, quiet, section, surface, tabular, theme};
 
 pub const PAGE: Page = Page {
     id: "performance",
-    title: "Performance",
+    title: performance::TITLE,
     icon: "activity",
     group: "This Computer",
     needs_index: false,
@@ -40,24 +39,6 @@ const FIRST: Duration = Duration::from_millis(400);
 const LISTED: usize = 30;
 /// Wide enough for the buttons at the end of a row.
 const ACTIONS: gpui::Pixels = px(88.);
-
-/// Measures, and notes it in the history the command line reads too: that's
-/// how load that lasts is told from a spike. It writes once in a while.
-struct Watch {
-    monitor: Monitor,
-    history: History,
-}
-
-impl Watch {
-    fn sample(&mut self, notes: bool) -> Snapshot {
-        let now = self.monitor.sample();
-        if notes {
-            // Without a history the figures are as good.
-            let _ = self.history.record(&now);
-        }
-        now
-    }
-}
 
 struct Performance {
     model: Entity<Ballast>,
@@ -76,7 +57,7 @@ impl Performance {
         cx.observe(&model, |this, _, cx| this.watch(cx)).detach();
         let mut this = Self {
             model,
-            watch: Arc::new(Mutex::new(Watch { monitor: Monitor::new(), history: History::default() })),
+            watch: Arc::default(),
             events: Vec::new(),
             now: None,
             trail: Trail::default(),
@@ -99,7 +80,11 @@ impl Performance {
         if !is_seen {
             self.watching = None;
             let watch = self.watch.clone();
-            let save = move || watch.lock().map(|mut w| w.history.flush().is_ok()).is_ok();
+            let save = move || {
+                if let Ok(mut watch) = watch.lock() {
+                    watch.save();
+                }
+            };
             cx.background_executor().spawn(async move { save() }).detach();
             return;
         }
@@ -137,27 +122,15 @@ impl Performance {
     }
 
     fn ask(&mut self, group: Group, action: Action, cx: &mut Context<Self>) {
-        let is_forced = action == Action::Force;
-        let name = group.name.clone();
-        let program = group.processes.iter().find(|p| p.pid == group.primary).map(|p| text::path(&p.program.path));
-        let which = format!("{} · process {}", program.unwrap_or_default(), group.primary);
+        let (title, text, confirm) = performance::question(&group, action);
         let question = Question {
-            title: if is_forced { format!("Force {name} to quit?") } else { format!("Quit {name}?") },
-            text: vec![
-                if is_forced {
-                    "It ends at once, and what isn't saved in it is lost.".into()
-                } else {
-                    "It's asked to close, so it can save first. If it doesn't close, you can force it.".into()
-                },
-                // Several can have one name.
-                which,
-            ],
-            confirm: if is_forced { "Force Quit".into() } else { "Quit".into() },
-            is_irreversible: is_forced,
+            title,
+            text,
+            confirm,
+            is_irreversible: action == Action::Force,
             typed: None,
             action: Box::new(move |model, cx| {
-                let results = stop::targets(&group).into_iter().map(|process| stop::act(process, action));
-                if let Some(error) = results.filter_map(Result::err).next() {
+                if let Err(error) = performance::end(&group, action) {
                     model.fail(Some(error));
                 }
                 cx.notify();
@@ -169,54 +142,12 @@ impl Performance {
     fn tiles(&self, now: &Snapshot, cx: &App) -> impl IntoElement + use<> {
         let t = theme(cx);
         let (memory, cpu) = (&now.memory, &now.cpu);
-        let cores = plural(cpu.per_core.len(), "core");
-        let load = cpu.load.map_or(cores.clone(), |[one, ..]| format!("{cores} · load {one:.1}"));
-        let pressure = match memory.pressure {
-            Pressure::Normal => format!("{} of {}", words::memory(memory.used), words::memory(memory.total)),
-            other => format!(
-                "{} of {} · pressure {}",
-                words::memory(memory.used),
-                words::memory(memory.total),
-                other.title().to_lowercase()
-            ),
-        };
-        let mut small: Vec<(&str, String, String)> = vec![
-            (
-                "Disk",
-                format!("{} read", words::rate(now.disk.read)),
-                format!("{} written", words::rate(now.disk.write)),
-            ),
-            (
-                "Network",
-                format!("{} down", words::rate(now.network.down)),
-                format!("{} up", words::rate(now.network.up)),
-            ),
-        ];
-        if memory.swap_total > 0 {
-            small.push(("Swap", words::memory(memory.swap_used), format!("of {}", words::memory(memory.swap_total))));
-        }
-        if let Some(gpu) = now.gpu {
-            small.push(("Graphics", format!("{:.0}%", gpu * 100.), String::new()));
-        }
-        if let Some(celsius) = now.thermals.cpu() {
-            small.push(("Processor heat", format!("{celsius:.0} °C"), String::new()));
-        }
-        if let Some(battery) = now.battery {
-            let state = match (battery.charging, battery.plugged_in, battery.minutes_left) {
-                (true, ..) => "charging".to_owned(),
-                (_, true, _) => "plugged in".into(),
-                (.., Some(minutes)) => format!("{} left", words::uptime(minutes as f64 * 60.)),
-                _ => "on battery".into(),
-            };
-            small.push(("Battery", format!("{}%", battery.percent), state));
-        }
-        small.push(("Running for", words::uptime(now.uptime), String::new()));
-        let small = small.into_iter().map(|(name, first, second)| {
+        let small = performance::figures(now).into_iter().map(|Figure { name, value, note }| {
             div()
                 .min_w(px(130.))
                 .child(quiet(name, cx))
-                .child(tabular(div().font_weight(FontWeight::MEDIUM).child(first)))
-                .when(!second.is_empty(), |this| this.child(tabular(quiet(second, cx))))
+                .child(tabular(div().font_weight(FontWeight::MEDIUM).child(value)))
+                .when(!note.is_empty(), |this| this.child(tabular(quiet(note, cx))))
         });
         div()
             .flex()
@@ -227,8 +158,20 @@ impl Performance {
                     .flex()
                     .flex_wrap()
                     .gap_4()
-                    .child(tile("Processor", format!("{}%", cpu.percent()), load, &self.trail.cpu, cx))
-                    .child(tile("Memory", format!("{}%", memory.percent()), pressure, &self.trail.memory, cx)),
+                    .child(tile(
+                        "Processor",
+                        format!("{}%", cpu.percent()),
+                        performance::cores(cpu),
+                        &self.trail.cpu,
+                        cx,
+                    ))
+                    .child(tile(
+                        "Memory",
+                        format!("{}%", memory.percent()),
+                        performance::used(memory),
+                        &self.trail.memory,
+                        cx,
+                    )),
             )
             .child(cores_strip(&cpu.per_core, cx))
             .child(surface(cx).p_4().child(div().flex().flex_wrap().gap_x_6().gap_y_3().children(small)))
@@ -253,7 +196,7 @@ impl Performance {
                 ),
             );
         }
-        Some(section("Slowing it down", "", list, cx))
+        Some(section(performance::CULPRITS, "", list, cx))
     }
 
     fn lately(&self, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -277,8 +220,10 @@ impl Performance {
     }
 
     fn apps(&self, now: &Snapshot, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (order, more) = busiest(&now.groups, self.sort, "", LISTED);
+        let note = performance::listed(order.len(), more, "");
         let mut list = surface(cx).px_4().py_1();
-        for (i, at) in busiest(&now.groups, self.sort, LISTED).into_iter().enumerate() {
+        for (i, at) in order.into_iter().enumerate() {
             let row = self.app(&now.groups[at], cx);
             list = list.when(i > 0, |this| this.child(hairline(cx))).child(row);
         }
@@ -288,7 +233,6 @@ impl Performance {
                 cx.notify();
             }))
         });
-        let shown = now.groups.len().min(LISTED);
         div()
             .flex()
             .flex_col()
@@ -299,13 +243,7 @@ impl Performance {
                     .flex_wrap()
                     .items_end()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(200.))
-                            .child(ui::heading("Apps"))
-                            .child(quiet(format!("The {shown} busiest, with their helpers. 100% is one core."), cx)),
-                    )
+                    .child(div().flex_1().min_w(px(200.)).child(ui::heading(performance::APPS)).child(quiet(note, cx)))
                     .child(div().flex().gap_1().children(sorts)),
             )
             .child(list)
@@ -426,15 +364,14 @@ fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
         list.child(row)
     };
     for sensor in &now.sensors {
-        let limit = sensor.limit.map_or(String::new(), |l| format!(", critical at {l:.0} °C"));
-        let note = format!("{}{limit}", sensor.group.title());
+        let note = performance::sensor(sensor);
         list = add(list, "thermometer", sensor.label.clone(), note, format!("{:.0} °C", sensor.celsius));
     }
     for fan in &now.fans {
         list = add(list, "fan", fan.name.clone(), performance::mode(fan), format!("{} RPM", format::count(fan.rpm)));
     }
     if is_first {
-        list = list.py_3().child(quiet("This computer reports no temperatures or fans.", cx));
+        list = list.py_3().child(quiet(performance::NO_HEAT, cx));
     }
     let note = missing_sensors().unwrap_or_default();
     let hold = performance::hold_command(&now.fans).map(|command| {
@@ -444,10 +381,10 @@ fn heat(now: &Thermals, cx: &App) -> impl IntoElement + use<> {
             .items_center()
             .gap_2()
             .px_1()
-            .child(quiet("Fans follow the temperature. The ballast command can hold one for as long as it runs:", cx))
+            .child(quiet(performance::HOLD, cx))
             .child(ui::command("copy-hold", command))
     });
-    div().flex().flex_col().gap_2().child(section("Temperatures and fans", note, list, cx)).children(hold)
+    div().flex().flex_col().gap_2().child(section(performance::HEAT, note, list, cx)).children(hold)
 }
 
 /// How busy each core is, side by side.
@@ -464,22 +401,25 @@ fn cores_strip(cores: &[f64], cx: &App) -> impl IntoElement + use<> {
             .bg(t.depth[0])
             .child(div().w_full().h(relative(busy.clamp(0., 1.) as f32)).rounded(px(2.)).bg(t.depth[3]))
     });
-    surface(cx).p_4().gap_2().child(quiet("Each core", cx)).child(div().flex().gap(px(3.)).h(px(36.)).children(bars))
+    surface(cx)
+        .p_4()
+        .gap_2()
+        .child(quiet(performance::CORES, cx))
+        .child(div().flex().gap(px(3.)).h(px(36.)).children(bars))
 }
 
 impl Render for Performance {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let head = div().child(ui::heading("Performance")).child(quiet(
-            if self.watching.is_some() {
-                "Measured every two seconds, only while you're looking."
-            } else {
-                "Paused while another window is in front."
-            },
-            cx,
-        ));
+        let head = div()
+            .child(ui::heading(performance::TITLE))
+            .child(quiet(if self.watching.is_some() { performance::WATCHING } else { performance::PAUSED }, cx));
         let Some(now) = self.now.take() else {
-            let content =
-                div().flex().flex_col().gap_4().child(head).child(surface(cx).p_4().child(quiet("Measuring…", cx)));
+            let content = div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(head)
+                .child(surface(cx).p_4().child(quiet(performance::MEASURING, cx)));
             return ui::page("performance", &self.scroll, content);
         };
         let content = div()
