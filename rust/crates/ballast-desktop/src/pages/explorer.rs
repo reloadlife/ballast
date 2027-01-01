@@ -682,7 +682,7 @@ impl Explorer {
         let model = self.model.read(cx);
         let verdict = self.judged.as_ref();
         let can_add = verdict.is_some_and(cleanup::can_tick);
-        let is_added = verdict.is_some_and(|item| model.ticks.has(item));
+        let is_added = verdict.is_some_and(|item| model.plan.ticks.has(item));
         let native = paths::native(&row.path);
         let copied = text::path(&row.path);
         let (item, disk) = (self.judged.clone(), self.disk.clone());

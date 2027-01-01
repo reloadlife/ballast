@@ -4,7 +4,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ballast_core::catalog::Catalog;
 use ballast_core::cleaner::PlanItem;
 use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::health;
@@ -13,14 +12,15 @@ use ballast_core::status::Status;
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::volumes::MountedVolume;
-use ballast_core::{Error, Result, paths, platform};
+use ballast_core::{Error, Result, platform};
 use futures_channel::mpsc;
 use gpui::{Context, EventEmitter, Task};
 
-use crate::logic::cleanup::{Filter, Ticks, View, can_tick};
+use crate::logic::cleanup::{Filter, View, can_tick};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use crate::logic::findings;
+use crate::logic::plan::Plan;
 pub use crate::logic::progress::Progress;
 use crate::logic::saved::Saved;
 use crate::logic::text::{TRASH, plural};
@@ -110,20 +110,13 @@ pub struct Ballast {
     pub notice: Option<String>,
 
     pub view: View,
-    pub ticks: Ticks,
-    /// What Clean would clean now: ticked, and nothing twice.
-    pub chosen: Arc<Vec<PlanItem>>,
+    pub plan: Plan,
     /// Worked out when the figures change, not on every redraw.
     pub findings: Vec<Finding>,
     pub put_off: usize,
     pub health: Option<Arc<health::Report>>,
     /// Known vulnerabilities in installed packages, from the last check.
     pub vulnerabilities: usize,
-    /// Added from the Explorer, a drive or Home.
-    pub picked: Vec<PlanItem>,
-    /// The drives those were found on, as they were then.
-    picked_on: Vec<MountedVolume>,
-    pub permanently: bool,
     pub report: Option<CleanReport>,
     pub put_back: Option<PutBack>,
 
@@ -169,15 +162,11 @@ impl Ballast {
             error: None,
             notice: None,
             view: View::default(),
-            ticks: Ticks::default(),
-            chosen: Arc::default(),
+            plan: Plan::default(),
             findings: Vec::new(),
             put_off: 0,
             health: None,
             vulnerabilities: 0,
-            picked: Vec::new(),
-            picked_on: Vec::new(),
-            permanently: false,
             report: None,
             put_back: None,
             drives: None,
@@ -336,11 +325,9 @@ impl Ballast {
     }
 
     pub fn take(&mut self, loaded: Loaded) {
-        let list: Vec<&PlanItem> = loaded.list.iter().map(|s| &s.item).chain(&self.picked).collect();
-        self.ticks.keep(&list);
+        self.plan.keep(&loaded.list);
         self.has_index = true;
         self.loaded = Some(Arc::new(loaded));
-        self.choose();
         self.find_what_to_do();
     }
 
@@ -466,17 +453,9 @@ impl Ballast {
                     this.error = Some("There's nothing to clean there any more.".into());
                 }
                 Ok(found) => {
-                    drive.into_iter().for_each(|drive| this.pick_on(drive));
-                    for item in found {
-                        let is_listed =
-                            this.list().iter().map(|s| &s.item).chain(&this.picked).any(|i| i.path == item.path);
-                        if !is_listed {
-                            this.picked.push(item);
-                        }
-                    }
+                    this.change_plan(|plan, list| plan.look_through(found, drive, list));
                     this.view = View::default();
                     (this.report, this.put_back) = (None, None);
-                    this.choose();
                     cx.emit(Event::Go(cleanup::PAGE.id));
                 }
                 Err(error) => this.fail(Some(error)),
@@ -599,46 +578,30 @@ impl Ballast {
 
     // MARK: Cleaning
 
+    fn change_plan(&mut self, change: impl FnOnce(&mut Plan, &[Suggestion])) {
+        change(&mut self.plan, self.loaded.as_ref().map_or(&[], |l| &l.list));
+    }
+
     pub fn tick_safe(&mut self, cx: &mut Context<Self>) {
-        if let Some(loaded) = self.loaded.clone() {
-            self.ticks.tick_safe(&loaded.list, Catalog::current());
-            self.choose();
-        }
+        self.change_plan(Plan::tick_safe);
         cx.notify();
     }
 
     pub fn tick(&mut self, items: &[PlanItem], on: bool, cx: &mut Context<Self>) {
-        items.iter().for_each(|item| self.ticks.set(item, on));
-        self.choose();
+        self.change_plan(|plan, list| plan.tick(items, on, list));
         cx.notify();
     }
 
     pub fn untick_all(&mut self, cx: &mut Context<Self>) {
-        self.ticks.clear();
-        self.choose();
+        self.change_plan(Plan::untick_all);
         cx.notify();
     }
 
-    /// Adds something found in the Explorer to Clean Up, ticked: choosing it
-    /// was the look it needed. What's on the list already is only ticked.
+    /// Adds something found in the Explorer to Clean Up, ticked.
     pub fn pick(&mut self, item: PlanItem, disk: &DiskId, cx: &mut Context<Self>) {
-        let listed = self.list().iter().any(|s| s.item.path == item.path);
-        self.ticks.set(&item, true);
-        if !listed && self.ticks.has(&item) && !self.picked.iter().any(|p| p.path == item.path) {
-            self.volume(disk).into_iter().for_each(|drive| self.pick_on(drive));
-            self.picked.push(item);
-        }
-        self.choose();
+        let drive = self.volume(disk);
+        self.change_plan(|plan, list| plan.pick(item, drive, list));
         cx.notify();
-    }
-
-    fn pick_on(&mut self, drive: MountedVolume) {
-        if self.picked_on.iter().any(|d| d.path == drive.path && d.id != drive.id) {
-            // Those were on another drive that was connected there.
-            self.picked.retain(|item| !paths::is_inside(&item.path, &drive.path));
-        }
-        self.picked_on.retain(|d| d.path != drive.path);
-        self.picked_on.push(drive);
     }
 
     fn volume(&self, disk: &DiskId) -> Option<MountedVolume> {
@@ -647,28 +610,17 @@ impl Ballast {
     }
 
     pub fn unpick(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(at) = self.picked.iter().position(|p| p.path == path) {
-            let item = self.picked.remove(at);
-            self.ticks.set(&item, false);
-        }
-        self.choose();
+        self.change_plan(|plan, list| plan.unpick(path, list));
         cx.notify();
     }
 
     pub fn unpick_all(&mut self, cx: &mut Context<Self>) {
-        std::mem::take(&mut self.picked).iter().for_each(|item| self.ticks.set(item, false));
-        self.choose();
+        self.change_plan(Plan::unpick_all);
         cx.notify();
     }
 
-    /// After anything about the ticks or the list changed.
-    fn choose(&mut self) {
-        let items = self.list().iter().map(|s| &s.item).chain(&self.picked);
-        self.chosen = Arc::new(self.ticks.chosen(items, Catalog::current()));
-    }
-
     pub fn ask_to_clean(&mut self, cx: &mut Context<Self>) {
-        self.ask(self.chosen.to_vec(), self.permanently, cx);
+        self.ask(self.plan.chosen.to_vec(), self.plan.permanently, cx);
     }
 
     /// Asks about one thing found outside the list, and cleans it the same way.
@@ -736,7 +688,7 @@ impl Ballast {
     }
 
     fn clean(&mut self, items: Vec<PlanItem>, permanently: bool, cx: &mut Context<Self>) {
-        let (list, drives) = (items.clone(), self.picked_on.clone());
+        let (list, drives) = (items.clone(), self.plan.picked_on.clone());
         self.remove(items, cx, move |cancel, done| engine::clean(&list, drives, permanently, cancel, done));
     }
 
@@ -796,19 +748,13 @@ impl Ballast {
             None => self.fail(None),
         }
         // Deleting for good is chosen anew each time.
-        self.permanently = false;
+        self.plan.permanently = false;
         cx.emit(Event::IndexChanged);
         self.finish(cx);
     }
 
     fn took(&mut self, report: CleanReport) {
-        let cleaned: Vec<&str> =
-            report.outcomes.iter().filter(|o| o.succeeded()).map(|o| o.item.path.as_str()).collect();
-        self.picked.retain(|p| !cleaned.contains(&p.path.as_str()));
-        for outcome in report.outcomes.iter().filter(|o| o.succeeded()) {
-            self.ticks.set(&outcome.item, false);
-        }
-        self.choose();
+        self.change_plan(|plan, list| plan.took(&report, list));
         self.report = Some(report);
     }
 
@@ -869,15 +815,6 @@ pub fn read<T: Send + 'static, V: 'static>(
         let result = work.await;
         let _ = this.update(cx, |this, cx| done(this, result, cx));
     })
-}
-
-/// How Put Back went, in one line.
-pub fn restored(put_back: &PutBack) -> String {
-    match put_back.restored {
-        0 => "Nothing was put back".into(),
-        _ if put_back.problems.is_empty() => "Everything is back where it was".into(),
-        n => format!("{} back where they were, but not everything", plural(n, "item")),
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

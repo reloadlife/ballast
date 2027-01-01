@@ -175,6 +175,26 @@ pub fn count(list: &[Suggestion], filter: Filter) -> usize {
     list.iter().filter(|s| filter == Filter::All || Filter::of(&s.item) == filter).count()
 }
 
+/// Why a list is empty: a title, a sentence, and whether showing everything
+/// would help. `has_list` says that the last scan could be read.
+pub fn nothing(view: &View, has_list: bool, is_loading: bool, are_settings_broken: bool) -> (String, String, bool) {
+    let (title, note, is_narrowed) = match view.query.trim() {
+        _ if !has_list && is_loading => ("Looking for what can go".into(), "One moment.", false),
+        _ if !has_list && are_settings_broken => {
+            ("Nothing can be listed".into(), "The settings have to be readable first. Then check again.", false)
+        }
+        _ if !has_list => ("The last scan couldn't be read".into(), "Scan again to list what can go.", false),
+        "" if view.filter == Filter::All => {
+            ("Nothing to clean".into(), "Caches and build files show up here as apps and tools make them.", false)
+        }
+        "" => (format!("Nothing under “{}”", view.filter.title()), "Ballast looks again after every scan.", true),
+        query => {
+            (format!("Nothing matches “{query}”"), "Try part of an app's name, a folder's name or its path.", true)
+        }
+    };
+    (title, note.into(), is_narrowed)
+}
+
 /// Paths a person ticked. What's shown as ticked is what's cleaned: a path
 /// that can't be ticked any more simply isn't.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -316,6 +336,20 @@ pub mod tests {
             suggestion("/h/r/node_modules", Artifacts, 70, Safety::blocked("Protected")),
             suggestion("/h/old", Stale, 500, Safety::caution("Look first")),
         ]
+    }
+
+    #[test]
+    fn an_empty_list_says_why() {
+        let all = View::default();
+        let title = |view: &View, has_list, is_loading, broken| nothing(view, has_list, is_loading, broken).0;
+        assert_eq!(title(&all, false, true, false), "Looking for what can go");
+        assert_eq!(title(&all, false, false, true), "Nothing can be listed");
+        assert_eq!(title(&all, false, false, false), "The last scan couldn't be read");
+        assert_eq!(title(&all, true, false, false), "Nothing to clean");
+        let ready = View { filter: Filter::Ready, ..View::default() };
+        assert!(nothing(&ready, true, false, false).2);
+        let query = View { query: " zzz ".into(), ..View::default() };
+        assert_eq!(title(&query, true, false, false), "Nothing matches “zzz”");
     }
 
     fn shown(list: &[Suggestion], view: &View) -> Vec<String> {

@@ -51,6 +51,17 @@ impl Consequences {
         [self.trashed, self.deleted, self.in_place].iter().filter(|n| **n > 0).count() > 1
     }
 
+    /// What it gives back: words before a figure, and the figure. Either can
+    /// be missing.
+    pub fn figure(&self) -> (&'static str, Option<String>) {
+        let words = match self.reclaim {
+            r if r.is_exact() => "",
+            r if r.up_to.is_none() => "size not known",
+            _ => "up to",
+        };
+        (words, self.reclaim.up_to.map(format::bytes))
+    }
+
     /// "3 to the Trash · 2 cleaned by their tools".
     pub fn summary(&self) -> String {
         self.parts().join(" · ")

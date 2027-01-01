@@ -12,8 +12,9 @@ use gpui::{
 
 use super::Page;
 use crate::logic::engine::{self, Past};
+use crate::logic::report::restored;
 use crate::logic::text::{TRASH, plural};
-use crate::state::{Ballast, Event, restored};
+use crate::state::{Ballast, Event};
 use crate::ui::{self, Button, hairline, icon, quiet, surface, tabular, theme};
 
 pub const PAGE: Page = Page {
