@@ -116,7 +116,9 @@ pub mod tests {
     fn a_row_says_what_can_be_done_and_why_not() {
         let new = row(&drive(false), false);
         assert_eq!(new.state, "exFAT · connected · not scanned");
-        assert_eq!((new.space.as_str(), new.used), ("25 GB free of 100 GB · /m/usb", Some(0.75)));
+        // Paths are shown the way the system writes them.
+        let path = if cfg!(windows) { r"\m\usb" } else { "/m/usb" };
+        assert_eq!((new.space, new.used), (format!("25 GB free of 100 GB · {path}"), Some(0.75)));
         assert!(new.can_scan && new.can_clean && !new.is_scanned && new.icon == "usb");
         assert!(row(&drive(false), true).state.ends_with("being scanned"));
 
