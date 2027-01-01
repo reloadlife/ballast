@@ -78,3 +78,6 @@ jobs:
           plutil -lint "$RUNNER_TEMP/walk.plist"
           # The Rust engine, as it ships.
           ./Ballast.app/Contents/MacOS/Ballast --benchmark-scan rust "$GITHUB_WORKSPACE/Sources" "$RUNNER_TEMP/smoke/index.sqlite"
+
+      - name: Try the ballast command in it
+        run: python3 scripts/smoke-command.py Ballast.app

@@ -71,6 +71,15 @@ fn a_launch_agent_is_the_apps_with_this_program() {
 
     scheduler.install(Task::AutoClean).unwrap();
     assert!(fake.told().is_empty(), "already right");
+    // The app writes the same agent its own way.
+    let file = fake.at("agents/dev.mamad.Ballast.autoclean.plist");
+    let mut other = plist::Dictionary::new();
+    for (key, value) in fake.agent(Task::AutoClean).into_iter().collect::<Vec<_>>().into_iter().rev() {
+        other.insert(key, value);
+    }
+    plist::Value::Dictionary(other).to_file_binary(&file).unwrap();
+    scheduler.install(Task::AutoClean).unwrap();
+    assert!(fake.told().is_empty(), "the same in another order");
     fake.scheduler(System::Mac, "/new/ballast", "").install(Task::AutoClean).unwrap();
     assert!(fake.told()[0].ends_with("bootout gui/501/dev.mamad.Ballast.autoclean"));
     scheduler.uninstall(Task::AutoClean).unwrap();
@@ -98,6 +107,19 @@ fn the_apps_own_agent_stays_while_the_app_does() {
     std::fs::remove_file(&app).unwrap();
     mine.install(Task::SpaceCheck).unwrap();
     assert_eq!(program().as_string(), Some("/usr/local/bin/ballast"));
+}
+
+/// The app's command is a link to the program inside it, and its agents have
+/// to be the app's own.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_apps_command_schedules_the_app() {
+    let fake = Fake::new();
+    let app = fake.at("Ballast.app/Contents/MacOS/Ballast");
+    std::fs::create_dir_all(paths::parent(&app).unwrap()).unwrap();
+    std::fs::write(&app, "").unwrap();
+    std::os::unix::fs::symlink(&app, fake.at("ballast")).unwrap();
+    assert_eq!(stable(fake.at("ballast")), paths::canonical(&app));
 }
 
 #[test]

@@ -119,8 +119,10 @@ The Rust engine does everything below. `settings.json` can leave some of it, or 
 | Name | What the Rust engine does |
 |---|---|
 | `scan` | Full scans, updates and rescans |
-| `reading` | Questions about an index, and the suggestion list. The command line's `list` and `status` still ask Swift. |
+| `reading` | Questions about an index, and the suggestion list |
 | `cleaning` | Cleaning. Both engines judge every path, again right before it goes, and the stricter verdict stands. A difference is logged as a fault. |
+
+The `ballast` command is the one in `ballast-cli`, run by the app's own program: `main.swift` hands its arguments to `ballast_command_line`. A second program in the bundle would be another 9 MB to sign and update, macOS can't keep `Ballast` and `ballast` in one folder, and links and agents already start this one. `safety::ask_too` has the Swift rules asked wherever the command takes `Rules::current`. With any part above left to Swift, the nine commands Swift has are its own again. The scheduled runs (`--auto-clean`, `--check-space`, `--index`) are the app's: it has the notifications and the widget. `scripts/smoke-command.py` tries the command in the bundle, in CI.
 
 `BALLAST_RUST=scan,cleaning` (or `all`, or `none`) does the same for one process, and `BALLAST_DISAGREEMENTS=<file>` collects verdicts that differ. CI runs every Swift test with each engine. On people's machines nothing is ever scanned twice to compare.
 

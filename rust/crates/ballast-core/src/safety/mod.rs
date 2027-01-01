@@ -16,12 +16,13 @@ mod versions;
 mod windows;
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{Inventory, RunningApp};
 use crate::artifacts::{self, ArtifactKind};
-use crate::catalog::{DOCKER_BUILDER_PRUNE, DOCKER_IMAGE_PRUNE, DOCKER_PRUNE};
+use crate::catalog::{CleanAction, DOCKER_BUILDER_PRUNE, DOCKER_IMAGE_PRUNE, DOCKER_PRUNE};
 use crate::knowledge::{Knowledge, Match};
 use crate::paths::{self, join};
 use crate::preferences::Preferences;
@@ -233,6 +234,24 @@ type DriveLookup<'a> = Box<dyn Fn(&str) -> Option<DriveFacts> + Send + Sync + 'a
 /// folders protected in Settings count.
 pub type SecondOpinion<'a> = Box<dyn Fn(&str, bool, bool) -> Safety + Send + Sync + 'a>;
 
+/// The same about doing something other than removing a path.
+pub type ActionOpinion<'a> = Box<dyn Fn(&str, &CleanAction) -> Safety + Send + Sync + 'a>;
+
+/// A second engine in this process, with rules of its own.
+pub trait OtherEngine: Send + Sync {
+    /// As [`SecondOpinion`].
+    fn judge(&self, path: &str, is_directory: bool, minds_protection: bool) -> Safety;
+    /// As [`ActionOpinion`].
+    fn judge_action(&self, path: &str, action: &CleanAction) -> Safety;
+}
+
+static OTHER_ENGINE: OnceLock<Box<dyn OtherEngine>> = OnceLock::new();
+
+/// From here on [`Rules::current`] asks `engine` too. The first one stays.
+pub fn ask_too(engine: Box<dyn OtherEngine>) {
+    let _ = OTHER_ENGINE.set(engine);
+}
+
 /// Everything a verdict depends on besides the path.
 pub struct Rules<'a> {
     pub system: System,
@@ -247,6 +266,7 @@ pub struct Rules<'a> {
     /// The Mac app asks its own rules too while both engines exist; the
     /// stricter verdict stands.
     pub second_opinion: Option<SecondOpinion<'a>>,
+    pub second_opinion_on_actions: Option<ActionOpinion<'a>>,
 }
 
 impl<'a> Rules<'a> {
@@ -259,6 +279,7 @@ impl<'a> Rules<'a> {
             temporary: temporary::user_directory(),
             drives: Box::new(|_| None),
             second_opinion: None,
+            second_opinion_on_actions: None,
         };
         rules.protect(protected);
         rules
@@ -269,6 +290,10 @@ impl<'a> Rules<'a> {
         let mut rules = Self::new(System::CURRENT, paths::home(), apps, &preferences.protected_folders);
         let mounts = crate::volumes::MountTable::read();
         rules.drives = Box::new(move |path| mounts.drive(path));
+        if let Some(other) = OTHER_ENGINE.get() {
+            rules.second_opinion = Some(Box::new(|path, folder, minds| other.judge(path, folder, minds)));
+            rules.second_opinion_on_actions = Some(Box::new(|path, action| other.judge_action(path, action)));
+        }
         rules
     }
 
@@ -358,6 +383,13 @@ impl<'a> Rules<'a> {
             Some(ask) if verdict.level != Level::Blocked => verdict.stricter(ask(path, is_directory, mind_protection)),
             _ => verdict,
         }
+    }
+
+    /// Another engine's word on `action`. None without one, and for a plain
+    /// removal, which [`Self::assess`] asks about.
+    pub(crate) fn other_opinion(&self, path: &str, action: &CleanAction) -> Option<Safety> {
+        let ask = self.second_opinion_on_actions.as_ref().filter(|_| *action != CleanAction::Remove)?;
+        Some(ask(path, action))
     }
 
     fn own_judgment(&self, path: &str, is_directory: bool, mind_protection: bool) -> Safety {

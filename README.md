@@ -83,7 +83,7 @@ Vulnerability coverage currently includes Homebrew core formulae in `/opt/homebr
 - **Auto-clean rules.** For example, "delete `.next` once its project is untouched for 3 days".
 - **Low-space alert, menu bar item and desktop widget.**
 - **Shortcuts, Siri and Spotlight actions.**
-- **For AI agents and scripts.** An MCP server and plain commands to see what fills the disk and clean what's safe, to the Trash only. See [how to connect one](docs/how-it-works.md#ai-agents-mcp).
+- **For the terminal, scripts and AI agents.** The whole app is a [`ballast` command](docs/how-it-works.md#command-line) too, the same on all three systems. Its MCP server lets an agent see what fills the disk and clean what's safe, to the Trash only. See [how to connect one](docs/how-it-works.md#ai-agents-mcp).
 - **Homebrew and Git worktree management**, with checks before anything is removed.
 - **Other drives.** External drives and disk images get their own index.
 - **An engine in Rust**, shared by all three systems. [How it works](docs/rust-core.md).

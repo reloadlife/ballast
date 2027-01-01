@@ -18,6 +18,16 @@ use crate::rules::{Action, Facts};
 
 pub struct BallastVerdict(Option<Safety>);
 
+impl BallastVerdict {
+    pub(crate) fn new() -> Self {
+        Self(None)
+    }
+    /// No answer is a no.
+    pub(crate) fn answer(self) -> Safety {
+        self.0.unwrap_or_else(|| Safety::blocked("Ballast's own rules gave no answer, so it stays."))
+    }
+}
+
 /// # Safety
 /// `verdict` is what the callback was handed, and `reason` is NULL or
 /// NUL-terminated.
@@ -59,14 +69,14 @@ unsafe impl Sync for App {}
 
 impl App {
     fn judge(&self, item: i64, path: &str, is_directory: bool, minds_protection: bool) -> Safety {
-        let mut verdict = BallastVerdict(None);
+        let mut verdict = BallastVerdict::new();
         if let Ok(path) = CString::new(path) {
             // SAFETY: both live until the callback returns.
             unsafe {
                 (self.judge)(self.context, item, path.as_ptr(), is_directory, minds_protection, &mut verdict);
             }
         }
-        verdict.0.unwrap_or_else(|| Safety::blocked("Ballast's own rules gave no answer, so it stays."))
+        verdict.answer()
     }
 }
 

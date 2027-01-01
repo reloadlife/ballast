@@ -157,6 +157,18 @@ int32_t ballast_clean(const char *facts, const char *items, const char *options,
 // "to"}], "problems": [a sentence for each that didn't come back]}.
 int32_t ballast_put_back(const char *log, const char *record, char **result, char **error);
 
+// MARK: Command line
+
+// The app's own verdict on removing `path`, or on doing `action` to it when
+// that isn't NULL; the stricter one stands. The rest is as for `judge`.
+typedef void (*BallastOpinion)(const char *path, bool is_directory, bool minds_protection, const char *action,
+                               BallastVerdict *verdict);
+
+// Runs this process's arguments as the `ballast` command, and returns the
+// code to exit with. Call it first thing, on the main thread: it takes the
+// process over, and help or a mistake in the line exits from inside it.
+int32_t ballast_command_line(BallastOpinion opinion);
+
 #ifdef __cplusplus
 }
 #endif

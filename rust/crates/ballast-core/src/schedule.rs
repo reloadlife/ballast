@@ -104,9 +104,18 @@ fn run(line: &[&str]) -> Result<String, String> {
     if output.succeeded() { Ok(output.text()) } else { Err(output.tail()) }
 }
 
+/// Where an app bundle keeps its program.
+const IN_APP: &str = ".app/Contents/MacOS/";
+
 /// A package manager's folder has the version in it and goes with the next
-/// update; the link on the PATH stays.
+/// update; the link on the PATH stays. The Mac app's own program is the
+/// other way around: the app schedules itself by its real path, so its
+/// command does too, whatever link it was started by.
 fn stable(program: String) -> String {
+    let real = paths::canonical(&program);
+    if System::CURRENT == System::Mac && real.contains(IN_APP) {
+        return real;
+    }
     let same = |link: &String| paths::canonical(link) == paths::canonical(&program);
     environment::find("ballast").filter(same).unwrap_or(program)
 }
@@ -249,7 +258,7 @@ impl Scheduler<'_> {
         let program = agent.as_ref().and_then(|a| {
             a.as_dictionary()?.get("ProgramArguments")?.as_array()?.first()?.as_string().map(str::to_owned)
         });
-        program.is_some_and(|p| p != self.program && p.contains(".app/Contents/MacOS/") && paths::exists(&p))
+        program.is_some_and(|p| p != self.program && p.contains(IN_APP) && paths::exists(&p))
     }
 
     fn install_agent(&self, task: Task) -> Result<()> {
@@ -259,9 +268,13 @@ impl Scheduler<'_> {
         }
         std::fs::create_dir_all(paths::native(&self.logs))?;
         let was_loaded = paths::exists(&path);
-        if !write(&path, &self.agent(task)?)? {
+        let agent = self.agent(task)?;
+        // The app may have written the same in another order.
+        let old = plist::Value::from_file(paths::native(&path)).ok();
+        if old.is_some() && old == plist::Value::from_reader(std::io::Cursor::new(&agent)).ok() {
             return Ok(());
         }
+        storage::write_atomic(&path, &agent)?;
         if was_loaded {
             let _ = self.tell(&["/bin/launchctl", "bootout", &self.service(task)]);
         }
