@@ -256,7 +256,7 @@ impl Button<'_> {
         if frame.keyboard_focused(response) {
             frame.paint_outline(bounds, 6., 2., p.depth[3]);
         }
-        let hint = if self.is_icon_only { self.label } else { self.hint };
+        let hint = if self.is_icon_only && self.hint.is_empty() { self.label } else { self.hint };
         if !hint.is_empty() {
             frame.tooltip(id ^ (1 << 40), response, hint);
         }

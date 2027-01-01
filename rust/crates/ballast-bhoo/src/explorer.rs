@@ -131,7 +131,14 @@ impl Explorer {
             self.search.set_text("");
             self.search_at = None;
             self.view.showing = Showing::Folder;
-            self.go(frame, place, After::Going { from: None });
+            if std::mem::take(&mut state.show_large_files) {
+                self.read(frame, move || {
+                    let page = engine::open_folder(&DiskId::Startup, &place)?;
+                    Ok(News::Folder(Box::new(page), After::Scanning { showing: Showing::LargeFiles }))
+                });
+            } else {
+                self.go(frame, place, After::Going { from: None });
+            }
             frame.request_focus(LIST);
         } else if is_first {
             self.go(frame, Place::Top, After::Going { from: None });

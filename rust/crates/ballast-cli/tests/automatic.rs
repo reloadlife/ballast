@@ -104,6 +104,24 @@ impl Home {
 }
 
 #[test]
+fn only_a_person_brings_back_what_they_put_off() {
+    let home = Home::new();
+    let put_off = home.0.path().join("data/finding-dismissals.json");
+    let saved = r#"{"entries":{"ready":{"date":820510009.0,"weight":237268992.0}}}"#;
+    std::fs::write(&put_off, saved).unwrap();
+
+    let (text, ok) = home.run(&["next", "--bring-back"]);
+    assert!(!ok && text.contains("person's decision"), "{text}");
+    assert_eq!(std::fs::read_to_string(&put_off).unwrap(), saved);
+    assert!(!home.person(&["next", "--bring-back", "--not-now", "ready"], "").1, "one or the other");
+    assert_eq!(std::fs::read_to_string(&put_off).unwrap(), saved);
+
+    assert!(home.person(&["next", "--bring-back"], "").1);
+    let left: Value = serde_json::from_str(&std::fs::read_to_string(&put_off).unwrap()).unwrap();
+    assert_eq!(left, serde_json::json!({"entries": {}}));
+}
+
+#[test]
 fn rules_clean_what_is_unused_and_history_puts_it_back() {
     let home = Home::new();
     let (old, new) = (home.project("old", 60), home.project("new", 2));

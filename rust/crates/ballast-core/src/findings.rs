@@ -362,6 +362,7 @@ fn ready(input: &Inputs) -> impl Iterator<Item = Finding> {
 }
 
 fn needs_step(input: &Inputs) -> Vec<Finding> {
+    let trash = if input.system == System::Windows { "Recycle Bin" } else { "Trash" };
     let mut found = Vec::new();
     let mut add = |finding: Finding| found.push(finding);
     let step = |kind, title: String, why: String, action, weight: f64| {
@@ -396,7 +397,7 @@ fn needs_step(input: &Inputs) -> Vec<Finding> {
         add(finding.frees(input.quit_first, Some(Level::QuitFirst)));
     }
     if input.trash >= WORTH_MENTIONING {
-        let title = format!("{} is in the Trash", bytes(input.trash));
+        let title = format!("{} is in the {trash}", bytes(input.trash));
         let why = "It still takes up space. Emptying it is permanent.".into();
         let finding = step(Kind::Trash, title, why, Action::EmptyTrash, input.trash as f64);
         add(finding.frees(Reclaim::exactly(input.trash), None));
@@ -411,7 +412,7 @@ fn needs_step(input: &Inputs) -> Vec<Finding> {
     if input.unused_apps.bytes >= WORTH_MENTIONING {
         let pile = input.unused_apps;
         let title = format!("{} you don't open, {}", plural(pile.count, "app"), bytes(pile.bytes));
-        let why = "Uninstalling moves an app and its data to the Trash.".into();
+        let why = format!("Uninstalling moves an app and its data to the {trash}.");
         let finding = step(Kind::UnusedApps, title, why, Action::UnusedApps, pile.bytes as f64);
         add(finding.frees(Reclaim::exactly(pile.bytes), Some(Level::Caution)));
     }
@@ -523,6 +524,14 @@ impl Dismissals {
         storage::write_if_changed(&path, &text)
     }
 
+    /// Forgets the saved ones: everything shows again.
+    pub fn clear() -> Result<()> {
+        let path = Self::path();
+        let _lock = FileLock::acquire(&path)?;
+        let text = serde_json::to_vec(&Self::default()).map_err(|e| crate::Error::other(e.to_string()))?;
+        storage::write_if_changed(&path, &text)
+    }
+
     pub fn dismiss(&mut self, finding: &Finding, now: i64) {
         self.entries.retain(|_, e| now - e.date < Self::LIFETIME);
         self.entries.insert(finding.id(), Entry { date: now, weight: finding.weight });
@@ -583,6 +592,9 @@ mod tests {
         (input.trash, input.ready, input.load.memory_is_critical) = (300 * GB, Reclaim::exactly(4 * GB), true);
         assert_eq!(kinds(&input), [Kind::Memory, Kind::Ready, Kind::Trash]);
         assert_eq!(first(&input).title, "This Mac is out of memory");
+        let on =
+            |system| all(&Inputs { system, ..input.clone() }).iter().any(|f| f.title == "300 GB is in the Recycle Bin");
+        assert!(on(System::Windows) && !on(System::Linux) && !on(System::Mac));
         input.free = 5 * GB;
         let expected = [Kind::LowSpace, Kind::Memory, Kind::Trash];
         assert_eq!(kinds(&input), expected, "low space offers what's ready itself");

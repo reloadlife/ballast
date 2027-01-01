@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 repository=https://github.com/reloadlife/spectreos
-commit=07186da264c3b6a3a7d2d03dd280469227fe0665
+commit=65b3df07347abd95c75a2806b215952edcc2f34e
 
 if [ -L libbhoo ]; then
   echo "libbhoo is a link to $(readlink libbhoo), and stays as it is."
