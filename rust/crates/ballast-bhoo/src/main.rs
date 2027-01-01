@@ -18,6 +18,7 @@ mod growth;
 mod health;
 mod history;
 mod home;
+mod media;
 mod performance;
 mod state;
 mod ui;

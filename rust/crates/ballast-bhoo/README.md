@@ -2,7 +2,7 @@
 
 The next app for Linux and Windows. It gets the pages of [`ballast-desktop`](../ballast-desktop) one at a time, and takes over once it has them all. Until then it isn't part of a release.
 
-It has ten pages so far:
+It has eleven pages so far:
 
 - **Home**: what's free, what fills the disk, as a block you can look around, and what's worth doing about it. What another page would settle joins the list with that page.
 - **Clean Up**: everything that can go, by kind, with why. Tick, confirm, and see what came back; Put Back returns what went to the Trash.
@@ -10,6 +10,7 @@ It has ten pages so far:
 - **What Grew**: free space over time, and the folders that grew since yesterday, last week or last month. Look at one in the Explorer, or add it to Clean Up.
 - **Duplicates**: large files with the same contents, compared only when asked. One copy of each stays, and the others go to the Trash after a yes.
 - **Unused Apps**: what's installed, and when each app was last opened where the system keeps a record. One goes through what installed it, and only after its name was typed.
+- **Media**: what music and media apps keep. Some can be cleaned from here; for the rest it says how the app does it.
 - **Drives**: each other drive with its space and its last scan. Scan it, look around it in the Explorer, find its build folders to clean, or forget it. It shows what can't be scanned, and why.
 - **History**: the last cleanups, what was in them, and Put Back for as long as it's in the Trash.
 - **Performance**: how busy the computer is, what slows it down, and every app with its helpers, which can be quit from there. Under it, the last week's readings and the temperatures. It measures every two seconds while the page is open and the window is in front, and nothing otherwise. Holding a fan at a speed stays with the `ballast` command.

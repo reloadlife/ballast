@@ -50,6 +50,7 @@ pub enum PageId {
     Growth,
     Duplicates,
     Apps,
+    Media,
     Drives,
     History,
     Performance,
@@ -450,8 +451,8 @@ impl State {
                         let told = if removed.is_gone { &mut self.notice } else { &mut self.error };
                         *told = Some(plain(&removed.message));
                         // Its data is a question of its own, and goes to the Trash.
-                        if let Some(item) = left.filter(cleanup::can_tick) {
-                            self.ask(vec![PlanItem { included: true, ..item }], false);
+                        if let Some(item) = left {
+                            self.ask_to_clean_one(&item);
                         }
                     }
                     Err(error) => self.fail(Some(error)),
@@ -840,6 +841,14 @@ impl State {
 
     pub fn ask_to_clean(&mut self) {
         self.ask(self.plan.chosen.to_vec(), self.plan.permanently);
+    }
+
+    /// This alone, whatever else is picked. Always to the Trash, unless a tool
+    /// cleans it.
+    pub fn ask_to_clean_one(&mut self, item: &PlanItem) {
+        if cleanup::can_tick(item) {
+            self.ask(vec![PlanItem { included: true, ..item.clone() }], false);
+        }
     }
 
     pub fn ask_to_empty_trash(&mut self) {
