@@ -12,6 +12,7 @@ mod drives;
 mod explorer;
 mod files;
 mod growth;
+mod health;
 mod history;
 mod home;
 mod state;

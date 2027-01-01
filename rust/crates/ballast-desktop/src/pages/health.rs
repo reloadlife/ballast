@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use ballast_core::dates;
 use ballast_core::health::{Check, State};
 use ballast_core::sync::CancelFlag;
 use ballast_core::vulnerabilities::{self, Inventory, Report};
@@ -13,7 +12,7 @@ use gpui::{
 };
 
 use super::Page;
-use crate::logic::text::plural;
+use crate::logic::health as words;
 use crate::state::{Ballast, Question, Work, read};
 use crate::ui::{self, Button, hairline, icon, quiet, section, surface, theme};
 
@@ -48,7 +47,7 @@ impl Health {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let work = || Inventory::read(ballast_core::paths::home(), &[]);
+        let work = || -> ballast_core::Result<Inventory> { Ok(words::installed(&[])) };
         self.reading = Some(read(cx, work, |this, result, cx| {
             this.packages = result.ok().map(Arc::new);
             cx.notify();
@@ -59,23 +58,18 @@ impl Health {
     fn ask(&mut self, cx: &mut Context<Self>) {
         let Some(packages) = self.packages.clone() else { return };
         let this = cx.weak_entity();
-        let count = plural(packages.packages.len(), "package");
+        let (title, text, confirm) = words::question(&packages);
         let question = Question {
-            title: "Ask osv.dev about your packages?".into(),
-            text: vec![
-                format!(
-                    "This sends the names and versions of {count} to osv.dev, a public database of vulnerabilities run by Google. It also sees your IP address."
-                ),
-                "Private packages, folder names and anything else stay here. Ballast asks you every time.".into(),
-            ],
-            confirm: "Send and Check".into(),
+            title,
+            text,
+            confirm,
             is_irreversible: false,
             typed: None,
             action: Box::new(move |model, cx| {
                 let cancel = CancelFlag::new();
                 model.begin(
                     Work::Read,
-                    "Asking osv.dev",
+                    words::ASKING,
                     Some(cancel.clone()),
                     cx,
                     move |_| vulnerabilities::check(&packages, &cancel),
@@ -109,26 +103,7 @@ impl Health {
     fn packages(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_busy = self.model.read(cx).job.is_some();
         let count = self.packages.as_ref().map(|p| p.packages.len());
-        let text = match (&self.found, count) {
-            (Some(found), _) if found.matches.is_empty() => {
-                format!("Nothing known in {}, asked {}.", plural(found.checked, "package"), dates::ago(found.date))
-            }
-            (Some(found), _) => {
-                format!(
-                    "{} known, asked {}. Each page names the version that fixes it.",
-                    found.matches.len(),
-                    dates::ago(found.date)
-                )
-            }
-            (None, None) => "Reading what's installed…".into(),
-            (None, Some(0)) => "No packages found that a public database could know.".into(),
-            (None, Some(count)) => {
-                format!(
-                    "{} from package managers and lockfiles. Not checked: that needs the internet.",
-                    plural(count, "package")
-                )
-            }
-        };
+        let text = words::packages(self.packages.as_deref(), self.found.as_ref());
         let mut list = surface(cx).px_4().child(
             div()
                 .flex()
@@ -145,7 +120,7 @@ impl Health {
         );
         let matches = self.found.iter().flat_map(|f| &f.matches).take(LISTED);
         for (at, found) in matches.enumerate() {
-            let url = found.url();
+            let page = words::page(found);
             list = list.child(hairline(cx)).child(
                 div()
                     .flex()
@@ -166,11 +141,11 @@ impl Health {
                             .child(quiet(format!("{} · {}", found.package.source, found.advisory), cx).truncate())
                             .child(quiet(found.package.ecosystem.upgrade(), cx)),
                     )
-                    .child(
+                    .children(page.map(|page| {
                         Button::new(("advisory", at), "Open Its Page")
                             .icon_only("external-link")
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                    ),
+                            .on_click(move |_, _, cx| cx.open_url(&page))
+                    })),
             );
         }
         list
@@ -179,11 +154,10 @@ impl Health {
 
 fn row(check: &Check, cx: &App) -> impl IntoElement + use<> {
     let t = theme(cx);
-    let (name, color) = match check.state {
-        State::Passed => ("circle-check", t.safe),
-        State::Attention => ("triangle-alert", t.caution),
-        State::Unavailable => ("minus", t.quiet),
-        State::Information => ("info", t.quiet),
+    let color = match check.state {
+        State::Passed => t.safe,
+        State::Attention => t.caution,
+        State::Unavailable | State::Information => t.quiet,
     };
     div()
         .id(gpui::ElementId::Name(check.id.clone().into()))
@@ -191,7 +165,7 @@ fn row(check: &Check, cx: &App) -> impl IntoElement + use<> {
         .items_start()
         .gap_3()
         .py_3()
-        .child(div().pt(px(1.)).child(icon(name, 18., color)))
+        .child(div().pt(px(1.)).child(icon(words::icon(check.state), 18., color)))
         .child(
             div()
                 .flex_1()
@@ -212,8 +186,7 @@ impl Render for Health {
                 this.read(cx);
             }),
         );
-        let when =
-            report.as_ref().map_or("Asking the system…".to_owned(), |r| format!("Checked {}.", dates::ago(r.date)));
+        let note = words::note(report.as_deref(), report.is_none());
         let content = div()
             .flex()
             .flex_col()
@@ -223,13 +196,7 @@ impl Render for Health {
                     .flex()
                     .items_end()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(ui::heading("Health"))
-                            .child(quiet(format!("What the system's own tools say. {when}"), cx)),
-                    )
+                    .child(div().flex_1().min_w_0().child(ui::heading(words::TITLE)).child(quiet(note, cx)))
                     .child(again),
             )
             .children(report.map(|report| {
@@ -237,10 +204,10 @@ impl Render for Health {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(section("Drives", "", self.checks(&report.storage, cx), cx))
-                    .child(section("Security", "", self.checks(&report.security, cx), cx))
+                    .child(section(words::DRIVES, words::DRIVES_NOTE, self.checks(&report.storage, cx), cx))
+                    .child(section(words::SECURITY, words::SECURITY_NOTE, self.checks(&report.security, cx), cx))
             }))
-            .child(section("Vulnerabilities in packages", "", self.packages(cx), cx));
+            .child(section(words::PACKAGES, words::PACKAGES_NOTE, self.packages(cx), cx));
         ui::page("health", &self.scroll, content)
     }
 }
