@@ -62,12 +62,17 @@ pub fn told(report: &CleanReport, put_back: Option<&PutBack>) -> Told {
     }
 }
 
+/// "3 items back where they were"
+pub fn back(count: usize) -> String {
+    format!("{} back where {}", plural(count, "item"), if count == 1 { "it was" } else { "they were" })
+}
+
 /// How Put Back went, in one line.
 pub fn restored(put_back: &PutBack) -> String {
     match put_back.restored {
         0 => "Nothing was put back".into(),
         _ if put_back.problems.is_empty() => "Everything is back where it was".into(),
-        n => format!("{} back where they were, but not everything", plural(n, "item")),
+        n => format!("{}, but not everything", back(n)),
     }
 }
 
@@ -128,5 +133,6 @@ mod tests {
         assert_eq!(restored(&PutBack::default()), "Nothing was put back");
         let some = PutBack { restored: 2, problems: vec!["a".into()], ..PutBack::default() };
         assert_eq!(restored(&some), "2 items back where they were, but not everything");
+        assert_eq!(restored(&PutBack { restored: 1, ..some }), "1 item back where it was, but not everything");
     }
 }

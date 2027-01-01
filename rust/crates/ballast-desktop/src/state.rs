@@ -20,6 +20,7 @@ use crate::logic::cleanup::{Filter, View, can_tick};
 use crate::logic::consequences::Consequences;
 use crate::logic::engine::{self, CleanReport, DiskId, Drives, Loaded, Place, PutBack};
 use crate::logic::findings;
+use crate::logic::history::Returned;
 use crate::logic::plan::Plan;
 pub use crate::logic::progress::Progress;
 use crate::logic::saved::Saved;
@@ -118,7 +119,8 @@ pub struct Ballast {
     /// Known vulnerabilities in installed packages, from the last check.
     pub vulnerabilities: usize,
     pub report: Option<CleanReport>,
-    pub put_back: Option<PutBack>,
+    /// How Put Back went, for each cleanup.
+    pub returned: Returned,
 
     pub drives: Option<Drives>,
     /// Where the Explorer should open, until it has.
@@ -168,7 +170,7 @@ impl Ballast {
             health: None,
             vulnerabilities: 0,
             report: None,
-            put_back: None,
+            returned: Returned::default(),
             drives: None,
             explore: None,
             show_large_files: false,
@@ -455,7 +457,7 @@ impl Ballast {
                 Ok(found) => {
                     this.change_plan(|plan, list| plan.look_through(found, drive, list));
                     this.view = View::default();
-                    (this.report, this.put_back) = (None, None);
+                    (this.report, this.returned) = (None, Returned::default());
                     cx.emit(Event::Go(cleanup::PAGE.id));
                 }
                 Err(error) => this.fail(Some(error)),
@@ -702,7 +704,7 @@ impl Ballast {
         if self.job.is_some() {
             return;
         }
-        (self.report, self.put_back, self.error) = (None, None, None);
+        (self.report, self.returned, self.error) = (None, Returned::default(), None);
         let (count, cancel) = (items.len(), CancelFlag::new());
         self.job = Some(Job {
             work: Work::Clean,
@@ -762,7 +764,7 @@ impl Ballast {
         if self.job.is_some() {
             return;
         }
-        self.put_back = None;
+        self.returned.forget(&id);
         self.job = Some(Job {
             work: Work::PutBack,
             title: "Putting back".into(),
@@ -782,7 +784,7 @@ impl Ballast {
                 match result {
                     Some((put_back, loaded)) => {
                         match put_back {
-                            Ok(put_back) => this.put_back = Some(put_back),
+                            Ok(put_back) => this.returned.add(put_back),
                             Err(error) => this.fail(Some(error)),
                         }
                         if let Ok(loaded) = loaded {
@@ -799,7 +801,7 @@ impl Ballast {
     }
 
     pub fn close_report(&mut self, cx: &mut Context<Self>) {
-        (self.report, self.put_back) = (None, None);
+        (self.report, self.returned) = (None, Returned::default());
         cx.notify();
     }
 }

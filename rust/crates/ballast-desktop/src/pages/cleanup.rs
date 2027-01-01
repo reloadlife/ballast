@@ -604,7 +604,7 @@ impl CleanUp {
     fn result(&self, report: &CleanReport, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx);
         let model = self.model.read(cx);
-        let put_back = model.put_back.clone();
+        let put_back = report.record.as_ref().and_then(|id| model.returned.of(id).cloned());
         let told = told(report, put_back.as_ref());
         let failed: Vec<&Outcome> = report.outcomes.iter().filter(|o| !o.succeeded()).collect();
         let (mark, color) = if told.has_problem { ("triangle-alert", t.caution) } else { ("circle-check", t.safe) };
