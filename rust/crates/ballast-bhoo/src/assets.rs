@@ -14,9 +14,9 @@ macro_rules! icons {
 }
 
 icons! {
-    "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause" "copy"
-    "download" "external-link" "file" "flame" "folder" "folder-open" "folder-tree" "hard-drive" "heart-pulse" "history" "house" "info" "layout-grid" "lock" "minus"
-    "plus" "refresh-cw" "search" "shield" "sparkles" "terminal" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb" "x"
+    "activity" "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause" "copy"
+    "download" "external-link" "fan" "file" "flame" "folder" "folder-open" "folder-tree" "hard-drive" "heart-pulse" "history" "house" "info" "layout-grid" "lock" "minus"
+    "plus" "refresh-cw" "search" "shield" "sparkles" "terminal" "thermometer" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb" "x"
 }
 
 thread_local! {

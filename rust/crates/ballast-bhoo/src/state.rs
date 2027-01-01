@@ -12,6 +12,7 @@ use ballast_app::findings;
 use ballast_app::health as health_words;
 use ballast_app::history::Returned;
 use ballast_app::home::{self, Leads};
+use ballast_app::performance;
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
 use ballast_app::text::{TRASH, plural};
@@ -19,6 +20,8 @@ use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
 use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::health;
+use ballast_core::monitor::groups::Group;
+use ballast_core::monitor::stop;
 use ballast_core::preferences::Preferences;
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
@@ -40,6 +43,7 @@ pub enum PageId {
     Growth,
     Drives,
     History,
+    Performance,
     Health,
 }
 
@@ -110,6 +114,8 @@ enum Yes {
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
     Send(Arc<Inventory>),
+    /// This app, and how.
+    End(Box<Group>, stop::Action),
 }
 
 impl Question {
@@ -147,6 +153,8 @@ pub struct State {
     /// How Put Back went, for each cleanup.
     pub returned: Returned,
     pub question: Option<Question>,
+    /// An app that's being asked to go.
+    ending: Option<Background<Result<()>>>,
 
     /// What Home says is worth doing, and how much of it was put off.
     pub findings: Vec<Finding>,
@@ -195,6 +203,7 @@ impl State {
             report: None,
             returned: Returned::default(),
             question: None,
+            ending: None,
             findings: Vec::new(),
             put_off: 0,
             dismissals: Dismissals::default(),
@@ -247,7 +256,12 @@ impl State {
 
     /// Reads something short for a page, whatever else is going on.
     pub fn read<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Background<T> {
-        Background::start(self.waker.clone(), move |report| report.send(work()))
+        self.start(move |report| report.send(work()))
+    }
+
+    /// The same for something that tells more than once.
+    pub fn start<T: Send + 'static>(&self, work: impl FnOnce(&Reporter<T>) + Send + 'static) -> Background<T> {
+        Background::start(self.waker.clone(), work)
     }
 
     /// Takes in what other threads have done since the last frame.
@@ -280,6 +294,15 @@ impl State {
                 // Without an answer, one that says nothing could be checked.
                 self.health = Some(report.unwrap_or(health::Report { date: unix_now(), ..Default::default() }));
                 self.find_what_to_do();
+            }
+        }
+        if let Some(ending) = &self.ending {
+            let (result, is_done) = (ending.take(), ending.is_done());
+            if result.is_some() || is_done {
+                self.ending = None;
+            }
+            if let Some(Err(error)) = result {
+                self.fail(Some(error));
             }
         }
         while let Some(job) = &mut self.job {
@@ -430,9 +453,7 @@ impl State {
         let mut inputs = findings::inputs(loaded, &self.preferences);
         inputs.health = self.health.clone();
         inputs.vulnerabilities = self.vulnerabilities.as_ref().map_or(0, |report| report.matches.len());
-        // That one comes with its page.
-        let can = |action: &Action| *action != Action::Activity;
-        (self.findings, self.put_off) = findings::shown(&inputs, &self.dismissals, unix_now(), can);
+        (self.findings, self.put_off) = findings::shown(&inputs, &self.dismissals, unix_now(), |_| true);
     }
 
     pub fn dismiss(&mut self, finding: &Finding) {
@@ -470,12 +491,9 @@ impl State {
             Action::AdminScan => self.scan_locked(),
             Action::Growth => self.go = Some(PageId::Growth),
             Action::HealthChecks => self.go = Some(PageId::Health),
+            Action::Activity => self.go = Some(PageId::Performance),
             // Not offered here.
-            Action::Activity
-            | Action::StartApp(_)
-            | Action::UnusedApps
-            | Action::FullDiskAccess
-            | Action::RescanLocked => {}
+            Action::StartApp(_) | Action::UnusedApps | Action::FullDiskAccess | Action::RescanLocked => {}
         }
     }
 
@@ -603,6 +621,17 @@ impl State {
         self.find_what_to_do();
     }
 
+    // MARK: Apps that run
+
+    /// Whatever else is going on: it can be what slows that down.
+    pub fn ask_to_end(&mut self, group: Group, action: stop::Action) {
+        let (title, texts, confirm) = performance::question(&group, action);
+        // What isn't saved is lost for good.
+        let is_irreversible = action == stop::Action::Force;
+        let yes = Yes::End(Box::new(group), action);
+        self.question = Some(Question { title, texts, confirm, is_irreversible, is_understood: false, yes });
+    }
+
     // MARK: Other drives
 
     /// Asks the system which are connected, and looks which have an index.
@@ -676,10 +705,16 @@ impl State {
     /// The question was answered with yes.
     pub fn confirm(&mut self) {
         let Some(question) = self.question.take_if(|question| question.is_ready()) else { return };
+        if let Yes::End(group, action) = question.yes {
+            self.error = None;
+            self.ending = Some(self.read(move || performance::end(&group, action)));
+            return;
+        }
         if self.job.is_some() {
             return;
         }
         match question.yes {
+            Yes::End(..) => {}
             Yes::Clean { items, permanently } => self.clean(items, permanently),
             Yes::Send(packages) => {
                 let cancel = CancelFlag::new();
@@ -738,5 +773,17 @@ impl Job {
             self.progress.title = "Measuring the space freed".into();
             (self.progress.fraction, self.cancel) = (None, None);
         }
+    }
+}
+
+#[cfg(test)]
+impl State {
+    /// Something that says it's a scan, and never ends.
+    pub fn scan_nothing(&mut self) {
+        self.begin(Work::Scan, "Scanning", Some(CancelFlag::new()), |_| {
+            loop {
+                std::thread::park();
+            }
+        });
     }
 }

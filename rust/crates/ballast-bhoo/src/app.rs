@@ -14,6 +14,7 @@ use crate::growth::Growth;
 use crate::health::Health;
 use crate::history::History;
 use crate::home::Home;
+use crate::performance::Performance;
 use crate::state::{PageId, State, Work};
 use crate::ui::{
     self, BOLD, Button, CONTROL, GAP, HEADING, HERO, LINE, Look, MARGIN, MEDIUM, SMALL, Scroller, Space, TALL, TEXT,
@@ -30,6 +31,7 @@ const UNDERSTOOD: u64 = 5105;
 const UNDERSTOOD_LABEL: u64 = 5106;
 const QUIT: u64 = 5107;
 const WELCOME: u64 = 5108;
+const SIDE: u64 = 5109;
 
 /// A page in the sidebar.
 struct Entry {
@@ -39,18 +41,24 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 7] = [
+const PAGES: [Entry; 8] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::Growth, title: "What Grew", icon: "trending-up", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
+    Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
     Entry { id: PageId::Health, title: "Health", icon: "heart-pulse", group: "This Computer" },
 ];
 
 /// Below this the sidebar is only its icons.
 const NARROW: f32 = 760.;
+/// In the sidebar: a page, a group's name, and what's between two groups
+/// when there's no room for names.
+const ROW: f32 = 30.;
+const GROUP: f32 = 36.;
+const IN_BETWEEN: f32 = 14.;
 
 pub struct App {
     state: State,
@@ -61,9 +69,14 @@ pub struct App {
     growth: Growth,
     drives: Drives,
     history: History,
+    performance: Performance,
     health: Health,
     modal: ModalState,
     scroll: Scroller,
+    /// How far the sidebar is scrolled, in a window too low for all of it.
+    side: f32,
+    /// The open page's row has to be in sight.
+    is_row_wanted: bool,
     /// The keys go through the sidebar, and not only the focus.
     is_sidebar_walked: bool,
     /// The window was closed during a cleanup: it goes when that's done.
@@ -85,9 +98,12 @@ impl App {
             growth: Growth::default(),
             drives: Drives::default(),
             history: History::default(),
+            performance: Performance::default(),
             health: Health::default(),
             modal: ModalState::default(),
             scroll: Scroller::default(),
+            side: 0.,
+            is_row_wanted: true,
             is_sidebar_walked: false,
             is_closing: false,
         }
@@ -107,6 +123,9 @@ impl App {
             if matches!(self.page, PageId::Home | PageId::Health) {
                 self.state.keep_health_fresh();
             }
+        }
+        if self.page != PageId::Performance {
+            self.performance.rest();
         }
         let mut wants_to_close = frame.close_requested() || frame.pressed_key(Key::Shortcut('q'));
         let is_free = !self.modal.is_open() && !self.is_closing;
@@ -147,7 +166,7 @@ impl App {
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>) {
-        for (key, entry) in ['1', '2', '3', '4', '5', '6', '7'].into_iter().zip(&PAGES) {
+        for (key, entry) in ('1'..='8').zip(&PAGES) {
             if frame.pressed_key(Key::Shortcut(key)) {
                 self.go(frame, entry.id);
             }
@@ -157,11 +176,13 @@ impl App {
             frame.request_animation();
         }
         // The open page's own search.
-        if frame.pressed_key(Key::Shortcut('f')) && self.state.has_index {
+        if frame.pressed_key(Key::Shortcut('f')) {
             match self.page {
+                PageId::Performance => self.performance.find(frame),
+                _ if !self.state.has_index => {}
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
-                PageId::Home | PageId::Growth | PageId::Drives | PageId::History | PageId::Health => {}
+                _ => {}
             }
         }
     }
@@ -174,13 +195,13 @@ impl App {
     }
 
     fn go_to(&mut self, page: PageId) {
-        self.page = page;
+        (self.page, self.is_row_wanted) = (page, true);
         match page {
             PageId::Drives => self.state.look_for_drives(),
             PageId::Growth => self.growth.look_again(),
             PageId::History => self.history.look_again(),
             PageId::Home | PageId::Health => self.state.keep_health_fresh(),
-            PageId::CleanUp | PageId::Explorer => {}
+            PageId::CleanUp | PageId::Explorer | PageId::Performance => {}
         }
     }
 
@@ -189,7 +210,7 @@ impl App {
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
             PageId::Home | PageId::Explorer | PageId::Growth => false,
-            PageId::Drives | PageId::History | PageId::Health => true,
+            PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
             return self.welcome(frame, look, area);
@@ -201,6 +222,7 @@ impl App {
             PageId::Growth => self.growth.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
+            PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
             PageId::Health => self.health.show(frame, look, area, &mut self.state),
         }
     }
@@ -212,21 +234,37 @@ impl App {
         frame.paint_rect(area, 0., look.palette.sidebar);
         let mut space = Space(area);
         self.scan_status(frame, look, &mut space, is_narrow);
-        space = space.inset(8., 12.);
         self.walk(frame);
-        let mut group = "";
-        for (i, entry) in PAGES.iter().enumerate() {
-            if entry.group != group {
-                group = entry.group;
-                let line = space.top(if is_narrow { 14. } else { 36. }, 0.);
-                if !is_narrow {
-                    let text = Space(Rect { y: line.y + 12., height: LINE, ..line }).inset(12., 0.).0;
-                    ui::text(frame, text, group, TEXT, look.palette.quiet);
+        let list = space.0;
+        let most = (sidebar_height(is_narrow) - list.height).max(0.);
+        self.side = self.side.clamp(0., most);
+        if most > 0. {
+            frame.scroll_viewport(SIDE, list, &mut self.side, most);
+        }
+        frame.within(list, |frame| {
+            let all = Rect { y: list.y - self.side, height: f32::MAX, ..list };
+            let (mut space, mut group) = (Space(all).inset(8., 12.), "");
+            for (i, entry) in PAGES.iter().enumerate() {
+                if entry.group != group {
+                    group = entry.group;
+                    let line = space.top(if is_narrow { IN_BETWEEN } else { GROUP }, 0.);
+                    if !is_narrow {
+                        let text = Space(Rect { y: line.y + 12., height: LINE, ..line }).inset(12., 0.).0;
+                        ui::text(frame, text, group, TEXT, look.palette.quiet);
+                    }
+                }
+                let place = space.top(ROW - 1., 1.);
+                self.page_row(frame, look, i, place, is_narrow);
+                if entry.id == self.page && std::mem::take(&mut self.is_row_wanted) {
+                    let (over, under) = (list.y + 12. - place.y, place.y + ROW + 12. - list.y - list.height);
+                    let by = if over > 0. { -over } else { under.max(0.) };
+                    if by != 0. {
+                        self.side = (self.side + by).clamp(0., most);
+                        frame.request_animation();
+                    }
                 }
             }
-            let place = space.top(29., 1.);
-            self.page_row(frame, look, i, place, is_narrow);
-        }
+        });
     }
 
     /// Up and Down from the open page's row. Before the rows are drawn: the
@@ -540,6 +578,12 @@ impl App {
     }
 }
 
+/// Of all the pages' rows, with what's over and under them.
+fn sidebar_height(is_narrow: bool) -> f32 {
+    let groups = PAGES.windows(2).filter(|pair| pair[0].group != pair[1].group).count() as f32;
+    PAGES.len() as f32 * ROW + groups * if is_narrow { IN_BETWEEN } else { GROUP } + 24.
+}
+
 fn modal_look(look: &Look, size: [f32; 2]) -> ModalLook {
     let p = &look.palette;
     let scrim = Color(0, 0, 0, if p.is_dark { 140 } else { 90 });
@@ -583,7 +627,7 @@ mod tests {
 
     use super::*;
     use crate::history::tests::{past, still};
-    use crate::{explorer, growth, health};
+    use crate::{explorer, growth, health, performance};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -663,7 +707,10 @@ mod tests {
             // No test asks the system.
             state.health = Some(health::tests::report(0));
             let app = App { page: PageId::CleanUp, health: health::tests::still(), ..App::with(state) };
-            let mut window = Self { ui: Ui::default(), app, size, time: 1., action: FrameAction::Wait };
+            // Nobody looks, so nothing is measured.
+            let mut ui = Ui::default();
+            ui.window_in_front = false;
+            let mut window = Self { ui, app, size, time: 1., action: FrameAction::Wait };
             window.rest();
             window
         }
@@ -720,7 +767,7 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for page in ['1', '2', '3', '4', '5', '6', '7'] {
+            for page in '1'..='8' {
                 window.press(Key::Shortcut(page));
                 if page == '4' {
                     window.app.growth = growth::tests::still();
@@ -732,6 +779,9 @@ mod tests {
                     window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
                     window.rest();
                     window.click("Show Items");
+                }
+                if page == '7' {
+                    window.app.performance = performance::tests::still();
                 }
                 window.rest();
                 for node in window.ui.semantics() {
@@ -1220,7 +1270,7 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in ['1', '2', '3', '4', '5', '6', '7'] {
+        for page in '1'..='8' {
             window.press(Key::Shortcut(page));
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
@@ -1251,16 +1301,129 @@ mod tests {
         window.press(Key::Tab);
         assert_eq!(window.ui.focused(), Some(TABS));
         let here = |window: &Window| (window.app.page, window.ui.focused());
-        let others =
-            [PageId::CleanUp, PageId::Explorer, PageId::Growth, PageId::Drives, PageId::History, PageId::Health];
-        for (at, page) in others.into_iter().enumerate() {
+        let last = PAGES.len() as u64 - 1;
+        for (at, entry) in PAGES.iter().enumerate().skip(1) {
             window.press(Key::Down);
-            assert_eq!(here(&window), (page, Some(TABS + 1 + at as u64)));
+            assert_eq!(here(&window), (entry.id, Some(TABS + at as u64)));
         }
         window.press(Key::Down);
-        assert_eq!(here(&window), (PageId::Health, Some(TABS + 6)), "and no further");
-        (0..7).for_each(|_| window.press(Key::Up));
+        assert_eq!(here(&window), (PageId::Health, Some(TABS + last)), "and no further");
+        (0..=last).for_each(|_| window.press(Key::Up));
         assert_eq!(here(&window), (PageId::Home, Some(TABS)));
+    }
+
+    /// Work that goes on for as long as the window is there.
+    fn endless() -> Window {
+        let mut window = Window::new((1080., 420.));
+        window.app.state.drives = Some(other_drives());
+        window.app.state.scan_nothing();
+        window.app.page = PageId::Home;
+        window.app.is_row_wanted = true;
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn the_open_page_is_in_sight_in_a_low_window() {
+        let mut window = endless();
+        // Over the button are the work's name, its bar, and the edge.
+        let limit = window.find("Stop").unwrap().y - 60.;
+        let row = |window: &Window, name| {
+            window.find(name).filter(|row| row.height >= ROW - 1. && row.y + row.height <= limit)
+        };
+        assert!(row(&window, "Home").is_some() && row(&window, "Health").is_none(), "there isn't room for all");
+        window.press(Key::Shortcut('8'));
+        window.rest();
+        assert!(row(&window, "Health").is_some(), "{:?}", window.find("Health"));
+        window.press(Key::Shortcut('1'));
+        window.rest();
+        assert!(row(&window, "Home").is_some());
+    }
+
+    fn on_performance(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        window.app.performance = performance::tests::still();
+        window.app.page = PageId::Performance;
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn nothing_is_measured_behind_another_window_or_on_another_page() {
+        let mut window = on_performance((1080., 2600.));
+        assert!(says(&mut window, ballast_app::performance::PAUSED) && !window.app.performance.is_watching());
+        window.app.performance.watch_nothing();
+        window.ui.window_in_front = true;
+        window.draw(Input::default());
+        assert!(window.app.performance.is_watching());
+        window.press(Key::Shortcut('2'));
+        assert!(!window.app.performance.is_watching());
+    }
+
+    #[test]
+    fn an_app_is_only_ended_after_a_yes() {
+        for size in [(1080., 2600.), (480., 3400.)] {
+            let mut window = on_performance(size);
+            window.app.performance.look_for("mail");
+            window.rest();
+            assert!(says(&mut window, "1 app found"));
+            // The first is what slows it down, the second the app that was found.
+            let buttons = |window: &Window, name: &str| -> Vec<Rect> {
+                window.ui.semantics().iter().filter(|n| n.label.as_ref() == name).map(|n| n.bounds).collect()
+            };
+            let force = buttons(&window, "Force Quit…");
+            assert_eq!((force.len(), buttons(&window, "Quit…").len()), (2, 2));
+            window.click_at(force[1].x + 9., force[1].y + 9.);
+            window.rest();
+            assert_eq!(window.app.state.question.as_ref().unwrap().title, "Force Mail to quit?");
+            window.click("Force Quit");
+            window.rest();
+            assert!(window.app.state.question.is_some(), "what isn't saved is lost, so there's a box to tick");
+            window.click("Cancel");
+            window.rest();
+            let quit = buttons(&window, "Quit…");
+            window.click_at(quit[1].x + 9., quit[1].y + 9.);
+            window.rest();
+            window.click("Quit");
+            // What has that number here began at another time, so nothing is
+            // sent to it.
+            for _ in 0..200 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                window.draw(Input::default());
+                if window.app.state.error.is_some() {
+                    break;
+                }
+            }
+            let error = window.app.state.error.clone().unwrap_or_default();
+            assert!(error.contains("(PID 4000) has already ended"), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn the_past_is_shown_for_what_was_measured() {
+        let mut window = on_performance((1080., 2600.));
+        assert!(window.find("Heat").is_some() && says(&mut window, "90% at most, 45% on average"));
+        window.click("Network");
+        window.rest();
+        assert!(says(&mut window, "3.0 MB/s at most") && says(&mut window, "Down") && says(&mut window, "Up"));
+        let plot = window.ui.semantics().iter().find(|node| node.label.starts_with("Network since")).unwrap().bounds;
+        let pointer = Some([plot.x + plot.width / 2., plot.y + 20.]);
+        window.draw(Input { pointer, ..Input::default() });
+        let commands = window.draw(Input { pointer, ..Input::default() });
+        let is_there = |c: &DrawCommand| matches!(c, DrawCommand::Text { text, .. } if text.contains("3.0 MB/s down"));
+        assert!(commands.iter().any(is_there));
+    }
+
+    #[test]
+    fn load_that_lasts_leads_here_from_home() {
+        let mut window = home((1080., 1200.));
+        let mut busy = loaded();
+        busy.inputs.load.memory_is_critical = true;
+        window.app.state.take(busy);
+        window.rest();
+        window.click("Show Activity");
+        window.rest();
+        assert_eq!(window.app.page, PageId::Performance);
     }
 
     fn on_health(size: (f32, f32)) -> Window {

@@ -7,6 +7,7 @@
 
 mod app;
 mod assets;
+mod chart;
 mod cleanup;
 mod drives;
 mod explorer;
@@ -15,6 +16,7 @@ mod growth;
 mod health;
 mod history;
 mod home;
+mod performance;
 mod state;
 mod ui;
 
