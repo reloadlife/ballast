@@ -460,7 +460,8 @@ mod tests {
         assert_eq!((view.row_of(Some(99)), view.row_of(None)), (None, None));
         assert!(view.about_tile(Some(0)).starts_with("big.iso · ") && view.about_tile(None).contains("double-click"));
         view.showing = Showing::Search;
-        assert_eq!((view.count(), view.largest(), view.row(1).unwrap().note.as_str()), (2, 30, "/opt"));
+        // Windows shows it with a backslash.
+        assert_eq!((view.count(), view.largest(), view.row(1).unwrap().note), (2, 30, text::path("/opt")));
         assert_eq!(view.title(" h ").unwrap().0, "Folders matching “h”");
         view.showing = Showing::LargeFiles;
         assert_eq!((view.count(), view.row(0).unwrap().icon(), view.row(0).unwrap().when().as_str()), (1, "file", ""));

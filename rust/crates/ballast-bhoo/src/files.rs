@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// Starts a program of the system's, so never on the UI thread.
 #[cfg(windows)]
@@ -17,7 +17,10 @@ pub fn show(path: &Path) -> io::Result<()> {
 #[cfg(not(windows))]
 pub fn show(path: &Path) -> io::Result<()> {
     let run = |command: &mut Command| {
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         command.status().is_ok_and(|status| status.success())
     };
     // Every large desktop's file manager answers to this, and selects it.
