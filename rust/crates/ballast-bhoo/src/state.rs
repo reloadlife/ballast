@@ -3,19 +3,23 @@
 
 use std::sync::Arc;
 
+use ballast_app::block::Part;
 use ballast_app::cleanup::View;
 use ballast_app::consequences::Consequences;
 use ballast_app::engine::{self, CleanReport, DiskId, Loaded, Place, PutBack};
+use ballast_app::findings;
 use ballast_app::history::Returned;
+use ballast_app::home::{self, Leads};
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
 use ballast_app::text::{TRASH, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
+use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::preferences::Preferences;
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
-use ballast_core::sync::CancelFlag;
+use ballast_core::sync::{CancelFlag, unix_now};
 use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, Waker};
 
@@ -25,6 +29,7 @@ const PROGRESS: f64 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageId {
+    Home,
     CleanUp,
     Explorer,
     History,
@@ -46,6 +51,8 @@ enum News {
     Done(usize),
     Scanned(Result<Option<Loaded>>),
     Measured(Result<Loaded>),
+    /// To look through on Clean Up.
+    Found(Result<Vec<PlanItem>>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
     PutBack(Result<PutBack>, Result<Loaded>),
 }
@@ -115,10 +122,17 @@ pub struct State {
     pub returned: Returned,
     pub question: Option<Question>,
 
+    /// What Home says is worth doing, and how much of it was put off.
+    pub findings: Vec<Finding>,
+    pub put_off: usize,
+    dismissals: Dismissals,
+
     /// The page to go to next.
     pub go: Option<PageId>,
     /// Where the Explorer should open, until it has.
     pub explore: Option<Place>,
+    /// And whether with its large files.
+    pub show_large_files: bool,
     /// Up and Down belong to nothing else: a page's list can have them.
     pub are_arrows_free: bool,
 }
@@ -143,8 +157,12 @@ impl State {
             report: None,
             returned: Returned::default(),
             question: None,
+            findings: Vec::new(),
+            put_off: 0,
+            dismissals: Dismissals::default(),
             go: None,
             explore: None,
+            show_large_files: false,
             are_arrows_free: false,
         }
     }
@@ -251,6 +269,14 @@ impl State {
                 self.plan.permanently = false;
                 self.index += 1;
             }
+            News::Found(Ok(found)) if found.is_empty() => {
+                self.error = Some("There's nothing to clean there any more.".into());
+            }
+            News::Found(Ok(found)) => {
+                self.change_plan(|plan, list| plan.look_through(found, None, list));
+                self.open_clean_up(View::default());
+            }
+            News::Found(Err(error)) => self.fail(Some(error)),
             News::PutBack(put_back, loaded) => {
                 match put_back {
                     Ok(put_back) => self.returned.add(put_back),
@@ -302,6 +328,87 @@ impl State {
         self.plan.keep(&loaded.list);
         self.has_index = true;
         self.loaded = Some(Arc::new(loaded));
+        self.find_what_to_do();
+    }
+
+    /// Free space again, when the window comes back.
+    pub fn refresh_free_space(&mut self) {
+        if let (Some(loaded), None) = (&mut self.loaded, &self.job)
+            && engine::refresh_free_space(loaded)
+        {
+            self.find_what_to_do();
+        }
+    }
+
+    // MARK: What to do
+
+    fn find_what_to_do(&mut self) {
+        let Some(loaded) = &self.loaded else { return };
+        let inputs = findings::inputs(loaded, &self.preferences);
+        // The others come with their pages.
+        let can = |action: &Action| !matches!(action, Action::Growth | Action::HealthChecks | Action::Activity);
+        (self.findings, self.put_off) = findings::shown(&inputs, &self.dismissals, unix_now(), can);
+    }
+
+    pub fn dismiss(&mut self, finding: &Finding) {
+        self.changed_dismissals(Dismissals::save(finding, unix_now()));
+    }
+
+    /// Everything put off with Not Now shows again.
+    pub fn bring_back(&mut self) {
+        self.changed_dismissals(Dismissals::clear());
+    }
+
+    fn changed_dismissals(&mut self, result: Result<()>) {
+        if let Err(error) = result {
+            self.error = Some(format!("This couldn't be saved: {error}"));
+        }
+        self.dismissals = Dismissals::load();
+        self.find_what_to_do();
+    }
+
+    pub fn act(&mut self, action: &Action) {
+        match action {
+            Action::ReviewReady => {
+                self.change_plan(Plan::tick_safe);
+                self.open_clean_up(home::ready());
+            }
+            Action::ReviewWaiting => self.open_clean_up(home::waiting()),
+            Action::EmptyTrash => self.ask_to_empty_trash(),
+            Action::LargestFiles => {
+                self.show_large_files = true;
+                self.open_folder(Place::Top);
+            }
+            Action::Installers => {
+                self.begin(Work::Read, "Looking for installers", None, |_| News::Found(engine::installers()));
+            }
+            Action::AdminScan => self.scan_locked(),
+            // Not offered here.
+            Action::Growth
+            | Action::HealthChecks
+            | Action::Activity
+            | Action::StartApp(_)
+            | Action::UnusedApps
+            | Action::FullDiskAccess
+            | Action::RescanLocked => {}
+        }
+    }
+
+    pub fn open_part(&mut self, part: Part) {
+        match home::leads(part) {
+            Leads::ToFolder(place) => self.open_folder(place),
+            Leads::ToReady => self.open_clean_up(home::ready()),
+        }
+    }
+
+    fn open_folder(&mut self, place: Place) {
+        (self.explore, self.go) = (Some(place), Some(PageId::Explorer));
+    }
+
+    /// The list, and not what came of the last cleanup.
+    fn open_clean_up(&mut self, view: View) {
+        self.close_report();
+        (self.view, self.go) = (view, Some(PageId::CleanUp));
     }
 
     /// Reads the settings, which another Ballast may have changed too.
@@ -310,6 +417,7 @@ impl State {
             Ok(preferences) => (self.preferences, self.settings_error) = (preferences, None),
             Err(error) => self.settings_error = Some(error.to_string()),
         }
+        self.dismissals = Dismissals::load();
     }
 
     /// Reads the index again, without measuring anything. `live` also asks
@@ -329,6 +437,17 @@ impl State {
         self.begin(Work::Scan, "Scanning", Some(cancel), move |report| {
             let tell = |status| report.update(News::Progress(Progress::of(status, used)));
             News::Scanned(engine::scan(&DiskId::Startup, &tell, flag))
+        });
+    }
+
+    /// Measures what only an administrator can read. The system asks for the
+    /// password.
+    fn scan_locked(&mut self) {
+        let cancel = CancelFlag::new();
+        let flag = cancel.clone();
+        self.begin(Work::Scan, "Waiting for the administrator's password", Some(cancel), move |report| {
+            let tell = |status| report.update(News::Progress(Progress::of(status, None)));
+            News::Scanned(engine::scan_locked(&tell, flag).map(Some))
         });
     }
 

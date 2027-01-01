@@ -121,6 +121,10 @@ impl CleanUp {
             self.mode = mode;
             self.scroll.rewind();
         }
+        // Another page can have asked for a list without a search.
+        if self.search.text() != state.view.query {
+            self.search.set_text(&state.view.query);
+        }
         let mut actions = Vec::new();
         frame.within(area, |frame| match mode {
             Mode::Working => self.working(frame, look, area, state, &mut actions),

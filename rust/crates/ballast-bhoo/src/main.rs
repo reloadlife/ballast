@@ -11,6 +11,7 @@ mod cleanup;
 mod explorer;
 mod files;
 mod history;
+mod home;
 mod state;
 mod ui;
 

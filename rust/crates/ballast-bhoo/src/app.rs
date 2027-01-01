@@ -9,6 +9,7 @@ use bhoo::{Color, ControlOptions, Frame, Key, ModalLook, ModalState, PointerShap
 use crate::cleanup::CleanUp;
 use crate::explorer::Explorer;
 use crate::history::History;
+use crate::home::Home;
 use crate::state::{PageId, State, Work};
 use crate::ui::{
     self, BOLD, Button, CONTROL, GAP, HEADING, HERO, LINE, Look, MARGIN, MEDIUM, SMALL, Scroller, Space, TALL, TEXT,
@@ -34,7 +35,8 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 3] = [
+const PAGES: [Entry; 4] = [
+    Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
@@ -46,6 +48,7 @@ const NARROW: f32 = 760.;
 pub struct App {
     state: State,
     page: PageId,
+    home: Home,
     cleanup: CleanUp,
     explorer: Explorer,
     history: History,
@@ -66,6 +69,7 @@ impl App {
         Self {
             state,
             page: PAGES[0].id,
+            home: Home::default(),
             cleanup: CleanUp::default(),
             explorer: Explorer::default(),
             history: History::default(),
@@ -81,6 +85,9 @@ impl App {
             return refused(frame, look, window, &refusal);
         }
         self.state.listen(frame);
+        if frame.window_activated() {
+            self.state.refresh_free_space();
+        }
         let mut wants_to_close = frame.close_requested() || frame.pressed_key(Key::Shortcut('q'));
         let is_free = !self.modal.is_open() && !self.is_closing;
         frame.with_enabled(is_free, |frame| {
@@ -120,7 +127,7 @@ impl App {
     }
 
     fn keys(&mut self, frame: &mut Frame<'_>) {
-        for (key, entry) in ['1', '2', '3'].into_iter().zip(&PAGES) {
+        for (key, entry) in ['1', '2', '3', '4'].into_iter().zip(&PAGES) {
             if frame.pressed_key(Key::Shortcut(key)) {
                 self.go(frame, entry.id);
             }
@@ -134,7 +141,7 @@ impl App {
             match self.page {
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
-                PageId::History => {}
+                PageId::Home | PageId::History => {}
             }
         }
     }
@@ -157,13 +164,14 @@ impl App {
         // A cleanup can go on without an index: the Trash needs none.
         let has_own = match self.page {
             PageId::CleanUp => self.state.is_changing_files() || self.state.report.is_some(),
-            PageId::Explorer => false,
+            PageId::Home | PageId::Explorer => false,
             PageId::History => true,
         };
         if !self.state.has_index && !has_own {
             return self.welcome(frame, look, area);
         }
         match self.page {
+            PageId::Home => self.home.show(frame, look, area, &mut self.state),
             PageId::CleanUp => self.cleanup.show(frame, look, area, &mut self.state),
             PageId::Explorer => self.explorer.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
@@ -553,19 +561,23 @@ mod tests {
     use super::*;
     use crate::explorer;
     use crate::history::tests::{past, still};
+    use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Loaded, Place, PutBack};
+    use ballast_app::findings;
     use ballast_app::palette::Palette;
     use ballast_core::artifacts::ArtifactKind;
     use ballast_core::catalog::{Category, CleanAction, Found, Target};
     use ballast_core::cleaner::{Outcome, PlanItem};
-    use ballast_core::findings::Inputs;
+    use ballast_core::findings::{Action, Inputs, Pile};
     use ballast_core::history::TrashMove;
     use ballast_core::reclaim::Reclaim;
     use ballast_core::safety::Safety;
-    use ballast_core::status::Status;
+    use ballast_core::status::{Kind, Segment, Status};
     use ballast_core::suggestions::Suggestion;
     use ballast_core::system::System;
     use bhoo::{DrawCommand, Input, KeyInput, Ui};
+
+    const GB: i64 = 1_000_000_000;
 
     fn suggestion(path: &str, category: Category, bytes: i64, safety: Safety) -> Suggestion {
         let action = CleanAction::Remove;
@@ -624,7 +636,7 @@ mod tests {
         }
 
         fn with(state: State, size: (f32, f32)) -> Self {
-            let app = App::with(state);
+            let app = App { page: PageId::CleanUp, ..App::with(state) };
             let mut window = Self { ui: Ui::default(), app, size, time: 1., action: FrameAction::Wait };
             window.rest();
             window
@@ -682,9 +694,9 @@ mod tests {
             window.click("Tick All Safe");
             let row = window.ui.semantics().iter().find(|node| node.label.contains("pip,")).map(|node| node.bounds);
             assert!(row.is_some() || size.1 < 760., "{size:?}");
-            for page in ['1', '2', '3'] {
+            for page in ['1', '2', '3', '4'] {
                 window.press(Key::Shortcut(page));
-                if page == '3' {
+                if page == '4' {
                     window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
                     window.rest();
                     window.click("Show Items");
@@ -696,7 +708,7 @@ mod tests {
                     assert!(is_inside, "{} is at {b:?} in {size:?}", node.label);
                 }
             }
-            window.press(Key::Shortcut('1'));
+            window.press(Key::Shortcut('2'));
             window.click("Delete Now");
             window.click("Clean…");
             window.rest();
@@ -720,7 +732,7 @@ mod tests {
         let question = window.app.state.question.as_ref().unwrap();
         assert!(question.is_ready() && question.consequences.count == 1);
         // No key goes past it.
-        window.press(Key::Shortcut('2'));
+        window.press(Key::Shortcut('3'));
         assert!(window.app.page == PageId::CleanUp && window.app.state.question.is_some());
         // A click beside it is a no, and does nothing else.
         window.click("Untick All");
@@ -790,7 +802,7 @@ mod tests {
         window.click("Show in Explorer");
         assert_eq!(window.app.page, PageId::Explorer);
         window.app.state.explore = Some(Place::Top);
-        window.press(Key::Shortcut('1'));
+        window.press(Key::Shortcut('2'));
         assert!(window.app.state.explore.is_some(), "kept until the Explorer shows it");
 
         // By hand, something that isn't listed.
@@ -817,6 +829,121 @@ mod tests {
         assert!(window.app.state.view.query.is_empty() && window.find("All Node modules").is_some());
         window.click("Ready 3");
         assert!(window.find("old, Check first").is_none());
+    }
+
+    /// Home with a disk to draw and so many things to do, where nothing was
+    /// put off.
+    fn home(size: (f32, f32)) -> Window {
+        let mut window = Window::new(size);
+        let mut loaded = loaded();
+        let kinds = [(Kind::YourFiles, 300), (Kind::System, 90), (Kind::Applications, 60), (Kind::Caches, 40)];
+        loaded.status.segments = kinds.map(|(kind, size)| Segment { kind, bytes: size * GB }).to_vec();
+        (loaded.status.total_bytes, loaded.status.free_bytes) = (500 * GB, 10 * GB);
+        (loaded.trash, loaded.inputs.trash) = (30 * GB, 30 * GB);
+        (loaded.inputs.ready, loaded.inputs.ready_count) = (Reclaim::exactly(40 * GB), 12);
+        loaded.inputs.quit_first = Reclaim::exactly(4 * GB);
+        loaded.inputs.apps_to_quit = vec!["Firefox".into()];
+        loaded.inputs.installers = Pile { count: 4, bytes: 6 * GB };
+        window.app.state.take(loaded);
+        window.app.page = PageId::Home;
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn home_fits_and_every_finding_has_its_button() {
+        for size in [(1080., 1000.), (900., 600.), (700., 560.), (480., 420.)] {
+            let window = home(size);
+            let found = &window.app.state.findings;
+            assert!(found.len() >= 3 && window.app.state.put_off == 0, "{found:?}");
+            for finding in found {
+                let button = window.find(&findings::button(&finding.action).unwrap()).unwrap();
+                assert!(button.x >= 0. && button.x + button.width <= size.0, "{button:?} in {size:?}");
+            }
+            for node in window.ui.semantics() {
+                let b = node.bounds;
+                assert!(b.x >= 0. && b.x + b.width <= size.0 + 0.1, "{} is at {b:?} in {size:?}", node.label);
+            }
+            let has_block = window.ui.semantics().iter().any(|node| node.label.ends_with("free"));
+            assert_eq!(has_block, size.0 > 860., "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_the_disk_stands_out_on_both_sides_and_opens() {
+        let mut window = home((1080., 1000.));
+        let quads = |commands: &[DrawCommand]| {
+            let quad = |c: &DrawCommand| match c {
+                DrawCommand::Quad { points, .. } => Some(*points),
+                _ => None,
+            };
+            commands.iter().filter_map(quad).collect::<Vec<_>>()
+        };
+        let rest = quads(&window.draw(Input::default()));
+        assert!(rest.len() > 12, "a deck, and a block for every part");
+        // From the list beside it.
+        let row = window.find("Your files, 270 GB").unwrap();
+        let pointer = Some([row.x + 40., row.y + 10.]);
+        (0..3).for_each(|_| drop(window.draw(Input { pointer, ..Input::default() })));
+        let lifted = quads(&window.draw(Input { pointer, ..Input::default() }));
+        assert!(lifted.len() == rest.len() && lifted != rest);
+        // And from the block itself: its top is the last thing drawn of it.
+        let disk = window.ui.semantics().iter().find(|node| node.label.ends_with("free")).unwrap().bounds;
+        let top = rest.last().unwrap();
+        let middle = |axis: usize| top.iter().map(|point| point[axis]).sum::<f32>() / 4.;
+        let (x, y) = (middle(0), middle(1));
+        assert!(x > disk.x && x < disk.x + disk.width && y > disk.y && y < disk.y + disk.height);
+        window.click_at(x, y);
+        window.rest();
+        assert_ne!(window.app.page, PageId::Home);
+
+        window.app.page = PageId::Home;
+        window.rest();
+        window.click("Caches, 40 GB");
+        assert!(window.app.page == PageId::CleanUp && window.app.state.view.filter == Filter::Ready);
+    }
+
+    #[test]
+    fn what_to_do_leads_to_where_it_is_done() {
+        let mut window = home((1080., 1000.));
+        window.click("Review and Clean");
+        assert!(window.app.page == PageId::CleanUp && window.chosen().len() == 3, "{:?}", window.chosen());
+        assert_eq!(window.app.state.view.filter, Filter::Ready);
+
+        // What was being looked for, and the last result, are out of the way.
+        window.press(Key::Shortcut('f'));
+        window.press(Key::Character('x'));
+        window.app.page = PageId::Home;
+        window.app.state.report = Some(CleanReport { outcomes: Vec::new(), record: None, problem: None, freed: 0 });
+        window.app.state.act(&Action::ReviewWaiting);
+        window.rest();
+        assert!(window.app.page == PageId::CleanUp && window.app.state.report.is_none());
+        assert!(window.app.state.view.query.is_empty() && window.app.state.view.filter == Filter::QuitFirst);
+
+        window.app.page = PageId::Home;
+        window.rest();
+        window.click(&findings::button(&Action::EmptyTrash).unwrap());
+        window.rest();
+        assert!(window.app.state.question.is_some() && window.app.state.job.is_none());
+        window.press(Key::Escape);
+        window.rest();
+        window.app.state.act(&Action::LargestFiles);
+        assert!(window.app.state.show_large_files && window.app.state.go == Some(PageId::Explorer));
+    }
+
+    #[test]
+    fn home_says_so_when_there_is_nothing_to_do() {
+        let mut window = Window::new((1080., 760.));
+        let mut loaded = loaded();
+        (loaded.status.total_bytes, loaded.status.free_bytes) = (500 * GB, 300 * GB);
+        window.app.state.take(loaded);
+        window.press(Key::Shortcut('1'));
+        assert!(window.app.page == PageId::Home && window.app.state.findings.is_empty());
+        let commands = window.draw(Input::default());
+        let says = |text: &str| {
+            commands.iter().any(|c| matches!(c, DrawCommand::Text { text: shown, .. } if shown.as_ref() == text))
+        };
+        assert!(says("Nothing to do") && says("300 GB"));
     }
 
     #[test]
@@ -853,7 +980,7 @@ mod tests {
     #[test]
     fn the_history_lists_cleanups_and_what_was_in_them() {
         let mut window = Window::new((1080., 760.));
-        window.press(Key::Shortcut('3'));
+        window.press(Key::Shortcut('4'));
         window.app.history = still(vec![past("a", 3, (3, 2)), past("b", 1, (1, 0)), past("c", 2, (2, 1))]);
         window.rest();
         let count = |window: &Window, name: &str| {
@@ -879,7 +1006,7 @@ mod tests {
         window.app.state.ended += 1;
         assert!(!window.app.history.is_up_to_date(&window.app.state));
         window.app.state.ended -= 1;
-        window.press(Key::Shortcut('1'));
+        window.press(Key::Shortcut('2'));
         window.app.go_to(PageId::History);
         assert!(!window.app.history.is_up_to_date(&window.app.state));
     }
@@ -926,7 +1053,7 @@ mod tests {
     #[test]
     fn closing_exits_and_a_window_at_rest_asks_for_no_frames() {
         let mut window = Window::new((1080., 760.));
-        for page in ['1', '2', '3'] {
+        for page in ['1', '2', '3', '4'] {
             window.press(Key::Shortcut(page));
             // These look on threads of their own, and wait no longer.
             window.app.explorer = explorer::tests::still();
@@ -948,20 +1075,21 @@ mod tests {
     fn the_sidebar_is_one_stop_with_the_pages_up_and_down() {
         let mut window = Window::new((1080., 760.));
         window.app.explorer = explorer::tests::still();
+        window.app.page = PageId::Home;
         window.press(Key::Tab);
         assert!(window.ui.focused().is_some_and(|id| id >= TABS));
         // The scan button is drawn first; the pages are the next stop.
-        while window.ui.focused() != Some(TABS) {
-            window.press(Key::Tab);
+        window.press(Key::Tab);
+        assert_eq!(window.ui.focused(), Some(TABS));
+        let here = |window: &Window| (window.app.page, window.ui.focused());
+        for (at, page) in [PageId::CleanUp, PageId::Explorer, PageId::History].into_iter().enumerate() {
+            window.press(Key::Down);
+            assert_eq!(here(&window), (page, Some(TABS + 1 + at as u64)));
         }
         window.press(Key::Down);
-        assert_eq!((window.app.page, window.ui.focused()), (PageId::Explorer, Some(TABS + 1)));
-        window.press(Key::Down);
-        window.press(Key::Down);
-        assert_eq!((window.app.page, window.ui.focused()), (PageId::History, Some(TABS + 2)), "and no further");
-        window.press(Key::Up);
-        window.press(Key::Up);
-        assert_eq!((window.app.page, window.ui.focused()), (PageId::CleanUp, Some(TABS)));
+        assert_eq!(here(&window), (PageId::History, Some(TABS + 3)), "and no further");
+        (0..4).for_each(|_| window.press(Key::Up));
+        assert_eq!(here(&window), (PageId::Home, Some(TABS)));
     }
 
     #[test]
