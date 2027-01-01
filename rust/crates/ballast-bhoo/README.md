@@ -2,7 +2,12 @@
 
 The next app for Linux and Windows. It gets the pages of [`ballast-desktop`](../ballast-desktop) one at a time, and takes over once it has them all. Until then it isn't part of a release.
 
-It has one page so far: Explorer, with the disk map, the folders, large files, hotspots, search and the export. "Add to Clean Up" and other drives come with their own pages.
+It has two pages so far:
+
+- **Clean Up**: everything that can go, by kind, with why. Tick, confirm, and see what came back; Put Back returns what went to the Trash.
+- **Explorer**: the disk map, the folders, large files, hotspots, search, the export, and "Add to Clean Up".
+
+Around them are the sidebar, the scan with its progress, and the first start. Other drives and History come with their own pages. `Ctrl+1` and `Ctrl+2` open a page, `Ctrl+F` searches it, `Ctrl+R` scans again and `Ctrl+Q` quits.
 
 What the pages decide and say is in [`ballast-app`](../ballast-app), which both apps use. This one only draws it, with [Libbhoo](https://github.com/reloadlife/spectreos/tree/main/codes/libs/libbhoo).
 

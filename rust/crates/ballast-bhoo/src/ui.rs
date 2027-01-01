@@ -1,8 +1,12 @@
 //! What the pages draw with: Ballast's look on Libbhoo's parts.
 
+use ballast_app::cleanup::Tick;
 use ballast_app::palette::{Palette, verdict_icon};
 use ballast_core::safety::Level;
-use bhoo::{Color, Frame, ImageFit, PointerShape, Rect, Role, TextStyle, Theme};
+use bhoo::{
+    CheckState, Color, ControlOptions, FontFamily, Frame, ImageFit, Key, PointerShape, Rect, Role, ScrollbarDragState,
+    TextEditOptions, TextEditor, TextStyle, Theme,
+};
 
 use crate::assets;
 
@@ -17,7 +21,19 @@ pub const TEXT: TextStyle = TextStyle {
 };
 pub const MEDIUM: TextStyle = TextStyle { weight: 500, ..TEXT };
 pub const BOLD: TextStyle = TextStyle { weight: 600, ..TEXT };
+pub const SMALL: TextStyle = TextStyle { size: 12., ..TEXT };
+pub const HEADING: TextStyle = TextStyle { size: 18., ..BOLD };
+/// The large figures.
+pub const HERO: TextStyle = TextStyle { weight: 700, family: FontFamily::Display, ..TEXT };
 pub const LINE: f32 = 20.;
+/// Of a heading.
+pub const TALL: f32 = 26.;
+/// A page never gets wider: figures have to stay close to what they're of.
+pub const COLUMN: f32 = 960.;
+pub const MARGIN: f32 = 24.;
+/// What's clicked for a tick, and the box itself.
+pub const TICK: f32 = 28.;
+const BOX: f32 = 18.;
 /// A button, and everything in a line with one.
 pub const CONTROL: f32 = 30.;
 pub const GAP: f32 = 12.;
@@ -85,6 +101,25 @@ impl Space {
         self.0.width = (self.0.width - width - gap).max(0.);
         part
     }
+
+    /// Where a page's content goes: in the middle, and not too wide.
+    pub fn column(self) -> Self {
+        let Rect { x, width, .. } = self.0;
+        let room = (width - MARGIN * 2.).clamp(0., COLUMN);
+        Self(Rect { x: x + (width - room) / 2., width: room, ..self.0 })
+    }
+
+    /// As many lines as the text takes.
+    pub fn paragraph(&mut self, frame: &mut Frame<'_>, text: &str, style: TextStyle, color: Color, gap: f32) {
+        let height = if style.size > 16. { TALL } else { LINE };
+        let lines = frame.paragraph_lines(text, self.0.width, style).max(1) as f32;
+        let place = self.top(lines * height, gap);
+        frame.paragraph(place, text, color, style, height);
+    }
+}
+
+pub fn centered(space: Rect, width: f32) -> Rect {
+    Rect { x: space.x + (space.width - width) / 2., width, ..space }
 }
 
 pub fn icon(frame: &mut Frame<'_>, name: &str, place: Rect, size: f32, color: Color) {
@@ -115,6 +150,8 @@ pub struct Button<'a> {
     pub is_link: bool,
     /// The page's one plate.
     pub is_primary: bool,
+    /// Deletes for good.
+    pub is_destructive: bool,
     /// One of several, of which one is on.
     pub chosen: Option<bool>,
     pub is_disabled: bool,
@@ -123,7 +160,7 @@ pub struct Button<'a> {
 
 impl Button<'_> {
     fn style(&self) -> TextStyle {
-        if self.is_primary { BOLD } else { MEDIUM }
+        if self.is_primary || self.is_destructive { BOLD } else { MEDIUM }
     }
 
     pub fn width(&self, frame: &Frame<'_>) -> f32 {
@@ -138,14 +175,27 @@ impl Button<'_> {
 
     /// Whether it was clicked.
     pub fn show(&self, frame: &mut Frame<'_>, look: &Look, id: u64, bounds: Rect) -> bool {
+        self.draw(frame, look, id, bounds, true)
+    }
+
+    /// In a row of a list: the keyboard has the row, and not this.
+    pub fn in_row(&self, frame: &mut Frame<'_>, look: &Look, id: u64, bounds: Rect) -> bool {
+        self.draw(frame, look, id, bounds, false)
+    }
+
+    fn draw(&self, frame: &mut Frame<'_>, look: &Look, id: u64, bounds: Rect, tab_stop: bool) -> bool {
         let p = &look.palette;
-        let response = frame.target(id, bounds, self.label, !self.is_disabled, Role::Button);
+        let options = ControlOptions { enabled: !self.is_disabled, tab_stop, ..ControlOptions::default() };
+        let response = frame.control(id, bounds, self.label, options);
         let is_over = response.hovered && !self.is_disabled;
         let stronger = |color: Color| Color(color.0, color.1, color.2, (f32::from(color.3) * 1.7) as u8);
         let (mut background, mut ink) = match self {
             Self { chosen: Some(true), .. } => (p.ink(), p.on_ink),
             Self { chosen: Some(false), .. } => (if is_over { p.contour } else { CLEAR }, p.text),
             Self { is_primary: true, .. } => (p.accent.opacity(if is_over { 0.88 } else { 1. }), p.on_accent),
+            Self { is_destructive: true, .. } => {
+                (p.destructive.opacity(if is_over { 0.88 } else { 1. }), Color(255, 255, 255, 255))
+            }
             Self { is_icon_only: true, .. } => (if is_over { p.contour } else { CLEAR }, p.quiet),
             Self { is_link: true, .. } => (CLEAR, if is_over { p.text } else { p.quiet }),
             _ => (if is_over { stronger(p.contour) } else { p.contour }, p.text),
@@ -160,7 +210,9 @@ impl Button<'_> {
         if is_over {
             frame.set_pointer_shape(PointerShape::Hand);
         }
-        let padding = if self.is_link { 4. } else { 14. };
+        // In the middle, where there's more room than it needs.
+        let spare = ((bounds.width - self.width(frame)) / 2.).max(0.);
+        let padding = if self.is_link { 4. } else { 14. } + spare;
         let mut space = Space(bounds).inset(if self.is_icon_only { 0. } else { padding }, 0.);
         if let Some(name) = self.icon {
             let place = if self.is_icon_only { bounds } else { space.left(15., 8.) };
@@ -216,4 +268,168 @@ pub fn empty(frame: &mut Frame<'_>, look: &Look, place: Rect, name: &str, title:
     let lines = space.top(note_height, 16.);
     frame.paragraph(lines, note, p.quiet, centered, LINE);
     space.0
+}
+
+/// Buttons side by side, in as many lines as they take. Returns the clicked
+/// one's place among them.
+pub fn flow(frame: &mut Frame<'_>, look: &Look, space: &mut Space, buttons: &[(u64, Button<'_>)]) -> Option<usize> {
+    const BETWEEN: f32 = 6.;
+    let mut clicked = None;
+    let mut line = Space(space.top(CONTROL, GAP));
+    for (i, (id, button)) in buttons.iter().enumerate() {
+        let width = button.width(frame);
+        if width > line.0.width + 0.5 && i > 0 {
+            // Lines of one group are closer together than what follows.
+            space.0.y -= GAP - BETWEEN;
+            space.0.height += GAP - BETWEEN;
+            line = Space(space.top(CONTROL, GAP));
+        }
+        if button.show(frame, look, *id, line.left(width, BETWEEN)) {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// The width of buttons side by side.
+pub fn flow_width(frame: &Frame<'_>, buttons: &[(u64, Button<'_>)]) -> f32 {
+    buttons.iter().map(|(_, button)| button.width(frame) + 6.).sum::<f32>() - 6.
+}
+
+/// A box to tick, in the middle of `place`. Whether it was clicked.
+pub fn tick_box(
+    frame: &mut Frame<'_>,
+    look: &Look,
+    id: u64,
+    place: Rect,
+    label: &str,
+    tick: Tick,
+    tab_stop: bool,
+) -> bool {
+    let p = &look.palette;
+    let checked = match tick {
+        Tick::On => CheckState::Checked,
+        Tick::Some => CheckState::Mixed,
+        Tick::Off => CheckState::Unchecked,
+    };
+    let options =
+        ControlOptions { role: Role::Checkbox, checked: Some(checked), tab_stop, ..ControlOptions::default() };
+    let response = frame.control(id, place, label, options);
+    if response.hovered {
+        frame.set_pointer_shape(PointerShape::Hand);
+    }
+    let square =
+        Rect { x: place.x + (place.width - BOX) / 2., y: place.y + (place.height - BOX) / 2., width: BOX, height: BOX };
+    if tick == Tick::Off {
+        frame.paint_outline(square, 4., 1., if response.hovered { p.ink() } else { p.depth[2] });
+    } else {
+        frame.paint_rect(square, 4., p.ink());
+        icon(frame, if tick == Tick::On { "check" } else { "minus" }, square, 13., p.on_ink);
+    }
+    if frame.keyboard_focused(response) {
+        frame.paint_outline(place, 6., 2., p.depth[3]);
+    }
+    response.clicked
+}
+
+pub fn surface(frame: &mut Frame<'_>, look: &Look, place: Rect) {
+    frame.paint_rect(place, 8., look.palette.shoal);
+}
+
+pub fn hairline(frame: &mut Frame<'_>, look: &Look, place: Rect) {
+    frame.paint_rect(Rect { height: 1., ..place }, 0., look.palette.contour);
+}
+
+#[derive(Default)]
+pub struct Searched {
+    pub is_changed: bool,
+    /// Enter: on to what was found.
+    pub is_submitted: bool,
+    pub is_cleared: bool,
+}
+
+pub fn search_field(
+    frame: &mut Frame<'_>,
+    look: &Look,
+    (id, clear_id): (u64, u64),
+    place: Rect,
+    label: &str,
+    editor: &mut TextEditor,
+) -> Searched {
+    let p = &look.palette;
+    frame.paint_rect(place, 6., p.shoal);
+    let is_focused = frame.focused_id() == Some(id);
+    frame.paint_outline(place, 6., 1., if is_focused { p.depth[3] } else { p.contour });
+    let mut space = Space(place).inset(8., 6.);
+    let left = space.left(15., 8.);
+    icon(frame, "search", left, 15., p.quiet);
+    let mut is_cleared = false;
+    if !editor.is_empty() {
+        let clear = Button { label: "Clear", icon: Some("x"), is_icon_only: true, ..Button::default() };
+        is_cleared = clear.show(frame, look, clear_id, space.right(20., 4.));
+    }
+    let options = TextEditOptions { placeholder: label, style: TEXT, line_height: LINE, ..Default::default() };
+    let answer = frame.text_edit_at(id, space.0, label, editor, &options);
+    Searched { is_changed: answer.response.changed, is_submitted: answer.submitted, is_cleared }
+}
+
+/// A page that's taller than the window.
+#[derive(Default)]
+pub struct Scroller {
+    offset: f32,
+    /// Known once it was drawn.
+    height: f32,
+    bar: ScrollbarDragState,
+}
+
+impl Scroller {
+    pub fn rewind(&mut self) {
+        self.offset = 0.;
+    }
+
+    /// `build` draws from the top of the space it gets, and returns what it
+    /// left of it.
+    pub fn show(
+        &mut self,
+        frame: &mut Frame<'_>,
+        id: u64,
+        area: Rect,
+        are_arrows_free: bool,
+        build: impl FnOnce(&mut Frame<'_>, Space) -> Space,
+    ) {
+        let most = (self.height - area.height).max(0.);
+        let by = match () {
+            _ if frame.pressed_key(Key::PageDown) => area.height * 0.9,
+            _ if frame.pressed_key(Key::PageUp) => area.height * -0.9,
+            _ if are_arrows_free && frame.pressed_key(Key::Down) => 40.,
+            _ if are_arrows_free && frame.pressed_key(Key::Up) => -40.,
+            _ => 0.,
+        };
+        self.offset = (self.offset + by).clamp(0., most);
+        frame.scroll_viewport(id, area, &mut self.offset, most);
+        // More room than any page needs, to see how much it takes.
+        const ROOM: f32 = 1e6;
+        let top = area.y - self.offset;
+        let column = Space(Rect { y: top + MARGIN, height: ROOM, ..area }).column();
+        let mut height = self.height;
+        frame.within(area, |frame| height = build(frame, column).0.y - top + MARGIN);
+        if (height - self.height).abs() > 0.5 {
+            self.height = height;
+            frame.request_animation();
+        }
+        if most > 0. {
+            let track = Rect { x: area.x + area.width - 9., width: 6., ..area };
+            let moved = frame.vertical_scrollbar_painted(
+                id ^ (1 << 41),
+                track,
+                &mut self.offset,
+                area.height,
+                self.height,
+                &mut self.bar,
+            );
+            if moved.changed {
+                frame.request_animation();
+            }
+        }
+    }
 }

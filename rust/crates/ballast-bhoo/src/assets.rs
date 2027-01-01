@@ -14,9 +14,9 @@ macro_rules! icons {
 }
 
 icons! {
-    "arrow-up" "chevron-right" "circle-alert" "circle-check" "circle-pause" "copy" "download" "external-link" "file"
-    "flame" "folder" "folder-open" "folder-tree" "layout-grid" "lock" "refresh-cw" "search" "triangle-alert"
-    "x"
+    "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "circle-pause" "copy"
+    "download" "external-link" "file" "flame" "folder" "folder-open" "folder-tree" "info" "layout-grid" "lock" "minus"
+    "plus" "refresh-cw" "search" "sparkles" "triangle-alert" "undo-2" "x"
 }
 
 thread_local! {
@@ -49,6 +49,9 @@ pub fn fonts() -> Option<AppFonts> {
         bold: Some(include_bytes!("../../ballast-desktop/assets/fonts/Inter-SemiBold.otf")),
     })
 }
+
+/// For large figures, on both.
+pub const DISPLAY: &[u8] = include_bytes!("../../ballast-desktop/assets/fonts/BarlowCondensed-Bold.ttf");
 
 #[cfg(test)]
 mod tests {
