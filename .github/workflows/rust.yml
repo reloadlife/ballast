@@ -117,7 +117,7 @@ jobs:
           curl --fail --silent --show-error --location --retry 5 --output "$zip" \
             "https://github.com/electron/electron/releases/download/v$ELECTRON/electron-v$ELECTRON-win32-x64.zip"
           echo "$SHA256 *$zip" | sha256sum --check
-          unzip -q -j "$zip" libEGL.dll libGLESv2.dll -d target/debug
+          7z e -y "$zip" -otarget/debug libEGL.dll libGLESv2.dll
           timeout 60 target/debug/ballast-bhoo.exe --check
 
   parity:
