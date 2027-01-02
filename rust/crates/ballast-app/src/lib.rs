@@ -27,6 +27,7 @@ pub mod performance;
 pub mod phone;
 pub mod plan;
 pub mod progress;
+pub mod projects;
 pub mod report;
 pub mod saved;
 pub mod scale;

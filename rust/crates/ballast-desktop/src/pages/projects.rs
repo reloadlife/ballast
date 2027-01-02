@@ -3,17 +3,17 @@
 
 use std::collections::HashMap;
 
-use ballast_core::projects::{self, Project, Sort};
-use ballast_core::{dates, format};
+use ballast_core::format;
+use ballast_core::projects::{Project, Sort};
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, FontWeight, IntoElement, ListAlignment, ListState, ParentElement,
     Render, Styled, Task, Window, div, list, prelude::*, px,
 };
 
 use super::{Page, cleanup};
-use crate::logic::cleanup::View;
 use crate::logic::engine::{DiskId, Place};
-use crate::logic::text::{self, plural};
+use crate::logic::projects as words;
+use crate::logic::text;
 use crate::logic::tools::{self, Tree};
 use crate::state::{Ballast, Event, Question, Work, read};
 use crate::ui::input::{Field, FieldEvent};
@@ -29,9 +29,6 @@ pub const PAGE: Page = Page {
     badge: |_| 0,
     open: |model, _, cx| AnyView::from(cx.new(|cx| Projects::new(model, cx))),
 };
-
-const SORTS: [(Sort, &str); 3] =
-    [(Sort::Reclaim, "Biggest Builds"), (Sort::Changed, "Longest Unused"), (Sort::Name, "Name")];
 
 /// A repository's worktrees, once someone asked.
 enum Trees {
@@ -56,7 +53,7 @@ struct Projects {
 
 impl Projects {
     fn new(model: Entity<Ballast>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| Field::new("Filter projects", Some("search"), cx));
+        let search = cx.new(|cx| Field::new(words::FILTER, Some("search"), cx));
         cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, FieldEvent::Changed) {
                 this.arrange(cx);
@@ -96,10 +93,8 @@ impl Projects {
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().trim().to_lowercase();
         if let Some(all) = &mut self.all {
-            projects::sort(all, self.sort);
-            self.shown = (0..all.len()).filter(|i| all[*i].path.to_lowercase().contains(&query)).collect();
+            self.shown = words::arrange(all, self.sort, self.search.read(cx).text());
         }
         self.rows.reset(self.shown.len());
         cx.notify();
@@ -129,23 +124,18 @@ impl Projects {
 
     fn ask_to_remove(&mut self, tree: &Tree, repository: &str, cx: &mut Context<Self>) {
         let (tree, repository, this) = (tree.clone(), repository.to_owned(), cx.weak_entity());
-        let mut lines = vec![
-            format!("Git deletes the folder {}. It doesn't go to the Trash.", text::path(&tree.tree.path)),
-            "Nothing in it is changed, untracked or ignored, besides build output. Its branch and commits stay in the repository."
-                .into(),
-        ];
-        lines.extend(tree.unpushed.clone());
+        let (title, text, confirm) = words::question(&tree);
         let question = Question {
-            title: format!("Remove the worktree {}?", tree.tree.label()),
-            text: lines,
-            confirm: "Remove Worktree".into(),
+            title,
+            text,
+            confirm,
             is_irreversible: true,
             typed: None,
             action: Box::new(move |model, cx| {
                 let (path, at) = (repository.clone(), tree.tree.clone());
                 model.begin(
                     Work::Change,
-                    "Removing a worktree",
+                    words::REMOVING,
                     None,
                     cx,
                     move |_| tools::remove_worktree(&at, &path),
@@ -170,11 +160,7 @@ impl Projects {
         };
         let path = project.path.clone();
         let id = |what: &str| gpui::ElementId::Name(format!("{what}:{path}").into());
-        let changed = project.changed.and_then(text::known);
-        let changed = changed.map_or("last change not known".to_owned(), |c| format!("changed {}", dates::ago(c)));
-        let has_builds = !project.folders.is_empty();
-        let kinds = plural(project.folders.len(), "build folder");
-        let note = if has_builds { format!("{kinds} · {changed}") } else { changed };
+        let (has_builds, note) = (!project.folders.is_empty(), words::note(project));
         let is_open = self.trees.contains_key(&path);
         let (explored, filtered, opened) = (path.clone(), path.clone(), path.clone());
         let explore = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -184,7 +170,7 @@ impl Projects {
         // Clean Up lists the same folders, with what may go and why.
         let builds = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
             this.model.update(cx, |model, cx| {
-                model.view = View { query: format!("{filtered}/"), ..View::default() };
+                model.view = words::builds(&filtered);
                 cx.emit(Event::Go(cleanup::PAGE.id));
                 cx.notify();
             });
@@ -196,26 +182,24 @@ impl Projects {
             .gap_2()
             .when(project.worktrees > 0, |this| {
                 this.child(
-                    Button::new(id("trees"), plural(project.worktrees, "worktree"))
+                    Button::new(id("trees"), words::worktrees(project))
                         .icon(if is_open { "chevron-down" } else { "chevron-right" })
                         .on_click(cx.listener(move |this, _, _, cx| this.show_trees(at, opened.clone(), cx))),
                 )
             })
             .when(has_builds, |this| {
-                this.child(
-                    Button::new(id("builds"), "Clean…").hint("Shows its build folders in Clean Up").on_click(builds),
-                )
+                this.child(Button::new(id("builds"), words::CLEAN).hint(words::CLEAN_HINT).on_click(builds))
             })
             .child(Button::new(id("explore"), "Show in Explorer").icon_only("folder-tree").on_click(explore));
         let is_last = at + 1 == self.shown.len();
-        let size = if has_builds { project.reclaim().phrase() } else { None };
+        let size = words::size(project);
         let line = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_3()
             .py_2()
-            .child(icon(if project.is_repository { "git-branch" } else { "folder" }, 18., t.depth[3]))
+            .child(icon(words::icon(project), 18., t.depth[3]))
             .child(
                 div()
                     .flex_1()
@@ -245,14 +229,13 @@ impl Projects {
         let is_busy = self.model.read(cx).job.is_some();
         let area = div().pl_8().pb_3().flex().flex_col().gap_2();
         let list = match trees {
-            Trees::Reading => return area.child(quiet("Asking Git…", cx)),
+            Trees::Reading => return area.child(quiet(words::ASKING, cx)),
             Trees::Problem(problem) => return area.child(quiet(problem.clone(), cx)),
             Trees::Known(list) => list,
         };
         area.children(list.iter().map(|tree| {
             let size = tree.bytes.map(format::bytes);
-            let reason =
-                tree.blocked.clone().unwrap_or_else(|| "Nothing in it would be lost. Its branch stays.".into());
+            let reason = words::verdict(tree).to_owned();
             let mark = if tree.blocked.is_some() { ("lock", t.blocked) } else { ("circle-check", t.safe) };
             let (clicked, repository) = (tree.clone(), repository.to_owned());
             div()
@@ -271,7 +254,7 @@ impl Projects {
                 )
                 .children(size.map(|s| tabular(div().flex_none().font_weight(FontWeight::MEDIUM).child(s))))
                 .child(
-                    Button::new(gpui::ElementId::Name(format!("remove:{}", tree.tree.path).into()), "Remove…")
+                    Button::new(gpui::ElementId::Name(format!("remove:{}", tree.tree.path).into()), words::REMOVE)
                         .disabled(tree.blocked.is_some() || is_busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.ask_to_remove(&clicked, &repository, cx))),
                 )
@@ -280,21 +263,18 @@ impl Projects {
 
     fn nothing(&self, cx: &App) -> impl IntoElement + use<> {
         let Some(all) = &self.all else {
-            let text = self.error.clone().unwrap_or_else(|| "Looking for projects…".into());
+            let text = self.error.clone().unwrap_or_else(|| words::READING.into());
             return surface(cx).p_4().child(quiet(text, cx));
         };
-        surface(cx).child(if all.is_empty() {
-            ui::empty("git-branch", "No projects found", "Repositories and build folders are listed here.", None, cx)
-        } else {
-            ui::empty("search", "No project matches", "Try part of its name or its folder.", None, cx)
-        })
+        let (icon, title, note) = words::nothing(!all.is_empty());
+        surface(cx).child(ui::empty(icon, title, note, None, cx))
     }
 }
 
 impl Render for Projects {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_wide = window.viewport_size().width > px(900.);
-        let sorts = SORTS.map(|(sort, title)| {
+        let sorts = words::SORTS.map(|(sort, title)| {
             Button::new(title, title).chosen(self.sort == sort).on_click(cx.listener(move |this, _, _, cx| {
                 this.sort = sort;
                 this.arrange(cx);
@@ -304,10 +284,7 @@ impl Render for Projects {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().child(ui::heading("Projects")).child(quiet(
-                "Builds, dependencies and caches come back with the next build. Extra worktrees are whole checkouts.",
-                cx,
-            )))
+            .child(div().child(ui::heading("Projects")).child(quiet(words::NOTE, cx)))
             .child(
                 div()
                     .flex()

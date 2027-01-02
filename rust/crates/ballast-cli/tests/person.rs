@@ -206,8 +206,6 @@ fn an_app_goes_with_its_data_only_when_someone_says_so() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_uninstalled_flatpak_leaves_its_data_to_a_second_question() {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = Home::new();
     let id = "dev.mamad.BallastMadeUp";
     let data = home.write(&format!(".var/app/{id}/config/settings"), b"x");
@@ -225,8 +223,7 @@ uninstall*) printf ' 1.\t   \t{id}\tstable\tr\nProceed? [Y/n]: n\n'; exit 1;;
 esac
 "#
     );
-    let tool = home.write("bin/flatpak", script.as_bytes());
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    phone::stand_in::script(Path::new(&home.path).join("bin/flatpak"), &script);
     let there = || (Path::new(&format!("{}/{app}", home.path)).exists(), Path::new(&data).exists());
     let answer = |line: &[&str], answers: &str| {
         let mut command = home.command(line);

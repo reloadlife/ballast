@@ -224,9 +224,10 @@ fn wrapper(folder: &str, program: &str) -> String {
     let text = format!(
         "#!/bin/sh\nBALLAST_DATA_DIR='{folder}' '{program}' \"$@\" >'{folder}/said' 2>&1\necho $? >'{folder}/code'\n"
     );
-    std::fs::write(at("run"), text).unwrap();
     #[cfg(unix)]
-    std::fs::set_permissions(at("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    crate::stand_in::script(at("run"), &text);
+    #[cfg(not(unix))]
+    let _ = text;
     at("run")
 }
 

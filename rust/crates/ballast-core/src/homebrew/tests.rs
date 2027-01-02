@@ -311,16 +311,14 @@ fn reads_services() {
 #[cfg(unix)]
 #[test]
 fn asks_brew_only_what_it_must() {
-    use std::os::unix::fs::PermissionsExt;
     let prefix = Prefix::new();
-    prefix.write(
-        "bin/brew",
+    let executable = join(&prefix.path, "bin/brew");
+    crate::stand_in::script(
+        &executable,
         "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/ran\"\ncase \"$1\" in\n\
          outdated) echo '{\"formulae\":[{\"name\":\"node\",\"current_version\":\"22\"}],\"casks\":[]}';;\n\
          services) echo '[]';;\n*) echo 'Error: sudo' >&2; exit 1;;\nesac\n",
     );
-    let executable = join(&prefix.path, "bin/brew");
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let brew = Homebrew { executable, prefix: prefix.path.clone(), cancel: CancelFlag::new() };
     let node = package("node", Kind::Formula, &prefix.path).unwrap();
     assert!(brew.services().unwrap().is_empty());
