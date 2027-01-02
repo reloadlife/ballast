@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ballast_app::cleanup::Tick;
 use ballast_app::palette::{Palette, verdict_icon};
+use ballast_app::progress::Progress;
 use ballast_core::health::State;
 use ballast_core::safety::Level;
 use bhoo::{
@@ -386,6 +387,46 @@ pub fn tick_box(
         frame.paint_outline(place, 6., 2., p.depth[3]);
     }
     response.clicked
+}
+
+/// A line to be run in a terminal, and a button that copies it.
+pub fn command(frame: &mut Frame<'_>, look: &Look, space: &mut Space, id: u64, line: &str) -> bool {
+    let height = command_height(frame, space.0.width, line);
+    let mut space = Space(space.top(height, 0.));
+    let copy = Button { label: "Copy the Command", icon: Some("copy"), is_icon_only: true, ..Button::default() };
+    let is_clicked = copy.show(frame, look, id, Rect { height: CONTROL, ..space.right(CONTROL, 4.) });
+    space.top(if height > CONTROL { 0. } else { (CONTROL - LINE) / 2. }, 0.);
+    frame.paragraph(space.0, line, look.palette.text, MEDIUM, LINE);
+    is_clicked
+}
+
+pub fn command_height(frame: &Frame<'_>, width: f32, line: &str) -> f32 {
+    (frame.paragraph_lines(line, width - CONTROL - 4., MEDIUM).max(1) as f32 * LINE).max(CONTROL)
+}
+
+/// What's being done, how far it is, and a button to stop it. Whether that
+/// was clicked.
+pub fn working(
+    frame: &mut Frame<'_>,
+    look: &Look,
+    space: &mut Space,
+    id: u64,
+    progress: &Progress,
+    is_stopping: bool,
+) -> bool {
+    let p = &look.palette;
+    let place = space.top(GAP * 2. + TALL + GAP + 4. + GAP + LINE + GAP + CONTROL, 0.);
+    surface(frame, look, place);
+    let mut inner = Space(place).inset(16., GAP);
+    let line = inner.top(TALL, GAP);
+    text(frame, line, &progress.title, HEADING, p.text);
+    let bar = inner.top(4., GAP);
+    self::progress(frame, look, bar, progress.fraction);
+    let line = inner.top(LINE, GAP);
+    text(frame, line, &progress.detail, TEXT, p.quiet);
+    let label = if is_stopping { "Stopping…" } else { "Stop" };
+    let stop = Button { label, is_disabled: is_stopping, ..Button::default() };
+    flow(frame, look, &mut inner, &[(id, stop)]).is_some()
 }
 
 pub fn surface(frame: &mut Frame<'_>, look: &Look, place: Rect) {

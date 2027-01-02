@@ -21,6 +21,7 @@ use crate::history::History;
 use crate::home::Home;
 use crate::media::Media;
 use crate::performance::Performance;
+use crate::snapshots::Page as SnapshotsPage;
 use crate::state::{PageId, Question, State, Work};
 use crate::system_data::SystemData;
 use crate::ui::{
@@ -50,7 +51,7 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 12] = [
+const PAGES: [Entry; 13] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
@@ -59,6 +60,7 @@ const PAGES: [Entry; 12] = [
     Entry { id: PageId::Apps, title: "Unused Apps", icon: "app-window", group: "Storage" },
     Entry { id: PageId::Media, title: "Media", icon: "music", group: "Storage" },
     Entry { id: PageId::SystemData, title: "System Data", icon: "layers", group: "Storage" },
+    Entry { id: PageId::Snapshots, title: "Snapshots", icon: "camera", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
@@ -85,6 +87,7 @@ pub struct App {
     duplicates: Duplicates,
     apps: Apps,
     system_data: SystemData,
+    snapshots: SnapshotsPage,
     media: Media,
     drives: Drives,
     history: History,
@@ -122,6 +125,7 @@ impl App {
             duplicates: Duplicates::default(),
             apps: Apps::default(),
             system_data: SystemData::default(),
+            snapshots: SnapshotsPage::default(),
             media: Media::default(),
             drives: Drives::default(),
             history: History::default(),
@@ -229,6 +233,7 @@ impl App {
         match page {
             PageId::Drives => self.state.look_for_drives(),
             PageId::Apps if self.state.apps.is_none() => self.state.look_for_apps(),
+            PageId::Snapshots if self.state.snapshots.is_none() => self.state.look_for_snapshots(),
             PageId::Growth => self.growth.look_again(),
             PageId::Media => self.media.look_again(),
             PageId::History => self.history.look_again(),
@@ -238,6 +243,7 @@ impl App {
             | PageId::Duplicates
             | PageId::Apps
             | PageId::SystemData
+            | PageId::Snapshots
             | PageId::Performance => {}
         }
     }
@@ -252,7 +258,12 @@ impl App {
             | PageId::Duplicates
             | PageId::Media
             | PageId::SystemData => false,
-            PageId::Apps | PageId::Drives | PageId::History | PageId::Performance | PageId::Health => true,
+            PageId::Apps
+            | PageId::Snapshots
+            | PageId::Drives
+            | PageId::History
+            | PageId::Performance
+            | PageId::Health => true,
         };
         if !self.state.has_index && !has_own {
             return self.welcome(frame, look, area);
@@ -266,6 +277,7 @@ impl App {
             PageId::Apps => self.apps.show(frame, look, area, &mut self.state),
             PageId::Media => self.media.show(frame, look, area, &mut self.state),
             PageId::SystemData => self.system_data.show(frame, look, area, &mut self.state),
+            PageId::Snapshots => self.snapshots.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
@@ -750,7 +762,7 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{apps, duplicates, explorer, growth, health, media, performance, system_data};
+    use crate::{apps, duplicates, explorer, growth, health, media, performance, snapshots, system_data};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -832,6 +844,7 @@ mod tests {
             // No test asks the system.
             state.health = Some(health::tests::report(0));
             state.apps = Some(Arc::new(apps::tests::listing(40)));
+            state.snapshots = Some(snapshots::tests::found(40));
             let app = App { page: PageId::CleanUp, health: health::tests::still(), ..App::with(state) };
             // Nobody looks, so nothing is measured.
             let mut ui = Ui::default();
@@ -1303,6 +1316,110 @@ mod tests {
             let mut window = on_media(size, media::tests::empty());
             assert!(says(&mut window, "Nothing big here") && window.find("Clean…").is_none());
         }
+    }
+
+    fn on_snapshots(size: (f32, f32), count: usize) -> Window {
+        let mut window = Window::new(size);
+        window.app.state.snapshots = Some(snapshots::tests::found(count));
+        window.app.go_to(PageId::Snapshots);
+        window.rest();
+        window
+    }
+
+    fn thinning(window: &Window) -> Vec<String> {
+        let steps = &window.app.state.snapshots.as_ref().unwrap().steps;
+        steps.iter().flat_map(|step| &step.snapshots).map(|snapshot| snapshot.id.clone()).collect()
+    }
+
+    fn snapshot_boxes(window: &Window) -> Vec<Rect> {
+        let is_one = |label: &str| label.starts_with("/: before update");
+        window.ui.semantics().iter().filter(|node| is_one(&node.label)).map(|node| node.bounds).collect()
+    }
+
+    #[test]
+    fn snapshots_are_ticked_in_whole_pairs_and_the_newest_stays() {
+        for size in [(1080., 900.), (700., 900.), (480., 900.)] {
+            let mut window = on_snapshots(size, 5);
+            assert!(says(&mut window, "5 snapshots") && says(&mut window, "at least 3 GB"), "{size:?}");
+            assert!(says(&mut window, "Nothing ticked") && says(&mut window, "sudo zfs list -t snapshot"));
+            let boxes = snapshot_boxes(&window);
+            assert_eq!(boxes.len(), 4, "the newest has none: {size:?}");
+            window.click_at(boxes[1].x + 14., boxes[1].y + 14.);
+            assert_eq!(thinning(&window), ["snapper:root:1", "snapper:root:2"]);
+            window.click("Untick All");
+            assert!(thinning(&window).is_empty());
+            // Each click takes one step more, and never what stays.
+            for count in [1, 3, 4, 4] {
+                window.click("Tick the Oldest");
+                assert_eq!(thinning(&window).len(), count);
+            }
+        }
+    }
+
+    #[test]
+    fn snapshots_go_only_when_the_words_are_typed() {
+        let mut window = on_snapshots((1080., 900.), 5);
+        window.click("Tick the Oldest");
+        snapshots::tests::for_an_administrator(window.app.state.snapshots.as_mut().unwrap());
+        window.rest();
+        window.click("Remove…");
+        window.rest();
+        assert!(says(&mut window, "Remove 1 snapshot?") && says(&mut window, "gone for good"));
+        assert!(!window.app.state.question.as_ref().unwrap().is_ready());
+        window.click("Cancel");
+        window.rest();
+        assert!(window.app.state.question.is_none() && window.app.state.job.is_none());
+
+        // Who may not remove them gets the command, and no button.
+        snapshots::tests::for_anyone_else(window.app.state.snapshots.as_mut().unwrap());
+        window.rest();
+        assert!(window.find("Remove…").is_none() && says(&mut window, "snapshots remove snapper:root:0"));
+    }
+
+    #[test]
+    fn the_keys_go_through_the_snapshots() {
+        let mut window = on_snapshots((1080., 600.), 300);
+        for key in [Key::Down, Key::Space, Key::Down, Key::Space] {
+            window.press(key);
+        }
+        assert_eq!(thinning(&window).len(), 3);
+        window.press(Key::End);
+        window.press(Key::Space);
+        assert_eq!(thinning(&window).len(), 3, "the newest stays");
+        assert!(says(&mut window, "Stays.") && !says(&mut window, "All snapshots of"));
+        window.press(Key::Home);
+        window.rest();
+        assert!(says(&mut window, "All snapshots of"), "what's above the first one shows again");
+    }
+
+    #[test]
+    fn without_snapshots_it_says_what_was_looked_for() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = on_snapshots(size, 0);
+            // Nothing to tick, but something that couldn't be looked at.
+            assert!(says(&mut window, "zfs-auto-snapshot: Only an"), "{size:?}");
+            assert!(window.find("Remove…").is_none() && window.find("Tick the Oldest").is_none());
+            window.app.state.snapshots = Some(snapshots::tests::none());
+            window.rest();
+            assert!(says(&mut window, "There are no snapshots") && window.find("Tick the Oldest").is_none());
+        }
+    }
+
+    #[test]
+    fn after_removing_snapshots_the_tools_are_asked_again() {
+        let mut window = on_snapshots((1080., 760.), 5);
+        let removed = |problem: Option<&str>| ballast_core::snapshots::Removed {
+            gone: vec!["snapper:root:0".into()],
+            left: Vec::new(),
+            problem: problem.map(str::to_owned),
+            freed: 0,
+        };
+        window.app.state.thinned(Ok(removed(None)));
+        window.rest();
+        assert!(window.app.state.notice.as_ref().unwrap().starts_with("Removed 1 snapshot"));
+        assert!(window.app.state.snapshots.is_none() && says(&mut window, ballast_app::snapshots::LOOKING));
+        window.app.state.thinned(Ok(removed(Some("It's in use."))));
+        assert!(window.app.state.error.as_ref().unwrap().ends_with("It's in use."));
     }
 
     fn on_system_data(size: (f32, f32)) -> Window {

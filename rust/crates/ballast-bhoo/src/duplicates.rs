@@ -120,22 +120,9 @@ impl Duplicates {
     }
 
     fn working(&mut self, frame: &mut Frame<'_>, look: &Look, area: Rect, state: &State, actions: &mut Vec<Action>) {
-        let p = &look.palette;
         let Some(job) = &state.job else { return };
         self.scroll.show(frame, WORKING, area, state.are_arrows_free, |frame, mut space| {
-            let surface = space.top(INSET * 2. + TALL + GAP + 4. + GAP + LINE + GAP + CONTROL, 0.);
-            ui::surface(frame, look, surface);
-            let mut inner = Space(surface).inset(INSET + 4., INSET);
-            let line = inner.top(TALL, GAP);
-            ui::text(frame, line, COMPARING, HEADING, p.text);
-            let bar = inner.top(4., GAP);
-            ui::progress(frame, look, bar, job.progress.fraction);
-            let line = inner.top(LINE, GAP);
-            ui::text(frame, line, &job.progress.detail, TEXT, p.quiet);
-            let is_disabled = job.is_stopping();
-            let label = if is_disabled { "Stopping…" } else { "Stop" };
-            let stop = Button { label, is_disabled, ..Button::default() };
-            if ui::flow(frame, look, &mut inner, &[(STOP, stop)]).is_some() {
+            if ui::working(frame, look, &mut space, STOP, &job.progress, job.is_stopping()) {
                 actions.push(Action::Stop);
             }
             space
