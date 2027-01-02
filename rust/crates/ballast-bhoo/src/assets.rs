@@ -16,7 +16,7 @@ macro_rules! icons {
 icons! {
     "activity" "arrow-up" "check" "chevron-down" "chevron-right" "circle" "circle-alert" "circle-check" "app-window" "camera" "circle-pause" "copy" "copy-check"
     "download" "external-link" "fan" "file" "flame" "folder" "folder-open" "folder-tree" "hard-drive" "heart-pulse" "history" "house" "info" "layers" "layout-grid" "lock" "minus" "music"
-    "plus" "refresh-cw" "search" "shield" "sparkles" "terminal" "thermometer" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb" "x"
+    "plus" "refresh-cw" "search" "shield" "smartphone" "sparkles" "terminal" "thermometer" "trash-2" "trending-up" "triangle-alert" "undo-2" "usb" "x"
 }
 
 thread_local! {

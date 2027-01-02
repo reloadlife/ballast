@@ -2,7 +2,7 @@
 
 The next app for Linux and Windows. It gets the pages of [`ballast-desktop`](../ballast-desktop) one at a time, and takes over once it has them all. Until then it isn't part of a release.
 
-It has thirteen pages so far:
+It has fourteen pages so far:
 
 - **Home**: what's free, what fills the disk, as a block you can look around, and what's worth doing about it. What another page would settle joins the list with that page.
 - **Clean Up**: everything that can go, by kind, with why. Tick, confirm, and see what came back; Put Back returns what went to the Trash.
@@ -14,6 +14,7 @@ It has thirteen pages so far:
 - **System Data**: what's outside the home folder and the apps, with what cleans each part, and deleted files that programs still have open.
 - **Snapshots**: what Snapper, Timeshift, ZFS, Btrfs and Windows keep, what it takes, and removing some through the tool that made them. Where only an administrator may, it gives the command.
 - **Drives**: each other drive with its space and its last scan. Scan it, look around it in the Explorer, find its build folders to clean, or forget it. It shows what can't be scanned, and why.
+- **Phone**: photos and videos on a phone or camera connected by cable. Copy them to a folder, and delete them from the phone only after the word was typed. It's looked for when the page opens, and let go when it's left.
 - **History**: the last cleanups, what was in them, and Put Back for as long as it's in the Trash.
 - **Performance**: how busy the computer is, what slows it down, and every app with its helpers, which can be quit from there. Under it, the last week's readings and the temperatures. It measures every two seconds while the page is open and the window is in front, and nothing otherwise. Holding a fan at a speed stays with the `ballast` command.
 - **Health**: what the system says about its drives, encryption, firewall and updates, and known vulnerabilities in installed packages. Those are looked up online only after a yes, each time. Home shows what needs attention.

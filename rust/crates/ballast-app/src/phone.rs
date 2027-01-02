@@ -13,6 +13,25 @@ use ballast_core::{Error, Result, dates, format, paths, platform};
 use super::cleanup::Tick;
 use super::text::{self, plural};
 
+pub const NOTE: &str =
+    "Photos and videos on a phone or camera connected by cable. It's let go when you leave this page.";
+pub const LOOKING: &str = "Looking for a phone…";
+pub const NONE: &str = "No phone is connected";
+pub const NONE_NOTE: &str = "Connect a phone or camera by cable and unlock it. An Android phone shows once its USB mode is File transfer or PTP.";
+pub const LIST: &str = "List Photos and Videos";
+pub const LIST_NOTE: &str = "Unlock it first. A full phone can take minutes. Nothing on it changes.";
+pub const EMPTY: &str = "There are no photos or videos on it.";
+pub const ICLOUD: &str = "It uses iCloud Photos: what's deleted here goes everywhere.";
+pub const FOLDER: &str = "Folder to copy to";
+pub const NO_DIALOG: &str = "This desktop has no folder dialog. Type or paste the folder instead.";
+pub const MOVE: &str = "Copy, Then Delete…";
+pub const MOVE_HINT: &str = "Deletes each one from the phone once its copy is complete";
+/// Typed out before anything is deleted.
+pub const WORD: &str = "delete";
+/// Why a yes did nothing.
+pub const NOT_LISTED: &str = "Nothing was changed: the phone has to be listed again first.";
+pub const BUSY: &str = "Nothing was changed: something else is under way. Try again when it's done.";
+
 type Task<D> = Box<dyn FnOnce(&mut Vec<D>) + Send>;
 
 /// Phones stay on the thread they were found on, so they have one of their
@@ -129,6 +148,35 @@ pub enum Errand {
     Copy(String),
     CopyThenDelete(String),
     Delete,
+}
+
+impl Errand {
+    /// What's being done, while it is.
+    pub fn title(&self, phone: &Phone) -> String {
+        let what = if *self == Self::Delete { "Deleting" } else { "Copying" };
+        format!("{what} from {}", phone.name)
+    }
+
+    /// What's asked before anything is deleted, what it means, and what the
+    /// button that says yes is called. Copying only adds files: None.
+    pub fn question(&self, items: &[Item], phone: &Phone) -> Option<(String, Vec<String>, String)> {
+        let (all, name) = (described(items.len(), items.iter().map(|i| i.bytes).sum()), &phone.name);
+        let (title, how, confirm) = match self {
+            Self::Copy(_) => return None,
+            Self::CopyThenDelete(folder) => (
+                format!("Copy {all} to {}, then delete them from {name}?", text::path(folder)),
+                "Each one is deleted from the phone for good once its copy is complete.",
+                "Copy and Delete",
+            ),
+            Self::Delete => (
+                format!("Delete {all} from {name}?"),
+                "They're deleted from the phone for good. Nothing is copied first.",
+                "Delete from Phone",
+            ),
+        };
+        let lasting = "They don't go to the Trash and aren't in Ballast's History, so nothing can put them back.";
+        Some((title, vec![how.into(), lasting.into()], confirm.into()))
+    }
 }
 
 /// How an errand went.
@@ -294,14 +342,37 @@ impl Photos {
     }
 }
 
+/// Everything that would be deleted, for the question.
+pub fn listed(items: &[Item]) -> Vec<[String; 2]> {
+    items.iter().map(|item| [plain(&item.name), facts(item)]).collect()
+}
+
+/// What's ticked.
+pub fn summary((count, bytes): (usize, i64)) -> String {
+    if count == 0 { "Nothing ticked".into() } else { described(count, bytes) }
+}
+
+pub fn reading(phone: &Phone) -> String {
+    format!("Reading {}", phone.name)
+}
+
+/// The folder that was typed. None for one that depends on where a program
+/// was started: nobody could say what that is.
+pub fn folder(typed: &str) -> Option<String> {
+    Some(text::typed_folder(typed)).filter(|folder| std::path::Path::new(folder).is_absolute())
+}
+
+pub fn day(item: &Item) -> String {
+    item.date.map_or("no date".into(), dates::day)
+}
+
 pub fn described(count: usize, bytes: i64) -> String {
     format!("{} ({})", plural(count, "item"), format::bytes(bytes))
 }
 
 /// "12 MB · Dec 3, 2026"
 pub fn facts(item: &Item) -> String {
-    let day = item.date.map_or("no date".into(), dates::day);
-    format!("{day} · {}", format::bytes(item.bytes))
+    format!("{} · {}", day(item), format::bytes(item.bytes))
 }
 
 #[cfg(test)]
@@ -370,6 +441,25 @@ mod tests {
         assert_eq!((photos.tick(1), photos.chosen().len()), (Tick::On, 2));
         photos.turn(Row::Pile(1), false);
         assert!(photos.chosen().is_empty());
+    }
+
+    #[test]
+    fn only_what_deletes_asks_first() {
+        let phone = Phone { name: "Pixel".into(), why_not_delete: None, uses_icloud_photos: false };
+        let items = [item("a", 1_000_000), item("b", 2_000_000)];
+        assert_eq!(Errand::Copy("/p".into()).question(&items, &phone), None);
+        let (title, texts, confirm) = Errand::CopyThenDelete("/p".into()).question(&items, &phone).unwrap();
+        assert_eq!(title, format!("Copy 2 items (3 MB) to {}, then delete them from Pixel?", text::path("/p")));
+        assert!(texts[1].contains("nothing can put them back") && confirm == "Copy and Delete");
+        assert_eq!(Errand::Delete.question(&items, &phone).unwrap().0, "Delete 2 items (3 MB) from Pixel?");
+        assert_eq!(Errand::Delete.title(&phone), "Deleting from Pixel");
+        assert_eq!((listed(&items).len(), summary((0, 0))), (2, "Nothing ticked".into()));
+    }
+
+    #[test]
+    fn a_folder_has_to_be_a_whole_path() {
+        assert_eq!((folder(""), folder("Pictures")), (None, None));
+        assert!(folder("~/Pictures").is_some_and(|folder| folder.ends_with("/Pictures")));
     }
 
     #[test]

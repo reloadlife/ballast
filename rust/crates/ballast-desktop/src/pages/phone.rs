@@ -12,8 +12,8 @@ use gpui::{
 
 use super::Page;
 use crate::logic::cleanup::Tick;
-use crate::logic::phone::{self, Cable, Errand, Phone, Photos, Row, described, facts};
-use crate::logic::text::{self, typed_folder};
+use crate::logic::phone::{self, Cable, Errand, Phone, Photos, Row};
+use crate::logic::text;
 use crate::state::{Ballast, Progress, Question, Typed, Work, read};
 use crate::ui::input::{Field, FieldEvent};
 use crate::ui::scrollbar::scrollbar;
@@ -54,7 +54,7 @@ impl PhonePage {
             cx.notify();
         })
         .detach();
-        let folder = cx.new(|cx| Field::new("Folder to copy to", Some("folder"), cx));
+        let folder = cx.new(|cx| Field::new(phone::FOLDER, Some("folder"), cx));
         cx.subscribe(&folder, |this, _, event, cx| {
             if matches!(event, FieldEvent::Changed) {
                 this.problem = None;
@@ -128,7 +128,7 @@ impl PhonePage {
     fn read(&mut self, cx: &mut Context<Self>) {
         let (Some(cable), Some(phone)) = (self.cable.clone(), self.phone()) else { return };
         let (index, this, stop) = (self.current, cx.weak_entity(), CancelFlag::new());
-        let title = format!("Reading {}", phone.name);
+        let title = phone::reading(phone);
         let (flag, name) = (stop.clone(), title.clone());
         let task = move |report: &(dyn Fn(Progress) + Sync)| {
             phone::read(&cable, index, flag, |step| report(progress(&name, &step, 0)))
@@ -167,8 +167,7 @@ impl PhonePage {
                         }
                     }
                     Ok(Err(_)) => {
-                        let text = "This desktop has no folder dialog. Type or paste the folder instead.";
-                        this.problem = Some(text.into());
+                        this.problem = Some(phone::NO_DIALOG.into());
                     }
                     _ => {}
                 }
@@ -182,34 +181,15 @@ impl PhonePage {
     /// everything listed and the word to type.
     fn ask(&mut self, errand: Errand, cx: &mut Context<Self>) {
         let (Some(photos), Some(phone)) = (&self.photos, self.phone()) else { return };
-        let (items, name) = (photos.chosen(), phone.name.clone());
-        let all = described(items.len(), items.iter().map(|i| i.bytes).sum());
-        let (title, how, confirm) = match &errand {
-            Errand::Copy(_) => return self.run(errand, items, cx),
-            Errand::CopyThenDelete(folder) => (
-                format!("Copy {all} to {}, then delete them from {name}?", text::path(folder)),
-                "Each one is deleted from the phone for good once its copy is complete.",
-                "Copy and Delete",
-            ),
-            Errand::Delete => (
-                format!("Delete {all} from {name}?"),
-                "They're deleted from the phone for good. Nothing is copied first.",
-                "Delete from Phone",
-            ),
-        };
+        let items = photos.chosen();
+        let Some((title, text, confirm)) = errand.question(&items, phone) else { return self.run(errand, items, cx) };
         let this = cx.weak_entity();
         let question = Question {
             title,
-            text: vec![
-                how.into(),
-                "They don't go to the Trash and aren't in Ballast's History, so nothing can put them back.".into(),
-            ],
-            confirm: confirm.into(),
+            text,
+            confirm,
             is_irreversible: true,
-            typed: Some(Typed {
-                word: "delete".into(),
-                items: items.iter().map(|i| [plain(&i.name), facts(i)]).collect(),
-            }),
+            typed: Some(Typed { word: phone::WORD.into(), items: phone::listed(&items) }),
             // Exactly what was listed, whatever is ticked by then. Not from
             // in here: it's the model that is being changed.
             action: Box::new(move |_, cx| {
@@ -229,16 +209,13 @@ impl PhonePage {
         };
         // Without photos it was let go or looked for again since.
         let (Some(cable), Some(_), Some(phone)) = (self.cable.clone(), &self.photos, self.phone()) else {
-            return refuse("Nothing was changed: the phone has to be listed again first.", cx);
+            return refuse(phone::NOT_LISTED, cx);
         };
         if model.read(cx).job.is_some() {
-            return refuse("Nothing was changed: something else is under way. Try again when it's done.", cx);
+            return refuse(phone::BUSY, cx);
         }
         let (index, count, this, stop) = (self.current, items.len(), cx.weak_entity(), CancelFlag::new());
-        let title = match errand {
-            Errand::Delete => format!("Deleting from {}", phone.name),
-            _ => format!("Copying from {}", phone.name),
-        };
+        let title = errand.title(phone);
         let (flag, name) = (stop.clone(), title.clone());
         let task = move |report: &(dyn Fn(Progress) + Sync)| {
             phone::run(&cable, index, items, errand, flag, |step| report(progress(&name, &step, count)))
@@ -318,7 +295,7 @@ impl PhonePage {
             Row::Item(pile, item) => {
                 let item = &photos.piles[pile].items[item];
                 let (name, tick) = (plain(&item.name), if photos.is_ticked(item) { Tick::On } else { Tick::Off });
-                let day = item.date.map_or("no date".into(), ballast_core::dates::day);
+                let day = phone::day(item);
                 line.pl(px(47.))
                     .h(px(32.))
                     .child(tick_box(("item", at), name.clone(), tick, cx, turn))
@@ -355,10 +332,7 @@ impl PhonePage {
                     .flex()
                     .items_end()
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(ui::heading(name)).child(quiet(
-                        "Photos and videos on a phone or camera connected by cable. It's let go when you leave this page.",
-                        cx,
-                    )))
+                    .child(div().flex_1().min_w_0().child(ui::heading(name)).child(quiet(phone::NOTE, cx)))
                     .child(
                         Button::new("look-for-phones", "Look Again")
                             .icon_only("refresh-cw")
@@ -368,15 +342,14 @@ impl PhonePage {
             )
             .when(!phones.is_empty(), |this| {
                 this.child(div().flex().flex_wrap().gap_1().children(phones.into_iter().map(|(index, name)| {
-                    Button::new(("phone", index), name)
-                        .chosen(index == self.current)
-                        .disabled(is_busy)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    Button::new(("phone", index), name).chosen(index == self.current).disabled(is_busy).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             if this.current != index {
                                 this.current = index;
                                 this.show(None, cx);
                             }
-                        }))
+                        }),
+                    )
                 })))
             })
     }
@@ -390,29 +363,27 @@ impl PhonePage {
         let is_busy = model.job.is_some();
         let note = |text: String| surface(cx).p_4().child(quiet(text, cx)).into_any_element();
         let phone = match (&self.phones, self.phone()) {
-            (None, _) => return Some(note("Looking for a phone…".into())),
+            (None, _) => return Some(note(phone::LOOKING.into())),
             (Some(Err(error)), _) => return Some(note(error.clone())),
             (_, None) => {
                 let again = Button::new("look-for-one", "Look Again")
                     .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.look(cx)));
-                let text = "Connect a phone or camera by cable and unlock it. An Android phone shows once its USB mode is File transfer or PTP.";
-                let empty = ui::empty("smartphone", "No phone is connected", text, Some(again.into_any_element()), cx);
+                let empty = ui::empty("smartphone", phone::NONE, phone::NONE_NOTE, Some(again.into_any_element()), cx);
                 return Some(surface(cx).child(empty).into_any_element());
             }
             (_, Some(phone)) => phone,
         };
         match &self.photos {
             None => {
-                let read = Button::new("read-phone", "List Photos and Videos")
+                let read = Button::new("read-phone", phone::LIST)
                     .primary()
                     .disabled(is_busy)
                     .on_click(cx.listener(|this, _, _, cx| this.read(cx)));
-                let text = "Unlock it first. A full phone can take minutes. Nothing on it changes.";
-                let empty = ui::empty("smartphone", &phone.name, text, Some(read.into_any_element()), cx);
+                let empty = ui::empty("smartphone", &phone.name, phone::LIST_NOTE, Some(read.into_any_element()), cx);
                 Some(surface(cx).child(empty).into_any_element())
             }
-            Some(photos) if photos.piles.is_empty() => Some(note("There are no photos or videos on it.".into())),
+            Some(photos) if photos.piles.is_empty() => Some(note(phone::EMPTY.into())),
             Some(_) => None,
         }
     }
@@ -421,20 +392,19 @@ impl PhonePage {
         let t = theme(cx);
         let is_busy = self.model.read(cx).job.is_some();
         let (count, bytes) = photos.sum();
-        let text = if count == 0 { "Nothing ticked".to_owned() } else { described(count, bytes) };
-        let folder = typed_folder(self.folder.read(cx).text());
-        // What a relative path is relative to, nobody could say.
-        let has_folder = std::path::Path::new(&folder).is_absolute();
+        let text = phone::summary((count, bytes));
+        let folder = phone::folder(self.folder.read(cx).text());
         let can_delete = phone.why_not_delete.is_none();
-        let cannot_copy = count == 0 || !has_folder || is_busy;
+        let cannot_copy = count == 0 || folder.is_none() || is_busy;
+        let folder = folder.unwrap_or_default();
         let (to, moved_to) = (folder.clone(), folder);
         let copy = Button::new("copy-photos", "Copy")
             .primary()
             .disabled(cannot_copy)
             .on_click(cx.listener(move |this, _, _, cx| this.ask(Errand::Copy(to.clone()), cx)));
-        let and_delete = Button::new("copy-and-delete", "Copy, Then Delete…")
+        let and_delete = Button::new("copy-and-delete", phone::MOVE)
             .disabled(cannot_copy)
-            .hint("Deletes each one from the phone once its copy is complete")
+            .hint(phone::MOVE_HINT)
             .on_click(cx.listener(move |this, _, _, cx| this.ask(Errand::CopyThenDelete(moved_to.clone()), cx)));
         let delete = Button::new("delete-photos", "Delete…")
             .disabled(count == 0 || is_busy)
@@ -474,9 +444,7 @@ impl PhonePage {
                         .child(div().pt(px(2.)).child(icon("lock", 15., t.quiet)))
                         .child(quiet(why, cx).flex_1().min_w_0())
                 }))
-                .when(phone.uses_icloud_photos, |this| {
-                    this.child(quiet("It uses iCloud Photos: what's deleted here goes everywhere.", cx))
-                }),
+                .when(phone.uses_icloud_photos, |this| this.child(quiet(phone::ICLOUD, cx))),
         )
         .py_3()
         .border_t_1()

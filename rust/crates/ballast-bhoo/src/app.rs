@@ -21,6 +21,7 @@ use crate::history::History;
 use crate::home::Home;
 use crate::media::Media;
 use crate::performance::Performance;
+use crate::phone::Page as PhonePage;
 use crate::snapshots::Page as SnapshotsPage;
 use crate::state::{PageId, Question, State, Work};
 use crate::system_data::SystemData;
@@ -51,7 +52,7 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 13] = [
+const PAGES: [Entry; 14] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
@@ -62,6 +63,7 @@ const PAGES: [Entry; 13] = [
     Entry { id: PageId::SystemData, title: "System Data", icon: "layers", group: "Storage" },
     Entry { id: PageId::Snapshots, title: "Snapshots", icon: "camera", group: "Storage" },
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
+    Entry { id: PageId::Phone, title: "Phone", icon: "smartphone", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
     Entry { id: PageId::Health, title: "Health", icon: "heart-pulse", group: "This Computer" },
@@ -88,6 +90,7 @@ pub struct App {
     apps: Apps,
     system_data: SystemData,
     snapshots: SnapshotsPage,
+    phone: PhonePage,
     media: Media,
     drives: Drives,
     history: History,
@@ -126,6 +129,7 @@ impl App {
             apps: Apps::default(),
             system_data: SystemData::default(),
             snapshots: SnapshotsPage::default(),
+            phone: PhonePage::default(),
             media: Media::default(),
             drives: Drives::default(),
             history: History::default(),
@@ -159,6 +163,9 @@ impl App {
         }
         if self.page != PageId::Performance {
             self.performance.rest();
+        }
+        if self.page != PageId::Phone {
+            self.state.let_phones_go();
         }
         let mut wants_to_close = frame.close_requested() || frame.pressed_key(Key::Shortcut('q'));
         let is_free = !self.modal.is_open() && !self.is_closing;
@@ -234,6 +241,7 @@ impl App {
             PageId::Drives => self.state.look_for_drives(),
             PageId::Apps if self.state.apps.is_none() => self.state.look_for_apps(),
             PageId::Snapshots if self.state.snapshots.is_none() => self.state.look_for_snapshots(),
+            PageId::Phone if self.state.phones.cable.is_none() => self.state.look_for_phones(),
             PageId::Growth => self.growth.look_again(),
             PageId::Media => self.media.look_again(),
             PageId::History => self.history.look_again(),
@@ -244,6 +252,7 @@ impl App {
             | PageId::Apps
             | PageId::SystemData
             | PageId::Snapshots
+            | PageId::Phone
             | PageId::Performance => {}
         }
     }
@@ -261,6 +270,7 @@ impl App {
             PageId::Apps
             | PageId::Snapshots
             | PageId::Drives
+            | PageId::Phone
             | PageId::History
             | PageId::Performance
             | PageId::Health => true,
@@ -279,6 +289,7 @@ impl App {
             PageId::SystemData => self.system_data.show(frame, look, area, &mut self.state),
             PageId::Snapshots => self.snapshots.show(frame, look, area, &mut self.state),
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
+            PageId::Phone => self.phone.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
             PageId::Health => self.health.show(frame, look, area, &mut self.state),
@@ -762,7 +773,7 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{apps, duplicates, explorer, growth, health, media, performance, snapshots, system_data};
+    use crate::{apps, duplicates, explorer, growth, health, media, performance, phone, snapshots, system_data};
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -915,6 +926,7 @@ mod tests {
                     PageId::SystemData => window.app.system_data = system_data::tests::still(),
                     PageId::Duplicates => window.app.state.copies = Some(Copies::new(duplicates::tests::found(40))),
                     PageId::Drives => window.app.state.drives = Some(other_drives()),
+                    PageId::Phone => window.app.state.phones = phone::tests::still(),
                     PageId::History => {
                         window.app.history = still(vec![past("a", 300, (300, 2)), past("b", 1, (1, 1))]);
                         window.rest();
@@ -1420,6 +1432,181 @@ mod tests {
         assert!(window.app.state.snapshots.is_none() && says(&mut window, ballast_app::snapshots::LOOKING));
         window.app.state.thinned(Ok(removed(Some("It's in use."))));
         assert!(window.app.state.error.as_ref().unwrap().ends_with("It's in use."));
+    }
+
+    fn on_phone(size: (f32, f32), phones: phone::Phones) -> Window {
+        let mut window = Window::new(size);
+        window.app.state.phones = phones;
+        window.app.go_to(PageId::Phone);
+        window.rest();
+        window
+    }
+
+    fn ticked_photos(window: &Window) -> Vec<String> {
+        window.app.state.phones.chosen().unwrap().into_iter().map(|item| item.name).collect()
+    }
+
+    #[test]
+    fn nothing_on_a_phone_is_ticked_by_itself() {
+        for size in [(1080., 760.), (700., 760.), (480., 760.)] {
+            let mut window = on_phone(size, phone::tests::still());
+            assert!(says(&mut window, "Nothing ticked") && says(&mut window, "Large videos, 2"), "{size:?}");
+            assert!(ticked_photos(&window).is_empty() && !says(&mut window, "film 0"));
+            window.click("List them");
+            assert!(says(&mut window, "film 0") && window.find("Close").is_some(), "{size:?}");
+            window.click("film 1.mp4");
+            assert_eq!(ticked_photos(&window), ["film 1.mp4"]);
+            window.click("Screenshots");
+            assert!(says(&mut window, "2 items"), "{size:?}");
+            // Without a folder nothing can be copied.
+            window.click("Copy");
+            assert!(window.app.state.job.is_none() && window.app.state.error.is_none());
+            window.click("Screenshots");
+            window.click("Large videos");
+            assert_eq!(ticked_photos(&window).len(), 2, "the rest of it joins");
+            window.click("Large videos");
+            assert!(ticked_photos(&window).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_keys_go_through_the_photos() {
+        let mut window = on_phone((1080., 560.), phone::tests::still());
+        for key in [Key::Down, Key::Down, Key::Down, Key::Right, Key::Down, Key::Space] {
+            window.press(key);
+        }
+        assert_eq!(ticked_photos(&window), ["IMG_00000.jpg"]);
+        window.press(Key::End);
+        window.press(Key::Space);
+        assert!(says(&mut window, "IMG_00199") && ticked_photos(&window).len() == 2);
+        // From inside a group, it closes around it.
+        window.press(Key::Left);
+        window.rest();
+        assert!(!says(&mut window, "IMG_00199") && says(&mut window, "Other photos and videos, 200"));
+        window.press(Key::Space);
+        assert_eq!(ticked_photos(&window).len(), 200);
+    }
+
+    #[test]
+    fn photos_go_only_when_the_word_is_typed() {
+        for size in [(1080., 760.), (480., 760.)] {
+            let mut window = on_phone(size, phone::tests::still());
+            window.click("Large videos");
+            window.click("Delete…");
+            window.rest();
+            assert!(says(&mut window, "Pixel?") && says(&mut window, "film 0.mp4"), "{size:?}");
+            "delet".chars().for_each(|c| window.press(Key::Character(c)));
+            window.click("Delete from Phone");
+            assert!(window.app.state.question.is_some() && window.app.state.job.is_none());
+            window.press(Key::Character('e'));
+            window.click("Delete from Phone");
+            assert!(window.app.state.question.is_none());
+            // This one was never on a cable, so that's as far as it gets.
+            while window.app.state.job.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                window.draw(Input::default());
+            }
+            assert!(window.app.state.error.as_ref().unwrap().contains("isn't connected any more"));
+            assert_eq!(ticked_photos(&window).len(), 2, "nothing changed");
+        }
+    }
+
+    #[test]
+    fn a_yes_about_another_list_does_nothing() {
+        let mut window = on_phone((1080., 760.), phone::tests::still());
+        window.click("Screenshots");
+        phone::tests::copy_to(&mut window.app.state.phones, "~/Pictures");
+        window.rest();
+        window.click("Copy, Then Delete…");
+        window.rest();
+        assert!(says(&mut window, "then delete"));
+        window.app.state.phones.show(None);
+        window.rest();
+        "delete".chars().for_each(|c| window.press(Key::Character(c)));
+        window.click("Copy and Delete");
+        assert_eq!(window.app.state.error.as_deref(), Some(ballast_app::phone::NOT_LISTED));
+        assert!(window.app.state.job.is_none());
+    }
+
+    #[test]
+    fn a_phone_that_keeps_its_photos_says_why() {
+        for size in [(1080., 760.), (700., 760.), (480., 760.)] {
+            let mut window = on_phone(size, phone::tests::still());
+            window.click("Somebody's iPhone");
+            assert!(window.app.state.phones.chosen().is_none(), "the other one's photos aren't on it");
+            assert!(window.find("List Photos and Videos").is_some() && window.find("Delete…").is_none());
+            window.app.state.phones.show(Some(phone::Listing::new(phone::tests::items(3))));
+            window.rest();
+            assert!(says(&mut window, "can hand over"), "{size:?}");
+            assert!(window.find("Delete…").is_none() && window.find("Copy, Then Delete…").is_none());
+            assert!(window.find("Copy").is_some(), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_phone_is_let_go_when_its_page_is_left() {
+        let mut window = on_phone((1080., 760.), phone::tests::still());
+        window.app.go_to(PageId::Health);
+        window.rest();
+        let phones = &window.app.state.phones;
+        assert!(phones.cable.is_none() && phones.found.is_none() && phones.chosen().is_none());
+
+        // A copy goes on, and then it's let go.
+        window.app.state.phones = phone::tests::still();
+        window.app.go_to(PageId::Phone);
+        window.app.state.scan_nothing();
+        window.app.state.phones.at_work = Some(Work::Change);
+        window.rest();
+        assert!(window.find("Look Again").is_some() && window.find("Large videos").is_none());
+        window.app.go_to(PageId::Health);
+        window.rest();
+        let is_stopped = |window: &Window| window.app.state.job.as_ref().is_some_and(|job| job.is_stopping());
+        assert!(window.app.state.phones.cable.is_some() && !is_stopped(&window));
+        // Nobody would see what's read.
+        window.app.state.phones.at_work = Some(Work::Read);
+        window.rest();
+        assert!(window.app.state.phones.cable.is_some() && is_stopped(&window));
+    }
+
+    #[test]
+    fn after_a_deletion_the_list_is_what_is_left() {
+        let done = |left| ballast_app::phone::Done {
+            outcome: ballast_core::phone::Outcome { deleted: 2, freed: 1_800_000_000, ..Default::default() },
+            was_stopped: false,
+            left,
+        };
+        let mut window = on_phone((1080., 760.), phone::tests::still());
+        window.click("Large videos");
+        window.app.state.handled(done(None), None);
+        assert_eq!(ticked_photos(&window).len(), 2, "only copied: it's all still there");
+        let left = phone::Listing::new(phone::tests::items(7));
+        window.app.state.handled(done(Some(Ok(Vec::new()))), Some(left));
+        window.rest();
+        assert!(says(&mut window, "Deleted 2 items") && says(&mut window, "Other photos and videos, 7"));
+        assert!(ticked_photos(&window).is_empty());
+        // It has to be read again.
+        window.app.state.handled(done(Some(Err(ballast_core::Error::other("It's locked.")))), None);
+        window.rest();
+        assert!(window.app.state.phones.chosen().is_none() && window.find("List Photos and Videos").is_some());
+    }
+
+    #[test]
+    fn without_a_phone_it_says_how_to_connect_one() {
+        for size in [(1080., 760.), (480., 760.)] {
+            let mut window = on_phone(size, phone::tests::found(Vec::new()));
+            assert!(says(&mut window, "No phone is connected"), "{size:?}");
+            window.app.state.look_for_phones();
+            window.app.state.phones.looking = None;
+            window.rest();
+            assert!(says(&mut window, "Looking for a phone…"));
+            window.app.state.phones.found = Some(Err("It didn't answer.".into()));
+            window.rest();
+            assert!(says(&mut window, "It didn't answer.") && !says(&mut window, "No phone is connected"));
+            window.app.state.phones = phone::tests::still();
+            window.app.state.phones.show(Some(phone::Listing::new(Vec::new())));
+            window.rest();
+            assert!(says(&mut window, ballast_app::phone::EMPTY) && window.find("Copy").is_none());
+        }
     }
 
     fn on_system_data(size: (f32, f32)) -> Window {
