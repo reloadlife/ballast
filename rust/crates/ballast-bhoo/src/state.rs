@@ -15,6 +15,7 @@ use ballast_app::health as health_words;
 use ballast_app::history::Returned;
 use ballast_app::home::{self, Leads};
 use ballast_app::performance;
+use ballast_app::phone::{self as phone_words, Errand};
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
 use ballast_app::snapshots as snapshot_words;
@@ -26,6 +27,7 @@ use ballast_core::findings::{Action, Dismissals, Finding};
 use ballast_core::health;
 use ballast_core::monitor::groups::Group;
 use ballast_core::monitor::stop;
+use ballast_core::phone::Item;
 use ballast_core::preferences::Preferences;
 use ballast_core::programs::{Listing, Preview, Removed};
 use ballast_core::snapshots::{self, Survey};
@@ -39,6 +41,7 @@ use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, TextEditor, Waker};
 
 use crate::duplicates::Copies;
+use crate::phone::{self, Phones};
 use crate::snapshots::Snapshots;
 
 /// Seconds between two looks at how far something is. The window has better
@@ -57,6 +60,7 @@ pub enum PageId {
     SystemData,
     Snapshots,
     Drives,
+    Phone,
     History,
     Performance,
     Health,
@@ -92,6 +96,11 @@ enum News {
     Uninstalled(Result<Option<(Removed, Option<PlanItem>)>>),
     /// Snapshots, through the tools that made them.
     Thinned(Result<snapshots::Removed>),
+    /// What's on the phone with this number.
+    Listed(usize, Result<(phone_words::Phone, phone::Listing)>),
+    /// A copy or a deletion, and what's on the phone after it when that
+    /// changed.
+    Handled(Result<(phone_words::Done, Option<phone::Listing>)>),
     /// A drive's index is gone.
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
@@ -153,6 +162,8 @@ enum Yes {
     Uninstall(Box<Preview>, Arc<Listing>),
     /// Exactly these snapshots.
     Thin(Vec<snapshots::Step>),
+    /// Exactly these, off the phone on show.
+    Handle(Errand, Vec<Item>),
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
@@ -214,6 +225,8 @@ pub struct State {
     /// What other tools keep, once Snapshots was opened.
     pub snapshots: Option<Snapshots>,
     surveying: Option<Background<Survey>>,
+    /// What's on a cable, while Phone is open.
+    pub phones: Phones,
     /// What to know about an app only a terminal can uninstall, and the
     /// command.
     pub by_hand: Option<(String, String)>,
@@ -273,6 +286,7 @@ impl State {
             listing: None,
             snapshots: None,
             surveying: None,
+            phones: Phones::default(),
             by_hand: None,
             ending: None,
             findings: Vec::new(),
@@ -372,6 +386,14 @@ impl State {
                 self.snapshots = Some(Snapshots::new(survey.unwrap_or_default()));
             }
         }
+        if let Some(looking) = &self.phones.looking {
+            let (found, is_done) = (looking.take(), looking.is_done());
+            if found.is_some() || is_done {
+                self.phones.looking = None;
+                let found = found.map(|found| found.map_err(|error| error.to_string()));
+                self.phones.found = Some(found.unwrap_or_else(|| Ok(Vec::new())));
+            }
+        }
         if let Some(checking) = &self.checking {
             let (report, is_done) = (checking.take(), checking.is_done());
             if report.is_some() || is_done {
@@ -409,7 +431,10 @@ impl State {
                     (self.job, self.ended) = (None, self.ended + 1);
                     match result {
                         Some(result) => self.finish(result),
-                        None => self.fail(None),
+                        None => {
+                            self.phones.at_work = None;
+                            self.fail(None);
+                        }
                     }
                     if was_on_drive {
                         self.look_for_drives();
@@ -485,6 +510,35 @@ impl State {
                 match result.map(|removed| snapshot_words::outcome(&removed)) {
                     Ok(Ok(text)) => self.notice = Some(text),
                     Ok(Err(text)) => self.error = Some(text),
+                    Err(error) => self.fail(Some(error)),
+                }
+            }
+            News::Listed(at, result) => {
+                self.phones.at_work = None;
+                match result {
+                    Ok((phone, listing)) => {
+                        // Whether it lets go of anything is only known now.
+                        if let Some(Ok(found)) = &mut self.phones.found {
+                            found[at] = phone;
+                        }
+                        self.phones.show(Some(listing));
+                    }
+                    Err(error) => self.fail(Some(error)),
+                }
+            }
+            News::Handled(result) => {
+                self.phones.at_work = None;
+                self.refresh_free_space();
+                match result {
+                    Ok((done, listing)) => {
+                        match phone_words::outcome(&done.outcome, done.was_stopped) {
+                            Ok(text) => self.notice = Some(text),
+                            Err(text) => self.error = Some(text),
+                        }
+                        if done.left.is_some() {
+                            self.phones.show(listing);
+                        }
+                    }
                     Err(error) => self.fail(Some(error)),
                 }
             }
@@ -883,6 +937,79 @@ impl State {
         self.question = Some(Question { typed: Some(typed), ..Question::new(words, true, Yes::Thin(steps)) });
     }
 
+    // MARK: Phones
+
+    /// Asks the system which are on a cable. None is asked anything yet.
+    pub fn look_for_phones(&mut self) {
+        if self.phones.at_work.is_none() {
+            let cable = self.phones.start();
+            // No test asks the system.
+            let look = move || if cfg!(test) { Ok(Vec::new()) } else { phone_words::connected(&cable) };
+            self.phones.looking = Some(self.read(look));
+        }
+    }
+
+    /// The page isn't open. A copy goes on, reading doesn't: nobody is there
+    /// to see it.
+    pub fn let_phones_go(&mut self) {
+        match self.phones.at_work {
+            Some(Work::Read) => self.stop(),
+            None if self.phones.cable.is_some() => self.phones.let_go(),
+            _ => {}
+        }
+    }
+
+    /// Lists what's on the one on show.
+    pub fn read_phone(&mut self) {
+        let (Some(cable), Some(phone)) = (self.phones.cable.clone(), self.phones.phone()) else { return };
+        if self.job.is_some() {
+            return;
+        }
+        let (at, title, stop) = (self.phones.current, phone_words::reading(phone), CancelFlag::new());
+        let (flag, name) = (stop.clone(), title.clone());
+        self.phones.at_work = Some(Work::Read);
+        self.begin(Work::Read, &title, Some(stop), move |report| {
+            let read = phone_words::read(&cable, at, flag, |step| tell(report, &name, &step, 0));
+            News::Listed(at, read.map(|(found, items)| (found, phone::Listing::new(items))))
+        });
+    }
+
+    /// Copying only adds files. What deletes from the phone asks first, with
+    /// everything listed and the word to type.
+    pub fn ask_phone(&mut self, errand: Errand) {
+        let (Some(items), Some(phone)) = (self.phones.chosen(), self.phones.phone()) else { return };
+        if items.is_empty() || self.job.is_some() {
+            return;
+        }
+        let Some(words) = errand.question(&items, phone) else { return self.run_phone(errand, items) };
+        let (word, listed) = (phone_words::WORD.to_owned(), phone_words::listed(&items));
+        let typed = Typed { word, items: listed, editor: TextEditor::new("") };
+        self.question = Some(Question { typed: Some(typed), ..Question::new(words, true, Yes::Handle(errand, items)) });
+    }
+
+    fn run_phone(&mut self, errand: Errand, items: Vec<Item>) {
+        // Without a list it was let go or looked for again since.
+        let is_listed = self.phones.chosen().is_some();
+        let (Some(cable), Some(phone), true) = (self.phones.cable.clone(), self.phones.phone(), is_listed) else {
+            self.error = Some(phone_words::NOT_LISTED.into());
+            return;
+        };
+        if self.job.is_some() {
+            self.error = Some(phone_words::BUSY.into());
+            return;
+        }
+        let (at, count, title, stop) = (self.phones.current, items.len(), errand.title(phone), CancelFlag::new());
+        let (flag, name) = (stop.clone(), title.clone());
+        self.phones.at_work = Some(Work::Change);
+        self.begin(Work::Change, &title, Some(stop), move |report| {
+            let done = phone_words::run(&cable, at, items, errand, flag, |step| tell(report, &name, &step, count));
+            News::Handled(done.map(|mut done| {
+                let left = done.left.as_mut().and_then(|left| left.as_mut().ok()).map(std::mem::take);
+                (done, left.map(phone::Listing::new))
+            }))
+        });
+    }
+
     // MARK: Cleaning
 
     pub fn change_plan(&mut self, change: impl FnOnce(&mut Plan, &[Suggestion])) {
@@ -940,6 +1067,7 @@ impl State {
                     News::Uninstalled(app_words::uninstall(&preview, &listing))
                 });
             }
+            Yes::Handle(errand, items) => self.run_phone(errand, items),
             Yes::Thin(steps) => {
                 let cancel = CancelFlag::new();
                 let flag = cancel.clone();
@@ -1010,6 +1138,12 @@ impl State {
     }
 }
 
+/// How far a phone is, for the job with this title.
+fn tell(report: &Reporter<News>, title: &str, step: &phone_words::Step, count: usize) {
+    let (detail, fraction) = phone_words::told(step, count);
+    report.update(News::Progress(Progress { title: title.to_owned(), detail, fraction }));
+}
+
 impl Job {
     fn advance(&mut self, done: usize) {
         let count = self.items.len();
@@ -1032,6 +1166,11 @@ impl State {
             }
         }));
         self.finish(News::Uninstalled(result));
+    }
+
+    /// As if a copy or a deletion had ended like this.
+    pub fn handled(&mut self, done: phone_words::Done, left: Option<phone::Listing>) {
+        self.finish(News::Handled(Ok((done, left))));
     }
 
     /// As if removing snapshots had ended like this.
