@@ -21,6 +21,7 @@ mod home;
 mod media;
 mod performance;
 mod state;
+mod system_data;
 mod ui;
 
 use std::cell::Cell;

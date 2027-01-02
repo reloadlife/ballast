@@ -51,6 +51,7 @@ pub enum PageId {
     Duplicates,
     Apps,
     Media,
+    SystemData,
     Drives,
     History,
     Performance,
@@ -653,7 +654,7 @@ impl State {
 
     /// Measures what only an administrator can read. The system asks for the
     /// password.
-    fn scan_locked(&mut self) {
+    pub fn scan_locked(&mut self) {
         let cancel = CancelFlag::new();
         let flag = cancel.clone();
         self.begin(Work::Scan, "Waiting for the administrator's password", Some(cancel), move |report| {
