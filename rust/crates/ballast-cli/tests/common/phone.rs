@@ -1,7 +1,9 @@
 //! A phone that's a folder on this computer, for tests on Linux.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+
+#[path = "../../../ballast-core/src/stand_in.rs"]
+pub mod stand_in;
 
 /// Answers as GVfs 1.54 did for a phone that's a folder here, and writes
 /// down what it was asked. Its phone is mounted once someone mounts it, and
@@ -57,8 +59,7 @@ impl Phone {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
         };
-        write("bin/gio", GIO.as_bytes());
-        std::fs::set_permissions(dir.path().join("bin/gio"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        stand_in::script(dir.path().join("bin/gio"), GIO);
         for (file, text) in [("busnum", "1"), ("devnum", "24"), ("idVendor", "18d1"), ("product", "Pixel 9")] {
             write(&format!("usb/1-1/{file}"), text.as_bytes());
         }

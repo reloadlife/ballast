@@ -52,6 +52,8 @@ pub mod scan;
 pub mod schedule;
 pub mod sharing;
 pub mod snapshots;
+#[cfg(all(test, unix))]
+mod stand_in;
 pub mod status;
 pub mod storage;
 pub mod suggestions;

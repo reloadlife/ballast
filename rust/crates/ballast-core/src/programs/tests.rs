@@ -270,7 +270,7 @@ fn explorers_record_is_an_apps_own_or_only_moves_its_date() {
 
 #[cfg(unix)]
 mod runs {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::stand_in;
 
     use super::*;
     use crate::safety::Rules;
@@ -314,8 +314,7 @@ mod runs {
             let text = format!(
                 "#!/bin/sh\nR='{root}' PATH=/usr/bin:/bin\nprintf '%s\\n' \"{name} $*\" >> \"$R/calls\"\n{script}\n"
             );
-            let path = self.write(&format!("/tools/{name}"), &text);
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            stand_in::script(format!("{root}/tools/{name}"), &text);
         }
 
         fn calls(&self) -> String {

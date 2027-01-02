@@ -260,9 +260,9 @@ fn without_an_administrator_the_exact_command_is_shown() {
 #[cfg(unix)]
 mod stand_ins {
     use std::cell::RefCell;
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::stand_in;
 
     struct Machine {
         _dir: tempfile::TempDir,
@@ -290,13 +290,8 @@ mod stand_ins {
         }
 
         fn program(&self, name: &str, script: &str) {
-            let path = format!("bin/{name}");
-            self.write(
-                &path,
-                &format!("#!/bin/sh\nPATH=/usr/bin:/bin\necho \"{name} $*\" >>\"$STATE/log\"\n{script}\n"),
-            );
-            let path = format!("{}/{path}", self.root);
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!("#!/bin/sh\nPATH=/usr/bin:/bin\necho \"{name} $*\" >>\"$STATE/log\"\n{script}\n");
+            stand_in::script(format!("{}/bin/{name}", self.root), &text);
         }
 
         /// Keeps one file for each snapshot, and removes what it's told to.
@@ -591,7 +586,7 @@ END"#,
         let old = machine
             .read("bin/snapper")
             .replace("case ", "case $* in *read-only*) echo 'Invalid column.' >&2; exit 1;; esac\ncase ");
-        machine.write("bin/snapper", &old);
+        stand_in::script(format!("{}/bin/snapper", machine.root), &old);
         assert_eq!(machine.host().survey(&[Tool::Snapper]).snapshots.len(), 5);
         // The home folder's drive is unplugged.
         machine.program(
