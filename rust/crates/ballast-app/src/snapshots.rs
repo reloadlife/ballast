@@ -7,7 +7,7 @@ use ballast_core::sync::CancelFlag;
 use ballast_core::text::plain;
 use ballast_core::{Result, dates, format, platform};
 
-use super::text;
+use super::text::{self, plural};
 
 /// Windows answers slowly, and is asked again around a removal.
 pub const LOOKING: &str = if cfg!(windows) {
@@ -15,6 +15,29 @@ pub const LOOKING: &str = if cfg!(windows) {
 } else {
     "Asking the tools that make them…"
 };
+
+pub const NOTE: &str = "Files as they once were. They keep what you deleted since.";
+pub const ONE_OLDER: &str = "Tick the Oldest";
+pub const ONE_OLDER_HINT: &str = "Each click ticks one more, oldest first";
+pub const NONE: &str = "There are no snapshots";
+pub const NONE_NOTE: &str =
+    "Ballast looks for those of Snapper, Timeshift, ZFS and Btrfs, and for Windows' restore points and shadow copies.";
+pub const SHOW_ALL: &str = if cfg!(windows) {
+    "In a Command Prompt opened as administrator, this shows all of them:"
+} else {
+    "As an administrator, this shows all of them:"
+};
+pub const BY_HAND: &str = if cfg!(windows) {
+    "Only an administrator may remove these, in a Command Prompt opened as one:"
+} else {
+    "Only an administrator may remove these. In a terminal, it asks before it does:"
+};
+/// While they're removed.
+pub const REMOVING: &str = "Removing snapshots";
+
+pub fn headline(count: usize) -> String {
+    if count == 0 { "Snapshots".into() } else { plural(count, "snapshot") }
+}
 
 /// By id. One half of a pair never goes without the other.
 #[derive(Default)]
@@ -61,6 +84,24 @@ pub fn bytes(steps: &[Step]) -> Option<i64> {
     steps.iter().flat_map(|s| &s.snapshots).map(|s| s.bytes).sum()
 }
 
+/// What's ticked.
+pub fn summary(steps: &[Step]) -> String {
+    match (count(steps), bytes(steps)) {
+        (0, _) => "Nothing ticked".into(),
+        (count, Some(bytes)) => format!("{}, {}", plural(count, "snapshot"), format::bytes(bytes)),
+        (count, None) => plural(count, "snapshot"),
+    }
+}
+
+/// What's asked, what it means, and what the button that says yes is called.
+pub fn question(steps: &[Step]) -> (String, Vec<String>, String) {
+    let texts = [
+        "Each goes through the tool that made it, never to the Trash, and isn't in Ballast's History.",
+        "Files only a snapshot still has are gone for good.",
+    ];
+    (format!("Remove {}?", plural(count(steps), "snapshot")), texts.map(str::to_owned).into(), "Remove".into())
+}
+
 /// What to type, the same as the command takes.
 pub fn word(steps: &[Step]) -> String {
     let all: Vec<&Snapshot> = steps.iter().flat_map(|s| &s.snapshots).collect();
@@ -100,8 +141,22 @@ pub fn title(snapshot: &Snapshot) -> String {
     if note.is_empty() { place } else { format!("{place}: {note}") }
 }
 
+/// When it was made, and by what.
+pub fn made(snapshot: &Snapshot) -> String {
+    format!("{} · {}", taken(snapshot), snapshot.tool.title())
+}
+
 pub fn facts(snapshot: &Snapshot) -> String {
-    format!("{} · {} · {}", taken(snapshot), snapshot.tool.title(), plain(&snapshot.id))
+    format!("{} · {}", made(snapshot), plain(&snapshot.id))
+}
+
+/// Why it can't be ticked.
+pub fn stays(snapshot: &Snapshot) -> Option<String> {
+    snapshot.kept.as_ref().map(|why| format!("Stays. {}", plain(why)))
+}
+
+pub fn place(space: &Space) -> String {
+    format!("All snapshots of {}", plain(&space.place))
 }
 
 /// What all snapshots of a place take, and what that figure means.
@@ -168,6 +223,18 @@ mod tests {
         let steps = ticked.steps(&survey).unwrap();
         assert_eq!((steps.len(), count(&steps), bytes(&steps)), (1, 2, Some(20)));
         assert_eq!((word(&steps), listed(&steps).len()), ("remove 2".into(), 2));
+        assert_eq!(
+            (question(&steps).0, summary(&steps)),
+            ("Remove 2 snapshots?".into(), "2 snapshots, 20 bytes".into())
+        );
+        assert_eq!(
+            (headline(0), headline(1), summary(&[])),
+            ("Snapshots".into(), "1 snapshot".into(), "Nothing ticked".into())
+        );
+        assert_eq!(
+            (stays(&survey.snapshots[0]), stays(&survey.snapshots[3])),
+            (None, Some("Stays. The newest one.".into()))
+        );
         ticked.turn(&survey.snapshots[1], false);
         assert!(ticked.steps(&survey).unwrap().is_empty());
         ticked.turn(&survey.snapshots[3], true);

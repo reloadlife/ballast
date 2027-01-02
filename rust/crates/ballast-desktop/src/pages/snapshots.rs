@@ -13,7 +13,7 @@ use gpui::{
 use super::Page;
 use crate::logic::cleanup::Tick;
 use crate::logic::snapshots::{self as logic, Ticked};
-use crate::logic::text::{as_administrator, command, plural};
+use crate::logic::text::{as_administrator, command};
 use crate::state::{Ballast, Progress, Question, Typed, Work, read};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::{self, Button, hairline, icon, quiet, surface, tabular, theme, tick_box};
@@ -27,8 +27,6 @@ pub const PAGE: Page = Page {
     badge: |_| 0,
     open: |model, _, cx| AnyView::from(cx.new(|cx| Snapshots::new(model, cx))),
 };
-
-const TITLE: &str = "Removing snapshots";
 
 struct Snapshots {
     model: Entity<Ballast>,
@@ -71,15 +69,12 @@ impl Snapshots {
     }
 
     fn ask(&mut self, steps: Vec<Step>, cx: &mut Context<Self>) {
-        let (this, count) = (cx.weak_entity(), logic::count(&steps));
+        let (this, (title, text, confirm)) = (cx.weak_entity(), logic::question(&steps));
         let typed = Typed { word: logic::word(&steps), items: logic::listed(&steps) };
         let question = Question {
-            title: format!("Remove {}?", plural(count, "snapshot")),
-            text: vec![
-                "Each goes through the tool that made it, never to the Trash, and isn't in Ballast's History.".into(),
-                "Files only a snapshot still has are gone for good.".into(),
-            ],
-            confirm: "Remove".into(),
+            title,
+            text,
+            confirm,
             is_irreversible: true,
             typed: Some(typed),
             action: Box::new(move |model, cx| {
@@ -87,11 +82,11 @@ impl Snapshots {
                 let flag = stop.clone();
                 let task = move |report: &(dyn Fn(Progress) + Sync)| {
                     let say = |detail, fraction| {
-                        report(Progress { title: TITLE.into(), detail, fraction: Some(fraction) });
+                        report(Progress { title: logic::REMOVING.into(), detail, fraction: Some(fraction) });
                     };
                     logic::remove(&steps, &flag, say)
                 };
-                model.begin(Work::Change, TITLE, Some(stop), cx, task, move |model, result, cx| {
+                model.begin(Work::Change, logic::REMOVING, Some(stop), cx, task, move |model, result, cx| {
                     match result.map(|removed| logic::outcome(&removed)) {
                         Ok(Ok(text)) => model.notice = Some(text),
                         Ok(Err(text)) => model.error = Some(text),
@@ -109,7 +104,6 @@ impl Snapshots {
     fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_busy = self.model.read(cx).job.is_some() || self.reading.is_some();
         let count = self.survey.as_ref().map_or(0, |s| s.snapshots.len());
-        let title = if count == 0 { "Snapshots".to_owned() } else { plural(count, "snapshot") };
         let can_go = self.survey.as_ref().is_some_and(|s| s.snapshots.iter().any(Snapshot::can_remove));
         div()
             .flex()
@@ -117,23 +111,18 @@ impl Snapshots {
             .items_end()
             .gap_3()
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(240.))
-                    .child(ui::heading(title))
-                    .child(quiet("Files as they once were. They keep what you deleted since.", cx)),
+                div().flex_1().min_w(px(240.)).child(ui::heading(logic::headline(count))).child(quiet(logic::NOTE, cx)),
             )
             .when(can_go, |this| {
                 this.child(
-                    Button::new("one-older", "Tick the Oldest")
-                        .hint("Each click ticks one more, oldest first")
-                        .disabled(is_busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    Button::new("one-older", logic::ONE_OLDER).hint(logic::ONE_OLDER_HINT).disabled(is_busy).on_click(
+                        cx.listener(|this, _, _, cx| {
                             if let Some(survey) = &this.survey {
                                 this.ticked.one_older(survey);
                             }
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(Button::new("untick-snapshots", "Untick All").disabled(is_busy).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -166,11 +155,7 @@ impl Snapshots {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(format!("All snapshots of {}", words::plain(&place.place))),
-                        )
+                        .child(div().font_weight(FontWeight::MEDIUM).child(logic::place(place)))
                         .children(notes.into_iter().map(|note| quiet(note, cx))),
                 )
                 .child(tabular(div().flex_none().font_weight(FontWeight::MEDIUM).child(figure)));
@@ -183,12 +168,7 @@ impl Snapshots {
         }
         if !platform::is_administrator() {
             let line = as_administrator(&self.command, &["snapshots"]);
-            let text = if cfg!(windows) {
-                "In a Command Prompt opened as administrator, this shows all of them:"
-            } else {
-                "As an administrator, this shows all of them:"
-            };
-            hidden = hidden.child(div().child(quiet(text, cx)).child(ui::command("show-all", line)));
+            hidden = hidden.child(div().child(quiet(logic::SHOW_ALL, cx)).child(ui::command("show-all", line)));
         }
         div()
             .flex()
@@ -242,7 +222,7 @@ impl Snapshots {
                     .min_w_0()
                     .child(div().font_weight(FontWeight::MEDIUM).truncate().child(title))
                     .child(quiet(logic::facts(snapshot), cx))
-                    .children(snapshot.kept.as_ref().map(|why| quiet(format!("Stays. {}", words::plain(why)), cx))),
+                    .children(logic::stays(snapshot).map(|why| quiet(why, cx))),
             )
             .children(
                 snapshot
@@ -264,11 +244,7 @@ impl Snapshots {
         let is_busy = self.model.read(cx).job.is_some();
         let steps = self.ticked.steps(survey).unwrap_or_default();
         let count = logic::count(&steps);
-        let text = match (count, logic::bytes(&steps)) {
-            (0, _) => "Nothing ticked".to_owned(),
-            (_, Some(bytes)) => format!("{}, {}", plural(count, "snapshot"), format::bytes(bytes)),
-            (_, None) => plural(count, "snapshot"),
-        };
+        let text = logic::summary(&steps);
         let by_hand = snapshots::need_administrator(&steps).then(|| logic::by_hand(&self.command, &steps));
         let go = Button::new("remove-snapshots", "Remove…")
             .primary()
@@ -281,20 +257,13 @@ impl Snapshots {
             .child(tabular(div().flex_1().text_lg().font_weight(FontWeight::SEMIBOLD).child(text)));
         let content = match by_hand {
             None => line.child(go),
-            Some(command) => {
-                let text = if cfg!(windows) {
-                    "Only an administrator may remove these, in a Command Prompt opened as one:"
-                } else {
-                    "Only an administrator may remove these. In a terminal, it asks before it does:"
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(line)
-                    .child(quiet(text, cx))
-                    .child(ui::command("by-hand", command))
-            }
+            Some(command) => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(line)
+                .child(quiet(logic::BY_HAND, cx))
+                .child(ui::command("by-hand", command)),
         };
         ui::in_column(content).py_3().border_t_1().border_color(theme(cx).contour)
     }
@@ -303,13 +272,12 @@ impl Snapshots {
 impl Render for Snapshots {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let head = self.head(cx);
-        let job = self.model.read(cx).job.as_ref().filter(|j| j.title == TITLE);
+        let job = self.model.read(cx).job.as_ref().filter(|j| j.title == logic::REMOVING);
         let instead = match (job, &self.survey) {
             (Some(job), _) => Some(ui::working(job, self.model.clone(), cx)),
             (None, None) => Some(surface(cx).p_4().child(quiet(logic::LOOKING, cx))),
             (None, Some(survey)) if survey.snapshots.is_empty() && survey.unread.is_empty() => {
-                let text = "Ballast looks for those of Snapper, Timeshift, ZFS and Btrfs, and for Windows' restore points and shadow copies.";
-                Some(surface(cx).child(ui::empty("camera", "There are no snapshots", text, None, cx)))
+                Some(surface(cx).child(ui::empty("camera", logic::NONE, logic::NONE_NOTE, None, cx)))
             }
             _ => None,
         };
