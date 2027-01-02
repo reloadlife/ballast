@@ -21,6 +21,7 @@ mod home;
 mod media;
 mod performance;
 mod phone;
+mod projects;
 mod snapshots;
 mod state;
 mod system_data;

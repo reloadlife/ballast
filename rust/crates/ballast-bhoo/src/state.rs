@@ -18,9 +18,10 @@ use ballast_app::performance;
 use ballast_app::phone::{self as phone_words, Errand};
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
+use ballast_app::projects as project_words;
 use ballast_app::snapshots as snapshot_words;
 use ballast_app::text::{TRASH, is_typed, plural};
-use ballast_app::tools;
+use ballast_app::tools::{self, Tree};
 use ballast_core::cleaner::PlanItem;
 use ballast_core::duplicates::Report as Found;
 use ballast_core::findings::{Action, Dismissals, Finding};
@@ -62,6 +63,7 @@ pub enum PageId {
     Drives,
     Phone,
     History,
+    Projects,
     Performance,
     Health,
 }
@@ -101,6 +103,8 @@ enum News {
     /// A copy or a deletion, and what's on the phone after it when that
     /// changed.
     Handled(Result<(phone_words::Done, Option<phone::Listing>)>),
+    /// A worktree, and what there is after it.
+    TreeRemoved(Result<()>, Result<Loaded>),
     /// A drive's index is gone.
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
@@ -164,6 +168,8 @@ enum Yes {
     Thin(Vec<snapshots::Step>),
     /// Exactly these, off the phone on show.
     Handle(Errand, Vec<Item>),
+    /// This worktree, of the repository at this path.
+    RemoveTree(Tree, String),
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
@@ -542,6 +548,14 @@ impl State {
                     Err(error) => self.fail(Some(error)),
                 }
             }
+            News::TreeRemoved(result, loaded) => {
+                if let Err(error) = result {
+                    self.fail(Some(error));
+                }
+                loaded.into_iter().for_each(|loaded| self.take(loaded));
+                // Git says what's left, whether it went or not.
+                self.index += 1;
+            }
             News::Forgot(id, result) => {
                 if let Err(error) = result {
                     self.fail(Some(error));
@@ -692,7 +706,7 @@ impl State {
     }
 
     /// The list, and not what came of the last cleanup.
-    fn open_clean_up(&mut self, view: View) {
+    pub fn open_clean_up(&mut self, view: View) {
         self.close_report();
         (self.view, self.go) = (view, Some(PageId::CleanUp));
     }
@@ -841,6 +855,15 @@ impl State {
             let (title, text) = drives::forget(&disk.name);
             let yes = Yes::Forget { id: disk.id.clone(), name: disk.name.clone() };
             self.question = Some(Question::new((title, vec![text.into()], "Forget".into()), false, yes));
+        }
+    }
+
+    // MARK: Projects
+
+    pub fn ask_to_remove_tree(&mut self, tree: Tree, repository: String) {
+        if self.job.is_none() {
+            let words = project_words::question(&tree);
+            self.question = Some(Question::new(words, true, Yes::RemoveTree(tree, repository)));
         }
     }
 
@@ -1086,6 +1109,12 @@ impl State {
                     News::Answered(vulnerabilities::check(&packages, &flag))
                 });
             }
+            Yes::RemoveTree(tree, repository) => {
+                self.begin(Work::Change, project_words::REMOVING, None, move |_| {
+                    let result = tools::remove_worktree(&tree.tree, &repository);
+                    News::TreeRemoved(result, engine::reload())
+                });
+            }
             Yes::Forget { id, name } => {
                 let title = format!("Forgetting {name}");
                 self.begin(Work::Read, &title, None, move |_| {
@@ -1171,6 +1200,11 @@ impl State {
     /// As if a copy or a deletion had ended like this.
     pub fn handled(&mut self, done: phone_words::Done, left: Option<phone::Listing>) {
         self.finish(News::Handled(Ok((done, left))));
+    }
+
+    /// As if a worktree's removal had ended like this.
+    pub fn tree_removed(&mut self, result: Result<()>) {
+        self.finish(News::TreeRemoved(result, Err(Error::Cancelled)));
     }
 
     /// As if removing snapshots had ended like this.

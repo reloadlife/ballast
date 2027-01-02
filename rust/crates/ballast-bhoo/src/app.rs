@@ -22,6 +22,7 @@ use crate::home::Home;
 use crate::media::Media;
 use crate::performance::Performance;
 use crate::phone::Page as PhonePage;
+use crate::projects::Projects;
 use crate::snapshots::Page as SnapshotsPage;
 use crate::state::{PageId, Question, State, Work};
 use crate::system_data::SystemData;
@@ -52,7 +53,7 @@ struct Entry {
     group: &'static str,
 }
 
-const PAGES: [Entry; 14] = [
+const PAGES: [Entry; 15] = [
     Entry { id: PageId::Home, title: "Home", icon: "house", group: "" },
     Entry { id: PageId::CleanUp, title: "Clean Up", icon: "sparkles", group: "Storage" },
     Entry { id: PageId::Explorer, title: "Explorer", icon: "folder-tree", group: "Storage" },
@@ -65,6 +66,7 @@ const PAGES: [Entry; 14] = [
     Entry { id: PageId::Drives, title: "Drives", icon: "hard-drive", group: "Storage" },
     Entry { id: PageId::Phone, title: "Phone", icon: "smartphone", group: "Storage" },
     Entry { id: PageId::History, title: "History", icon: "history", group: "Storage" },
+    Entry { id: PageId::Projects, title: "Projects", icon: "git-branch", group: "Developer" },
     Entry { id: PageId::Performance, title: "Performance", icon: "activity", group: "This Computer" },
     Entry { id: PageId::Health, title: "Health", icon: "heart-pulse", group: "This Computer" },
 ];
@@ -91,6 +93,7 @@ pub struct App {
     system_data: SystemData,
     snapshots: SnapshotsPage,
     phone: PhonePage,
+    projects: Projects,
     media: Media,
     drives: Drives,
     history: History,
@@ -130,6 +133,7 @@ impl App {
             system_data: SystemData::default(),
             snapshots: SnapshotsPage::default(),
             phone: PhonePage::default(),
+            projects: Projects::default(),
             media: Media::default(),
             drives: Drives::default(),
             history: History::default(),
@@ -223,6 +227,7 @@ impl App {
                 _ if !self.state.has_index => {}
                 PageId::CleanUp => self.cleanup.find(frame, &self.state),
                 PageId::Explorer => frame.request_focus(crate::explorer::SEARCH),
+                PageId::Projects => self.projects.find(frame),
                 _ => {}
             }
         }
@@ -253,6 +258,7 @@ impl App {
             | PageId::SystemData
             | PageId::Snapshots
             | PageId::Phone
+            | PageId::Projects
             | PageId::Performance => {}
         }
     }
@@ -266,7 +272,8 @@ impl App {
             | PageId::Growth
             | PageId::Duplicates
             | PageId::Media
-            | PageId::SystemData => false,
+            | PageId::SystemData
+            | PageId::Projects => false,
             PageId::Apps
             | PageId::Snapshots
             | PageId::Drives
@@ -291,6 +298,7 @@ impl App {
             PageId::Drives => self.drives.show(frame, look, area, &mut self.state),
             PageId::Phone => self.phone.show(frame, look, area, &mut self.state),
             PageId::History => self.history.show(frame, look, area, &mut self.state),
+            PageId::Projects => self.projects.show(frame, look, area, &mut self.state),
             PageId::Performance => self.performance.show(frame, look, area, &mut self.state),
             PageId::Health => self.health.show(frame, look, area, &mut self.state),
         }
@@ -773,7 +781,9 @@ mod tests {
     use super::*;
     use crate::duplicates::Copies;
     use crate::history::tests::{past, still};
-    use crate::{apps, duplicates, explorer, growth, health, media, performance, phone, snapshots, system_data};
+    use crate::{
+        apps, duplicates, explorer, growth, health, media, performance, phone, projects, snapshots, system_data,
+    };
     use ballast_app::cleanup::Filter;
     use ballast_app::engine::{CleanReport, Drives, Loaded, Place, PutBack};
     use ballast_app::findings;
@@ -856,7 +866,12 @@ mod tests {
             state.health = Some(health::tests::report(0));
             state.apps = Some(Arc::new(apps::tests::listing(40)));
             state.snapshots = Some(snapshots::tests::found(40));
-            let app = App { page: PageId::CleanUp, health: health::tests::still(), ..App::with(state) };
+            let app = App {
+                page: PageId::CleanUp,
+                health: health::tests::still(),
+                projects: projects::tests::still(),
+                ..App::with(state)
+            };
             // Nobody looks, so nothing is measured.
             let mut ui = Ui::default();
             ui.window_in_front = false;
@@ -1606,6 +1621,147 @@ mod tests {
             window.app.state.phones.show(Some(phone::Listing::new(Vec::new())));
             window.rest();
             assert!(says(&mut window, ballast_app::phone::EMPTY) && window.find("Copy").is_none());
+        }
+    }
+
+    fn on_projects(size: (f32, f32), projects: Projects) -> Window {
+        let mut window = Window::new(size);
+        window.app.projects = projects;
+        window.app.go_to(PageId::Projects);
+        window.rest();
+        window
+    }
+
+    #[test]
+    fn projects_are_sorted_and_found() {
+        for size in [(1080., 760.), (700., 760.), (480., 760.)] {
+            let mut window = on_projects(size, projects::tests::of(0));
+            let top = |window: &Window, name: &str| {
+                let is_it = |node: &&bhoo::SemanticNode| node.label.as_ref() == name;
+                window.ui.semantics().iter().filter(is_it).map(|node| node.bounds.y).collect::<Vec<_>>()
+            };
+            assert!(says(&mut window, "1 build folder · changed") && says(&mut window, "900 MB"), "{size:?}");
+            assert!(says(&mut window, "last change not known"));
+            assert_eq!((top(&window, "Show in Explorer").len(), top(&window, "Clean…").len()), (3, 2), "{size:?}");
+            window.click("Longest Unused");
+            let clean = top(&window, "Clean…");
+            assert!(clean[0] > top(&window, "Show in Explorer")[0], "the one without builds is first: {size:?}");
+            window.press(Key::Shortcut('f'));
+            "shop".chars().for_each(|c| window.press(Key::Character(c)));
+            window.rest();
+            assert_eq!(top(&window, "Show in Explorer").len(), 1);
+            window.press(Key::Character('x'));
+            window.rest();
+            assert!(says(&mut window, "No project matches"));
+            window.press(Key::Escape);
+            window.rest();
+            assert_eq!(top(&window, "Show in Explorer").len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_project_leads_to_its_builds_and_its_folder() {
+        let mut window = on_projects((1080., 760.), projects::tests::of(0));
+        window.click("Clean…");
+        window.rest();
+        assert_eq!((window.app.page, window.app.state.view.query.as_str()), (PageId::CleanUp, "/h/work/shop/"));
+        window.app.go_to(PageId::Projects);
+        window.app.explorer = explorer::tests::still();
+        window.rest();
+        window.click("Show in Explorer");
+        assert_eq!(window.app.page, PageId::Explorer);
+
+        // And with the keys.
+        window.app.go_to(PageId::Projects);
+        window.app.state.view = ballast_app::cleanup::View::default();
+        window.rest();
+        for key in [Key::Down, Key::Down, Key::Character('c')] {
+            window.press(key);
+        }
+        assert!(window.app.page == PageId::CleanUp && window.app.state.view.query.contains("a-name-that-is-longer"));
+    }
+
+    #[test]
+    fn a_worktree_goes_only_after_a_yes() {
+        for size in [(1080., 900.), (700., 900.), (480., 900.)] {
+            let mut window = on_projects(size, projects::tests::of(0));
+            let unpushed = "3 commits aren't on any remote.";
+            let trees = vec![
+                projects::tests::tree("fix", None, Some(unpushed)),
+                projects::tests::tree("draft", Some("It has changes that aren't committed."), None),
+            ];
+            projects::tests::answer(&mut window.app.projects, Ok(trees));
+            window.rest();
+            assert!(says(&mut window, "Nothing in it would be lost") && says(&mut window, "3 commits"), "{size:?}");
+            let buttons: Vec<Rect> =
+                window.ui.semantics().iter().filter(|n| n.label.as_ref() == "Remove…").map(|n| n.bounds).collect();
+            assert_eq!(buttons.len(), 2, "{size:?}");
+            // This one would lose something.
+            window.click_at(buttons[1].x + 20., buttons[1].y + 15.);
+            assert!(window.app.state.question.is_none(), "{size:?}");
+            window.click_at(buttons[0].x + 20., buttons[0].y + 15.);
+            window.rest();
+            assert!(says(&mut window, "Remove the worktree fix?") && says(&mut window, unpushed), "{size:?}");
+            assert!(!window.app.state.question.as_ref().unwrap().is_ready());
+            window.click("Remove Worktree");
+            assert!(window.app.state.job.is_none());
+            window.click("Cancel");
+            window.rest();
+            assert!(window.app.state.question.is_none());
+            // It closes again.
+            window.click("2 worktrees");
+            window.rest();
+            assert!(window.find("Remove…").is_none() && window.find("2 worktrees").is_some());
+        }
+    }
+
+    #[test]
+    fn the_keys_reach_the_worktrees() {
+        let mut window = on_projects((1080., 900.), projects::tests::of(0));
+        let trees = ["fix", "draft"].map(|name| projects::tests::tree(name, None, None)).to_vec();
+        projects::tests::answer(&mut window.app.projects, Ok(trees));
+        window.rest();
+        for key in [Key::Down, Key::Down, Key::Down, Key::Enter] {
+            window.press(key);
+        }
+        window.rest();
+        assert!(says(&mut window, "Remove the worktree draft?"));
+        window.press(Key::Escape);
+        window.rest();
+        // From inside it, the list closes around its project.
+        window.press(Key::Left);
+        window.rest();
+        assert!(window.find("Remove…").is_none());
+        window.press(Key::Character('c'));
+        window.rest();
+        assert_eq!(window.app.state.view.query, "/h/work/shop/");
+    }
+
+    #[test]
+    fn after_a_removal_git_is_asked_again() {
+        let mut window = on_projects((1080., 900.), projects::tests::of(0));
+        projects::tests::answer(&mut window.app.projects, Ok(vec![projects::tests::tree("fix", None, None)]));
+        window.rest();
+        window.click("Remove…");
+        window.rest();
+        window.click("Cancel");
+        window.rest();
+        window.app.state.tree_removed(Err(ballast_core::Error::other("It changed since.")));
+        window.draw(Input::default());
+        assert_eq!(window.app.state.error.as_deref(), Some("It changed since."));
+        assert!(projects::tests::is_asking_git(&window.app.projects));
+        let index = window.app.state.index;
+        projects::tests::is_from(&mut window.app.projects, index);
+        projects::tests::answer(&mut window.app.projects, Err(ballast_core::Error::other("Git isn't installed.")));
+        window.rest();
+        assert!(says(&mut window, "Git isn't installed.") && window.find("Remove…").is_none());
+    }
+
+    #[test]
+    fn without_projects_it_says_what_would_be_listed() {
+        for size in [(1080., 760.), (480., 420.)] {
+            let mut window = on_projects(size, projects::tests::none());
+            assert!(says(&mut window, "No projects found"), "{size:?}");
         }
     }
 
