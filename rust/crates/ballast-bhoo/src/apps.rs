@@ -281,17 +281,14 @@ fn by_hand(frame: &mut Frame<'_>, look: &Look, space: &mut Space, state: &State,
     let inside = column.0.width - INSET * 2.;
     let height = |text: &str, width, style| frame.paragraph_lines(text, width, style).max(1) as f32 * LINE;
     let about = height(text, inside, TEXT);
-    let line = height(command, inside - CONTROL - 4., MEDIUM).max(CONTROL);
+    let line = ui::command_height(frame, inside, command);
     let surface = column.top(GAP * 2. + about + 4. + line, GAP);
     ui::surface(frame, look, surface);
     let mut inner = Space(surface).inset(INSET, GAP);
     inner.paragraph(frame, text, TEXT, p.quiet, 4.);
-    let copy = Button { label: "Copy the Command", icon: Some("copy"), is_icon_only: true, ..Button::default() };
-    if copy.show(frame, look, COPY, Rect { height: CONTROL, ..inner.right(CONTROL, 4.) }) {
+    if ui::command(frame, look, &mut inner, COPY, command) {
         actions.push(Action::Copy(command.clone()));
     }
-    inner.top(if line > CONTROL { 0. } else { (CONTROL - LINE) / 2. }, 0.);
-    frame.paragraph(inner.0, command, p.text, MEDIUM, LINE);
     space.top(column.0.y - space.0.y, 0.);
 }
 

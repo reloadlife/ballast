@@ -17,6 +17,7 @@ use ballast_app::home::{self, Leads};
 use ballast_app::performance;
 use ballast_app::plan::Plan;
 use ballast_app::progress::Progress;
+use ballast_app::snapshots as snapshot_words;
 use ballast_app::text::{TRASH, is_typed, plural};
 use ballast_app::tools;
 use ballast_core::cleaner::PlanItem;
@@ -27,6 +28,7 @@ use ballast_core::monitor::groups::Group;
 use ballast_core::monitor::stop;
 use ballast_core::preferences::Preferences;
 use ballast_core::programs::{Listing, Preview, Removed};
+use ballast_core::snapshots::{self, Survey};
 use ballast_core::status::{self, Status};
 use ballast_core::suggestions::Suggestion;
 use ballast_core::sync::{CancelFlag, unix_now};
@@ -37,6 +39,7 @@ use ballast_core::{Error, Result, platform};
 use bhoo::{Background, Frame, Reporter, TextEditor, Waker};
 
 use crate::duplicates::Copies;
+use crate::snapshots::Snapshots;
 
 /// Seconds between two looks at how far something is. The window has better
 /// things to do.
@@ -52,6 +55,7 @@ pub enum PageId {
     Apps,
     Media,
     SystemData,
+    Snapshots,
     Drives,
     History,
     Performance,
@@ -86,6 +90,8 @@ enum News {
     Previewed(Box<Result<Preview>>, Arc<Listing>),
     /// It's gone, and what it left behind. None when no password was given.
     Uninstalled(Result<Option<(Removed, Option<PlanItem>)>>),
+    /// Snapshots, through the tools that made them.
+    Thinned(Result<snapshots::Removed>),
     /// A drive's index is gone.
     Forgot(String, Result<()>),
     Cleaned(Box<(Result<CleanReport>, Result<Loaded>)>),
@@ -145,6 +151,8 @@ enum Yes {
     Remove { found: Arc<Found>, planned: Vec<(Planned, Vec<PlanItem>)> },
     /// Exactly what was shown, out of these apps.
     Uninstall(Box<Preview>, Arc<Listing>),
+    /// Exactly these snapshots.
+    Thin(Vec<snapshots::Step>),
     /// The index of the drive with this identifier, and this name.
     Forget { id: String, name: String },
     /// Sends the names and versions of these packages to osv.dev.
@@ -203,6 +211,9 @@ pub struct State {
     /// What's installed, once Unused Apps was opened.
     pub apps: Option<Arc<Listing>>,
     listing: Option<Background<Listing>>,
+    /// What other tools keep, once Snapshots was opened.
+    pub snapshots: Option<Snapshots>,
+    surveying: Option<Background<Survey>>,
     /// What to know about an app only a terminal can uninstall, and the
     /// command.
     pub by_hand: Option<(String, String)>,
@@ -260,6 +271,8 @@ impl State {
             copies: None,
             apps: None,
             listing: None,
+            snapshots: None,
+            surveying: None,
             by_hand: None,
             ending: None,
             findings: Vec::new(),
@@ -350,6 +363,13 @@ impl State {
             if apps.is_some() || is_done {
                 self.listing = None;
                 self.apps = Some(Arc::new(apps.unwrap_or_default()));
+            }
+        }
+        if let Some(surveying) = &self.surveying {
+            let (survey, is_done) = (surveying.take(), surveying.is_done());
+            if survey.is_some() || is_done {
+                self.surveying = None;
+                self.snapshots = Some(Snapshots::new(survey.unwrap_or_default()));
             }
         }
         if let Some(checking) = &self.checking {
@@ -456,6 +476,15 @@ impl State {
                             self.ask_to_clean_one(&item);
                         }
                     }
+                    Err(error) => self.fail(Some(error)),
+                }
+            }
+            News::Thinned(result) => {
+                self.look_for_snapshots();
+                self.refresh_free_space();
+                match result.map(|removed| snapshot_words::outcome(&removed)) {
+                    Ok(Ok(text)) => self.notice = Some(text),
+                    Ok(Err(text)) => self.error = Some(text),
                     Err(error) => self.fail(Some(error)),
                 }
             }
@@ -834,6 +863,26 @@ impl State {
         self.question = Some(Question { typed: Some(typed), ..Question::new(words, true, yes) });
     }
 
+    /// Asks the tools that make them. What was ticked isn't any more: it may
+    /// not be there.
+    pub fn look_for_snapshots(&mut self) {
+        self.snapshots = None;
+        if self.surveying.is_none() {
+            self.surveying = Some(self.read(snapshots::survey));
+        }
+    }
+
+    pub fn ask_to_thin(&mut self) {
+        let steps = self.snapshots.as_ref().map(|s| s.steps.clone()).unwrap_or_default();
+        if steps.is_empty() || self.job.is_some() {
+            return;
+        }
+        let (word, items) = (snapshot_words::word(&steps), snapshot_words::listed(&steps));
+        let typed = Typed { word, items, editor: TextEditor::new("") };
+        let words = snapshot_words::question(&steps);
+        self.question = Some(Question { typed: Some(typed), ..Question::new(words, true, Yes::Thin(steps)) });
+    }
+
     // MARK: Cleaning
 
     pub fn change_plan(&mut self, change: impl FnOnce(&mut Plan, &[Suggestion])) {
@@ -889,6 +938,17 @@ impl State {
             Yes::Uninstall(preview, listing) => {
                 self.begin(Work::Change, &app_words::uninstalling(&preview.program), None, move |_| {
                     News::Uninstalled(app_words::uninstall(&preview, &listing))
+                });
+            }
+            Yes::Thin(steps) => {
+                let cancel = CancelFlag::new();
+                let flag = cancel.clone();
+                self.begin(Work::Change, snapshot_words::REMOVING, Some(cancel), move |report| {
+                    let say = |detail, fraction| {
+                        let title = snapshot_words::REMOVING.into();
+                        report.update(News::Progress(Progress { title, detail, fraction: Some(fraction) }));
+                    };
+                    News::Thinned(snapshot_words::remove(&steps, &flag, say))
                 });
             }
             Yes::Send(packages) => {
@@ -972,6 +1032,16 @@ impl State {
             }
         }));
         self.finish(News::Uninstalled(result));
+    }
+
+    /// As if removing snapshots had ended like this.
+    pub fn thinned(&mut self, result: Result<snapshots::Removed>) {
+        self.surveying = Some(self.read(|| {
+            loop {
+                std::thread::park();
+            }
+        }));
+        self.finish(News::Thinned(result));
     }
 
     /// Something that says it's a scan, and never ends.

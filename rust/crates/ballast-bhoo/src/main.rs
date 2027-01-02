@@ -20,6 +20,7 @@ mod history;
 mod home;
 mod media;
 mod performance;
+mod snapshots;
 mod state;
 mod system_data;
 mod ui;
